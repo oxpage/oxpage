@@ -1,0 +1,40 @@
+name: Format / Layout Fidelity Report
+description: Report a visual, pagination, formula, or typography discrepancy for a document
+title: "[Fidelity]: "
+labels: ["fidelity", "triage"]
+body:
+  - type: dropdown
+    id: format
+    attributes:
+      label: Document Format
+      options:
+        - DOCX (.docx)
+        - PPTX (.pptx)
+        - XLSX (.xlsx)
+        - Legacy (.doc / .xls / .ppt)
+        - CSV / TSV
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Output Backend
+      options:
+        - PNG (tiny-skia)
+        - SVG
+        - Vector PDF
+        - Browser WASM Playground
+    validations:
+      required: true
+  - type: textarea
+    id: expected_vs_actual
+    attributes:
+      label: Expected vs. Actual Output
+      description: Attach a sanitized minimal reproduction file (no confidential data) and side-by-side screenshots if possible.
+    validations:
+      required: true
+  - type: input
+    id: fonts
+    attributes:
+      label: Fonts Installed / Loaded
+      placeholder: "e.g. Noto Sans CJK SC, DejaVu Sans, Carlito"

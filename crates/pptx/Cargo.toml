@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description.workspace = true
+description = "Pure-Rust OOXML PresentationML (.pptx) parser, 187 preset shapes, and slide compiler for oxdoc"
 keywords.workspace = true
 categories.workspace = true
 

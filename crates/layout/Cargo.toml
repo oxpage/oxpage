@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description.workspace = true
+description = "UAX #14 + CJK kinsoku line breaking, justification, and inline/floating layout for oxdoc"
 keywords.workspace = true
 categories.workspace = true
 

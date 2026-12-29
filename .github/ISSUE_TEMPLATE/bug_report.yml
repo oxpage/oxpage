@@ -1,0 +1,39 @@
+name: Bug Report
+description: Report a crash, parser error, or unexpected API/CLI/WASM behavior
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Component
+      options:
+        - oxdoc (Rust facade / CLI)
+        - oxdoc-docx / layout / pagination
+        - oxdoc-pptx / drawing
+        - oxdoc-xlsx (formulas / grid / numfmt)
+        - oxdoc-chart / oxdoc-math
+        - oxdoc-legacy (DOC / XLS / PPT / CSV / decrypt)
+        - oxdoc-render (SVG / PNG / PDF)
+        - "@oxdoc/wasm (Browser / Node.js)"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug clearly, including error messages or stack traces.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Command, Rust/TS snippet, or sanitized minimal sample document.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "e.g. Linux x86_64, Rust 1.88, Chrome 132, oxdoc 0.1.0"

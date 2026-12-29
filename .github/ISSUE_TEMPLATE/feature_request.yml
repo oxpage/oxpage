@@ -1,0 +1,19 @@
+name: Feature Request
+description: Propose a new OOXML feature, chart type, formula function, or SDK enhancement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use case / problem statement
+      description: What document feature or developer workflow is currently missing?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Reference ECMA-376 / OpenType / public specification details where applicable.
+    validations:
+      required: true

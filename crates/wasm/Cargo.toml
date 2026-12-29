@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description.workspace = true
+description = "WebAssembly bindings for oxdoc multi-format Office layout and rendering"
 keywords.workspace = true
 categories.workspace = true
 

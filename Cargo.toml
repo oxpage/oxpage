@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+  "crates/oxdoc",
   "crates/model",
   "crates/font",
   "crates/shaping",
@@ -25,7 +26,6 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
-description = "Pure-Rust, zero-AGPL Office document layout and rendering engine (DOCX, PPTX, XLSX, legacy Office, SVG/PNG/PDF & WebAssembly)"
 keywords = ["office", "docx", "pptx", "xlsx", "ooxml"]
 categories = ["rendering", "parsing", "text-processing", "wasm"]
 
@@ -73,6 +73,7 @@ wasm-bindgen = "0.2"
 zip = { version = "4.6", default-features = false, features = ["deflate"] }
 
 # Internal workspace crates
+oxdoc = { path = "crates/oxdoc" }
 oxdoc-model = { path = "crates/model" }
 oxdoc-font = { path = "crates/font" }
 oxdoc-shaping = { path = "crates/shaping" }
@@ -87,3 +88,11 @@ oxdoc-pptx = { path = "crates/pptx" }
 oxdoc-xlsx = { path = "crates/xlsx" }
 oxdoc-legacy = { path = "crates/legacy" }
 oxdoc-render = { path = "crates/render" }
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

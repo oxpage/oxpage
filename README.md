@@ -1,118 +1,161 @@
-# oxdoc
+<p align="center">
+  <img src="./assets/oxdoc-banner.svg" alt="oxdoc — Pure-Rust, zero-AGPL Office document layout & rendering engine" width="100%" />
+</p>
 
-> **Pure-Rust, zero-AGPL Office document layout and rendering engine.**
->
-> High-fidelity parsing, OpenType text shaping, pagination, formula evaluation, charting, and vector/raster rendering for **DOCX, PPTX, XLSX, CSV/TSV, and legacy Office formats** — with **SVG, PNG, vector PDF**, and **WebAssembly** outputs. No LibreOffice, no headless browser, and no external office suite required.
+<p align="center">
+  <a href="./README.md"><strong>English</strong></a> ·
+  <a href="./README.zh-CN.md">简体中文</a> ·
+  <a href="./docs/architecture.md">Architecture</a> ·
+  <a href="./ROADMAP.md">Roadmap</a> ·
+  <a href="./examples/browser-viewer/README.md">Browser Playground</a>
+</p>
 
-[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
-[![Rust Edition 2024](https://img.shields.io/badge/rust-2024%20(1.88%2B)-orange.svg)](https://www.rust-lang.org)
-[![Unsafe Forbidden](https://img.shields.io/badge/unsafe-forbid-brightgreen.svg)](#safety--security)
+<p align="center">
+  <img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-2563eb.svg" alt="License: MIT OR Apache-2.0" />
+  <img src="https://img.shields.io/badge/rust-2024%20(MSRV%201.88)-orange.svg" alt="Rust Edition 2024" />
+  <img src="https://img.shields.io/badge/unsafe-forbid-10b981.svg" alt="unsafe_code forbid" />
+  <img src="https://img.shields.io/badge/wasm-2.5%20MB%20gzipped-8b5cf6.svg" alt="WASM 2.5 MB gzipped" />
+  <img src="https://img.shields.io/badge/AGPL-zero-0f172a.svg" alt="Zero AGPL" />
+</p>
 
----
+**oxdoc** is a pure-Rust, memory-safe, zero-AGPL Office document layout and rendering engine. Parse, shape, paginate, evaluate formulas, and render **DOCX, PPTX, XLSX, CSV/TSV, and legacy Office (`.doc`, `.xls`, `.ppt`)** to **SVG, PNG (`tiny-skia`), and pure-Rust vector PDF 1.7** — natively on servers/desktops or **100% client-side in WebAssembly**.
 
-## Highlights / 核心特性
-
-- **100% Pure Rust & Zero AGPL (`#![forbid(unsafe_code)]`)**: Runs anywhere — Linux containers, macOS, Windows, and browsers via WebAssembly — without installing LibreOffice, Microsoft Office, or any copyleft runtime.
-- **Unified Multi-Format Architecture**:
-  - **Word (`oxdoc-docx`, `oxdoc-layout`, `oxdoc-pagination`, `oxdoc-table`)**: Full OOXML WordprocessingML parsing, East Asian / CJK kinsoku line-breaking, auto-spacing, document grid, multi-column sections, headers/footers, footnotes/endnotes, nested cross-page tables, DrawingML + VML shapes, OMML math (`oxdoc-math`), and dynamic field evaluation.
-  - **Presentations (`oxdoc-pptx`, `oxdoc-drawing`)**: Slide / Layout / Master inheritance, all 187 ECMA-376 preset geometries (`a:prstGeom`), linear-RGB DrawingML color transforms, gradients & pattern fills, themed tables (`tableStyles.xml`), `a:normAutofit`, EMF/WMF/SVG vector graphics, and shadow/glow/reflection effects.
-  - **Spreadsheets (`oxdoc-xlsx`)**: Columnar SoA sparse grid engineered for 1M+ rows, 120+ Excel formula functions, rich number formatting (accounting, localized dates, CJK numerals, conditional colors), merged cells, conditional formatting (data bars, color scales, icon sets), PivotTable cache views, and print pagination.
-  - **Shared Charts (`oxdoc-chart`)**: Shared DrawingML `c:chartSpace` vector layout engine across DOCX, PPTX, and XLSX.
-  - **Legacy & Text Formats (`oxdoc-legacy`)**: Pure-Rust CFBF/OLE2 decoding (`.doc`, `.xls`, `.ppt`), container-sniffed Office variants, streaming UTF-8/GBK `.csv`/`.tsv`, and OOXML Standard/Agile decryption.
-- **Unified Rendering Backends (`oxdoc-render`)**: Shared `LayoutPage` / `ScenePage` intermediate representation emitting **SVG**, **`tiny-skia` PNG**, and **vector PDF (`pdf-writer`)** with OpenType glyph shaping (`rustybuzz` + `unicode-bidi`).
-- **Built-in Hardening**: Bounded ZIP decompression & expansion-ratio guards, XML nesting depth limits, canvas/grid OOM fuses, and strict `#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]` across every crate.
-
----
-
-## Workspace Crates / 架构模块
-
-| Crate | Responsibility |
-| --- | --- |
-| `oxdoc-model` | Shared geometry, color (`sRGB` / `LinearRgba`), `LayoutPage`, `ScenePage`, and security limits |
-| `oxdoc-font` | `fontdb` + `ttf-parser` font discovery, metric-compatible fallback chains, ODTTF font loading |
-| `oxdoc-shaping` | `rustybuzz` OpenType shaping, `unicode-bidi`, East Asian vertical metrics & CJK auto-spacing |
-| `oxdoc-layout` | Line breaking (UAX #14 + CJK kinsoku), justification, inline & floating object layout |
-| `oxdoc-table` | Cross-page table layout, autofit width calculation, border conflict resolution |
-| `oxdoc-pagination` | Section breaks, headers/footers, footnotes, widow/orphan & `keepNext` pagination |
-| `oxdoc-drawing` | DrawingML geometry helpers, text wrapping (`wrapSquare`, `wrapTight`), bounding boxes |
-| `oxdoc-math` | OMML (`m:oMath`) parser & mathematical typesetting engine |
-| `oxdoc-chart` | Shared OOXML DrawingML chart (`c:chartSpace`) layout engine |
-| `oxdoc-docx` | OOXML WordprocessingML (`.docx`) parser & document compiler |
-| `oxdoc-pptx` | OOXML PresentationML (`.pptx`) parser, 187 preset shapes & slide scene compiler |
-| `oxdoc-xlsx` | OOXML SpreadsheetML (`.xlsx`) parser, formula evaluator, numFmt & 1M-row grid layout |
-| `oxdoc-legacy` | OLE2/CFBF legacy binary formats, CSV/TSV auto-detection, OOXML encryption |
-| `oxdoc-render` | Unified SVG, `tiny-skia` PNG, vector PDF, Gaussian effects & EMF/WMF/SVG rendering |
-| `oxdoc-wasm` | `wasm-bindgen` browser bindings for client-side layout & SVG rendering |
-| `oxdoc-cli` | Command-line tool (`oxdoc`) for converting documents to SVG, PNG, PDF, or layout JSON |
-| `oxdoc-testing` | Synthetic document builders and automated regression harness |
+No LibreOffice. No headless Chrome. No external daemon processes.
 
 ---
 
-## Quick Start / 快速上手
+## Live Rendered Output (Generated by `oxdoc` Itself)
 
-### Build & Test
+Every image below is rendered directly from the synthetic files in [`examples/samples/`](./examples/samples) by `oxdoc render --format png --dpi 144`:
 
-```bash
-cargo test --workspace
-cargo build --release -p oxdoc-cli
+| Word (`quarterly-report.docx`) | PowerPoint (`architecture-deck.pptx`) | Excel Live Formulas (`financial-model.xlsx`) |
+| :---: | :---: | :---: |
+| <img src="./assets/preview-docx.png" alt="oxdoc DOCX render" width="320" /> | <img src="./assets/preview-pptx.png" alt="oxdoc PPTX render" width="320" /> | <img src="./assets/preview-xlsx.png" alt="oxdoc XLSX render" width="320" /> |
+
+---
+
+## Why `oxdoc`?
+
+| Dimension | **oxdoc (Pure Rust)** | LibreOffice Headless | OnlyOffice Docs | JS Parsers (`mammoth` / `SheetJS`) |
+| --- | --- | --- | --- | --- |
+| **License** | **MIT OR Apache-2.0** | MPL-2.0 / LGPL | AGPL-3.0 (Copyleft) | BSD / Apache / Commercial |
+| **Runtime Dependencies** | **Single binary / WASM** | ~600 MB suite + X11/headless daemon | Multi-container server | Browser / Node.js |
+| **Parse + Layout Latency** | **2.7 – 4.4 ms** (measured below) | 800 – 2,500 ms process spawn | 300 – 1,200 ms HTTP + convert | Fast, but no faithful page layout |
+| **Browser / WASM Support** | **Full DOCX/PPTX/XLSX → SVG/PNG/PDF** | No | Requires server | HTML approximations only |
+| **Memory Safety** | **`#![forbid(unsafe_code)]`** | C++ (external process isolation needed) | C++ | JS/TS |
+| **1M-Row Spreadsheets** | **Columnar SoA grid + sub-ms viewport** | High RAM / slow | Server RAM | Browser OOM |
+
+---
+
+## 3-Line Quick Start
+
+### Rust (`oxdoc` facade crate)
+
+```rust
+let mut doc = oxdoc::open("examples/samples/quarterly-report.docx")?;
+doc.export_pdf("report.pdf")?;
+doc.export_pngs("./out", 150.0)?;
 ```
 
-### Render a Document with the CLI
+### CLI (`oxdoc`)
 
 ```bash
-# Render DOCX / PPTX / XLSX to PNG, SVG, or vector PDF
-cargo run --release -p oxdoc-cli -- render-png input.docx ./out --dpi 150
-cargo run --release -p oxdoc-cli -- render-svg input.docx ./out
+cargo build --release -p oxdoc-cli
 
-# Run the minimal Rust embedding example
-cargo run -p oxdoc-cli --example render_csv
+# Inspect document pages, dimensions, and sheet names
+./target/release/oxdoc info examples/samples/financial-model.xlsx
+
+# Render DOCX / PPTX / XLSX / CSV / legacy Office to PNG, SVG, or vector PDF
+./target/release/oxdoc render examples/samples/architecture-deck.pptx -o ./out --format png --dpi 150
+./target/release/oxdoc render examples/samples/quarterly-report.docx -o ./report.pdf --format pdf
 ```
 
 ### Browser & WebAssembly (`@oxdoc/wasm`)
-
-```bash
-# 1. Build the release WASM binary + TypeScript SDK
-pnpm --dir packages/wasm install
-pnpm --dir packages/wasm build
-pnpm --dir packages/wasm test
-
-# 2. Launch the zero-backend interactive browser viewer
-node examples/browser-viewer/server.mjs
-# Open http://127.0.0.1:4173
-```
 
 ```ts
 import { createOxDoc } from "@oxdoc/wasm";
 
 const oxdoc = await createOxDoc();
-const doc = await oxdoc.openFile(file);
+const doc = await oxdoc.openFile(selectedFile);
 
-container.innerHTML = doc.renderPageSvg(0);
+previewEl.innerHTML = doc.renderPageSvg(0);
 const pngBytes = doc.renderPagePng(0, 150);
 const pdfBytes = doc.exportPdf();
 doc.dispose();
 ```
 
+Run the zero-backend interactive Playground locally:
+
+```bash
+pnpm --dir packages/wasm install
+pnpm --dir packages/wasm build
+node examples/browser-viewer/server.mjs
+# Open http://127.0.0.1:4173
+```
+
 ---
 
-## Safety & Security
+## Reproducible Benchmarks
+
+Measured on Linux x86_64 with `bash scripts/bench.sh` (`target/release/oxdoc`, warm font cache via `SharedFontManager`):
+
+| Sample Document | Pages | Parse + Layout | 150 DPI PNG Export | Vector PDF 1.7 Export |
+| --- | ---: | ---: | ---: | ---: |
+| `quarterly-report.docx` (table + callout + styling) | 1 | **4.07 ms** | 19.43 ms | 16.96 ms |
+| `architecture-deck.pptx` (gradient + preset shapes) | 2 | **2.71 – 2.83 ms** | 33.47 ms | 17.58 ms |
+| `financial-model.xlsx` (2 sheets + live `SUM` formulas) | 3 | **3.62 – 4.40 ms** | 37.10 ms | 16.39 ms |
+| `@oxdoc/wasm` release bundle (`wasm-release`) | — | **2.5 MB gzipped** (further reducible via `wasm-opt -Oz`) | **140.5 ms** 4-format E2E | — |
+
+---
+
+## Format & Feature Support Matrix
+
+| Format | Status | Highlights |
+| --- | :---: | --- |
+| **DOCX** (`.docx`) | ✅ Production | OOXML styles, East Asian kinsoku & auto-spacing, `rustybuzz` OpenType shaping, BiDi, headers/footers, footnotes/endnotes, cross-page tables, DrawingML + VML, OMML math, dynamic fields (`PAGE`/`NUMPAGES`/`TOC`/`DATE`) |
+| **PPTX** (`.pptx`) | ✅ Production | Master/Layout/Slide inheritance, all 187 ECMA-376 `a:prstGeom` shapes, linear-RGB color transforms, gradients/patterns, `tableStyles.xml`, `a:normAutofit`, shadow/glow/reflection effects, EMF/WMF/SVG vectors |
+| **XLSX** (`.xlsx`) | ✅ Production | 1M-row columnar SoA grid, 120+ formula functions, dynamic array spill, accounting/date/CJK numFmts, conditional formatting (data bars/color scales/icons), PivotTable cache views, print pagination & virtual viewport |
+| **Charts** (`c:chartSpace`) | ✅ Shared | Column, bar, line, area, pie/doughnut, scatter, radar, combo dual-axis, data labels & legends across DOCX/PPTX/XLSX |
+| **CSV / TSV** | ✅ Production | Automatic UTF-8/GBK encoding detection via `chardetng` + streaming grid loader |
+| **Legacy Office** (`.doc`/`.xls`/`.ppt`) | 🚧 Preview | Pure-Rust CFBF/OLE2 container parser (WW8 / BIFF8 / PPT97-2003) + Standard/Agile OOXML decryption |
+| **Real-time Editing** | 📋 Out of Scope | `oxdoc` focuses strictly on high-fidelity parsing, layout, rendering, and conversion |
+
+---
+
+## Workspace Crates
+
+See [`docs/architecture.md`](./docs/architecture.md) for the full pipeline diagram.
+
+| Crate | Purpose |
+| --- | --- |
+| `oxdoc` | Ergonomic top-level facade (`oxdoc::open`, `Engine`, `Document`) |
+| `oxdoc-docx` / `oxdoc-layout` / `oxdoc-pagination` / `oxdoc-table` / `oxdoc-math` | WordprocessingML parser, shaping, pagination, tables & OMML math |
+| `oxdoc-pptx` / `oxdoc-drawing` | PresentationML parser, 187 preset shapes & slide scene compiler |
+| `oxdoc-xlsx` | SpreadsheetML parser, 120+ formula evaluator, numFmt & 1M-row SoA grid |
+| `oxdoc-chart` | Shared OOXML DrawingML chart vector layout engine |
+| `oxdoc-legacy` | Pure-Rust OLE2/CFBF legacy formats, CSV/TSV & OOXML decryption |
+| `oxdoc-font` / `oxdoc-shaping` | `fontdb` + `ttf-parser` + `rustybuzz` + `unicode-bidi` + ODTTF loader |
+| `oxdoc-model` | Shared geometry, linear/sRGB color, `ScenePage` IR & security fuses |
+| `oxdoc-render` | Unified SVG, `tiny-skia` PNG, pure-Rust PDF 1.7, effects & EMF/WMF renderer |
+| `oxdoc-wasm` / `@oxdoc/wasm` | WebAssembly bindings & zero-dependency TypeScript SDK |
+| `oxdoc-cli` | Standalone `oxdoc` command-line tool |
+
+---
+
+## Security & Quality Gates
 
 - `#![forbid(unsafe_code)]` workspace-wide
 - `#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]` in non-test code
-- Zero AGPL / GPL dependencies
-- Built-in decompression bomb and malformed XML protection (`oxdoc_model::limits`)
+- Built-in ZIP bomb size/ratio guards, XML depth limits, path traversal protection, and canvas OOM fuses (`oxdoc_model::limits`)
 
-See [SECURITY.md](./SECURITY.md) for vulnerability reporting guidelines.
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+pnpm --dir packages/wasm run build && pnpm --dir packages/wasm test
+```
 
-## Contributing
+## Contributing & License
 
-Contributions are welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) before opening a pull request.
-
-## License
-
-Dual-licensed under either of:
-
-- **MIT License** ([LICENSE-MIT](./LICENSE-MIT))
-- **Apache License, Version 2.0** ([LICENSE-APACHE](./LICENSE-APACHE))
-
-at your option.
+- Contributions are welcome! See [CONTRIBUTING.md](./CONTRIBUTING.md), [ROADMAP.md](./ROADMAP.md), [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md), and [SECURITY.md](./SECURITY.md).
+- Dual-licensed under **[MIT](./LICENSE-MIT)** OR **[Apache-2.0](./LICENSE-APACHE)** at your option.

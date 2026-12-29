@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description.workspace = true
+description = "Pure-Rust OLE2/CFBF legacy binary decoders (.doc/.xls/.ppt), CSV/TSV loader, and OOXML decryption"
 keywords.workspace = true
 categories.workspace = true
 

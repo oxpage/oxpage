@@ -4,15 +4,15 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-echo "==> Building oxdoc-wasm (wasm32-unknown-unknown, release)..."
-cargo build -p oxdoc-wasm --target wasm32-unknown-unknown --release
+echo "==> Building oxdoc-wasm (wasm32-unknown-unknown, profile=wasm-release)..."
+cargo build -p oxdoc-wasm --target wasm32-unknown-unknown --profile wasm-release
 
 echo "==> Generating WebAssembly ESM bindings into packages/wasm/pkg/..."
 rm -rf packages/wasm/pkg
 wasm-bindgen \
   --target web \
   --out-dir packages/wasm/pkg \
-  target/wasm32-unknown-unknown/release/oxdoc_wasm.wasm
+  target/wasm32-unknown-unknown/wasm-release/oxdoc_wasm.wasm
 
 if command -v wasm-opt >/dev/null 2>&1; then
   echo "==> Optimizing WASM binary with wasm-opt -Oz..."
@@ -20,3 +20,7 @@ if command -v wasm-opt >/dev/null 2>&1; then
 fi
 
 ls -lh packages/wasm/pkg/
+if command -v gzip >/dev/null 2>&1; then
+  GZIP_BYTES=$(gzip -9 -c packages/wasm/pkg/oxdoc_wasm_bg.wasm | wc -c)
+  echo "==> Gzipped WASM size: $((GZIP_BYTES / 1024)) KiB ($GZIP_BYTES bytes)"
+fi

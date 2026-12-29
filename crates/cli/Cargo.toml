@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description.workspace = true
+description = "Command-line renderer and document inspection tool for oxdoc"
 keywords.workspace = true
 categories.workspace = true
 
@@ -13,6 +13,7 @@ name = "oxdoc"
 path = "src/main.rs"
 
 [dependencies]
+oxdoc.workspace = true
 oxdoc-model.workspace = true
 oxdoc-docx.workspace = true
 oxdoc-pptx.workspace = true

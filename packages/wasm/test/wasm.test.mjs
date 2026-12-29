@@ -7,47 +7,47 @@ import { createOxDoc } from "../dist/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const wasmPath = path.resolve(__dirname, "../pkg/oxdoc_wasm_bg.wasm");
+const samplesDir = path.resolve(__dirname, "../../../examples/samples");
 
-test("@oxdoc/wasm loads WebAssembly binary and renders CSV to SVG, PNG, viewport, and PDF", async () => {
+const SAMPLE_CASES = [
+  { file: "quarterly-report.docx", kind: "docx", minPages: 1, expectedText: "Architecture" },
+  { file: "architecture-deck.pptx", kind: "pptx", minPages: 2, expectedText: "Pipeline" },
+  { file: "financial-model.xlsx", kind: "xlsx", minPages: 1, expectedText: "$3,573,000" },
+  { file: "revenue-summary.csv", kind: "xlsx", minPages: 1, expectedText: "Enterprise" },
+];
+
+test("@oxdoc/wasm renders DOCX, PPTX, XLSX (with live formulas), and CSV to SVG, PNG, and PDF", async () => {
   const wasmBytes = await readFile(wasmPath);
   const engine = await createOxDoc({ wasm: wasmBytes });
 
   try {
     assert.equal(engine.fontFaceCount, 0);
 
-    const csv = new TextEncoder().encode(
-      "Department,Q1,Q2,Q3,Total\nEngineering,420000,460000,510000,1390000\nProduct,280000,310000,340000,930000\n",
-    );
-    const doc = await engine.open("quarterly-budget.csv", csv);
+    for (const c of SAMPLE_CASES) {
+      const bytes = await readFile(path.join(samplesDir, c.file));
+      const doc = await engine.open(c.file, bytes);
+      try {
+        assert.equal(doc.kind, c.kind, `${c.file} kind mismatch`);
+        assert.ok(doc.pageCount >= c.minPages, `${c.file} pageCount ${doc.pageCount} < ${c.minPages}`);
 
-    try {
-      assert.equal(doc.kind, "xlsx");
-      assert.ok(doc.pageCount >= 1);
-      assert.equal(doc.sheetNames.length, 1);
+        const svg = doc.renderPageSvg(0);
+        assert.ok(svg.includes("<svg"), `${c.file} missing <svg`);
+        assert.ok(svg.includes(c.expectedText), `${c.file} SVG missing expected text "${c.expectedText}"`);
 
-      const svg = doc.renderPageSvg(0);
-      assert.ok(svg.includes("<svg"), "expected SVG output");
-      assert.ok(svg.includes("Engineering"), "expected cell text in SVG");
+        if (c.kind === "xlsx") {
+          assert.ok(doc.sheetNames.length >= 1);
+          const vp = doc.renderSheetViewportSvg(0, { scrollX: 0, scrollY: 0, widthPt: 640, heightPt: 360 });
+          assert.ok(vp.includes("<svg"), `${c.file} viewport missing <svg`);
+        }
 
-      const viewportSvg = doc.renderSheetViewportSvg(0, {
-        scrollX: 0,
-        scrollY: 0,
-        widthPt: 640,
-        heightPt: 360,
-      });
-      assert.ok(viewportSvg.includes("<svg"), "expected viewport SVG output");
+        const png = doc.renderPagePng(0, 96);
+        assert.deepEqual(Array.from(png.slice(0, 4)), [0x89, 0x50, 0x4e, 0x47], `${c.file} invalid PNG magic`);
 
-      const png = doc.renderPagePng(0, 96);
-      assert.equal(png[0], 0x89);
-      assert.equal(png[1], 0x50);
-      assert.equal(png[2], 0x4e);
-      assert.equal(png[3], 0x47);
-
-      const pdf = doc.exportPdf();
-      const header = new TextDecoder().decode(pdf.slice(0, 8));
-      assert.equal(header, "%PDF-1.7");
-    } finally {
-      doc.dispose();
+        const pdf = doc.exportPdf();
+        assert.equal(new TextDecoder().decode(pdf.slice(0, 8)), "%PDF-1.7", `${c.file} invalid PDF header`);
+      } finally {
+        doc.dispose();
+      }
     }
   } finally {
     engine.dispose();

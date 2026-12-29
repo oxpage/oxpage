@@ -1,0 +1,132 @@
+<p align="center">
+  <img src="./assets/oxdoc-banner.svg" alt="oxdoc — 纯 Rust 零 AGPL 跨平台 Office 文档排版渲染引擎" width="100%" />
+</p>
+
+<p align="center">
+  <a href="./README.md">English</a> ·
+  <a href="./README.zh-CN.md"><strong>简体中文</strong></a> ·
+  <a href="./docs/architecture.md">架构设计</a> ·
+  <a href="./ROADMAP.md">路线图</a> ·
+  <a href="./examples/browser-viewer/README.md">浏览器在线演示</a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-2563eb.svg" alt="MIT OR Apache-2.0" />
+  <img src="https://img.shields.io/badge/rust-2024%20(MSRV%201.88)-orange.svg" alt="Rust Edition 2024" />
+  <img src="https://img.shields.io/badge/unsafe-forbid-10b981.svg" alt="禁止 unsafe" />
+  <img src="https://img.shields.io/badge/wasm-2.5%20MB%20gzipped-8b5cf6.svg" alt="WASM 2.5 MB gzipped" />
+  <img src="https://img.shields.io/badge/AGPL-zero-0f172a.svg" alt="零 AGPL" />
+</p>
+
+**oxdoc** 是一个纯 Rust、内存安全、零 AGPL 依赖的跨平台 Office 文档排版与渲染引擎。无需安装 LibreOffice、无需无头浏览器，单二进制或浏览器 WebAssembly 即可直接解析、塑形、分页、计算公式并将 **DOCX、PPTX、XLSX、CSV/TSV 及旧版 Office（`.doc`/`.xls`/`.ppt`）** 高保真渲染为 **SVG、PNG（`tiny-skia`）与纯 Rust 矢量 PDF 1.7**。
+
+---
+
+## 真实渲染效果（由 `oxdoc` 自身实时渲染）
+
+以下三张图片均直接由 `oxdoc render --format png --dpi 144` 渲染 [`examples/samples/`](./examples/samples) 中的样例文件生成：
+
+| Word 文档（`quarterly-report.docx`） | PowerPoint 演示（`architecture-deck.pptx`） | Excel 实时公式（`financial-model.xlsx`） |
+| :---: | :---: | :---: |
+| <img src="./assets/preview-docx.png" alt="oxdoc DOCX 渲染效果" width="320" /> | <img src="./assets/preview-pptx.png" alt="oxdoc PPTX 渲染效果" width="320" /> | <img src="./assets/preview-xlsx.png" alt="oxdoc XLSX 渲染效果" width="320" /> |
+
+---
+
+## 为什么选择 `oxdoc`？
+
+| 对比维度 | **oxdoc（纯 Rust）** | LibreOffice Headless | OnlyOffice Docs | 前端 JS 解析器（mammoth / SheetJS） |
+| --- | --- | --- | --- | --- |
+| **开源协议** | **MIT OR Apache-2.0** | MPL-2.0 / LGPL | AGPL-3.0（强传染） | BSD / Apache / 商业 |
+| **运行依赖** | **单一二进制 / WASM** | ~600 MB 套件 + 进程守护 | 多容器重型服务 | 浏览器 / Node.js |
+| **解析 + 排版耗时** | **2.7 – 4.4 ms**（见下方实测） | 800 – 2,500 ms 进程启动 | 300 – 1,200 ms 网络转换 | 快，但缺少精确版式分页 |
+| **浏览器离线 WASM** | **完整支持 SVG / PNG / 矢量 PDF** | 不支持 | 必须依赖服务端 | 仅 HTML 近似展示 |
+| **内存与安全隔离** | **`#![forbid(unsafe_code)]`** | C++（需额外沙箱隔离） | C++ | JS/TS |
+| **百万行大表格** | **列式 SoA 紧凑块 + 亚毫秒视口** | 高内存 / 易卡顿 | 依赖大内存服务器 | 浏览器易 OOM |
+
+---
+
+## 3 行代码快速上手
+
+### Rust 后端嵌入（统一门面 `oxdoc`）
+
+```rust
+let mut doc = oxdoc::open("examples/samples/quarterly-report.docx")?;
+doc.export_pdf("report.pdf")?;
+doc.export_pngs("./out", 150.0)?;
+```
+
+### 命令行工具（`oxdoc`）
+
+```bash
+cargo build --release -p oxdoc-cli
+
+# 查看文档页数、页面物理尺寸与工作表列表
+./target/release/oxdoc info examples/samples/financial-model.xlsx
+
+# 将 DOCX / PPTX / XLSX / CSV / 旧版 Office 渲染为 PNG、SVG 或矢量 PDF
+./target/release/oxdoc render examples/samples/architecture-deck.pptx -o ./out --format png --dpi 150
+./target/release/oxdoc render examples/samples/quarterly-report.docx -o ./report.pdf --format pdf
+```
+
+### 浏览器 WebAssembly 离线预览（`@oxdoc/wasm`）
+
+```ts
+import { createOxDoc } from "@oxdoc/wasm";
+
+const oxdoc = await createOxDoc();
+const doc = await oxdoc.openFile(selectedFile);
+
+previewEl.innerHTML = doc.renderPageSvg(0);
+const pngBytes = doc.renderPagePng(0, 150);
+const pdfBytes = doc.exportPdf();
+doc.dispose();
+```
+
+一键启动零后端交互式浏览器 Playground：
+
+```bash
+pnpm --dir packages/wasm install
+pnpm --dir packages/wasm build
+node examples/browser-viewer/server.mjs
+# 浏览器打开 http://127.0.0.1:4173
+```
+
+---
+
+## 可复现性能基准
+
+在 Linux x86_64 环境下直接运行 `bash scripts/bench.sh` 实测（`target/release/oxdoc`，`SharedFontManager` 复用字体缓存）：
+
+| 测试样例 | 页数 | 解析 + 排版 | 150 DPI PNG 导出 | 纯 Rust 矢量 PDF 导出 |
+| --- | ---: | ---: | ---: | ---: |
+| `quarterly-report.docx`（表格 + 提示块 + 排版） | 1 | **4.07 ms** | 19.43 ms | 16.96 ms |
+| `architecture-deck.pptx`（渐变 + 预设图形） | 2 | **2.71 – 2.83 ms** | 33.47 ms | 17.58 ms |
+| `financial-model.xlsx`（多 Sheet + 实时 `SUM` 公式） | 3 | **3.62 – 4.40 ms** | 37.10 ms | 16.39 ms |
+| `@oxdoc/wasm` 体积（`wasm-release`） | — | **2.5 MB gzip**（配合 `wasm-opt -Oz` 可进一步压缩） | 四格式全量 E2E 仅 **140.5 ms** | — |
+
+---
+
+## 格式与能力支持矩阵
+
+| 格式 | 状态 | 核心能力 |
+| --- | :---: | --- |
+| **DOCX** (`.docx`) | ✅ 生产可用 | 完整样式继承、中日韩禁则与自动间距、`rustybuzz` OpenType 塑形、BiDi、页眉页脚、脚注尾注、跨页嵌套表格、DrawingML + VML、OMML 数学公式、动态域求值 |
+| **PPTX** (`.pptx`) | ✅ 生产可用 | 母版/版式/幻灯片继承、全量 187 种 ECMA-376 预设图形、Linear-RGB 色彩管线、渐变与图案填充、`tableStyles.xml`、`a:normAutofit`、阴影/发光/倒影滤镜、EMF/WMF/SVG 矢量图 |
+| **XLSX** (`.xlsx`) | ✅ 生产可用 | 百万行级列式 SoA 网格、120+ 内置公式函数与动态数组溢出、会计/本地化日期/中文大写格式、条件格式（数据条/色阶/图标集）、透视表缓存、打印分页与虚拟视口 |
+| **图表** (`c:chartSpace`) | ✅ 三端共享 | 柱状、条形、折线、面积、饼图/圆环、散点、雷达、双轴组合图、数据标签与图例 |
+| **CSV / TSV** | ✅ 生产可用 | `chardetng` 自动识别 UTF-8 / GBK 编码并流式装载 |
+| **旧版二进制 Office** (`.doc`/`.xls`/`.ppt`) | 🚧 预览阶段 | 纯 Rust CFBF/OLE2 解码器（WW8 / BIFF8 / PPT97-2003）+ OOXML Standard/Agile 加密解密 |
+| **在线协同编辑** | 📋 不在范围 | `oxdoc` 专注高保真文档解析、排版、渲染与格式转换 |
+
+---
+
+## 安全与工程红线
+
+- 全仓开启 `#![forbid(unsafe_code)]`
+- 非测试代码严禁 `.unwrap()` / `.expect()` / `panic!()`
+- 内建 ZIP 炸弹大小/膨胀比限制、XML 嵌套深度保护、路径穿越拦截与超大画布 OOM 熔断（`oxdoc_model::limits`）
+
+## 参与贡献与开源协议
+
+- 欢迎提交 Issue 与 Pull Request，详见 [CONTRIBUTING.md](./CONTRIBUTING.md)、[ROADMAP.md](./ROADMAP.md)、[CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) 与 [SECURITY.md](./SECURITY.md)。
+- 采用 **[MIT](./LICENSE-MIT)** 与 **[Apache-2.0](./LICENSE-APACHE)** 双协议授权，可任选其一使用。

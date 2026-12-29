@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description.workspace = true
+description = "Pure-Rust OOXML SpreadsheetML (.xlsx) parser, 120+ formula evaluator, and 1M-row SoA layout engine"
 keywords.workspace = true
 categories.workspace = true
 

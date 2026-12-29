@@ -45,18 +45,186 @@ fn load_fonts(font_dir: Option<&Path>) -> FontManager {
     fm
 }
 
+fn print_usage() {
+    println!(
+        "oxdoc {} — Pure-Rust, zero-AGPL Office document layout & rendering CLI",
+        env!("CARGO_PKG_VERSION")
+    );
+    println!();
+    println!("USAGE:");
+    println!(
+        "  oxdoc render <input> -o <out> [--format png|svg|pdf] [--dpi 150] [--font-dir <dir>] [--password <pwd>]"
+    );
+    println!("  oxdoc info <input> [--font-dir <dir>] [--password <pwd>]");
+    println!("  oxdoc --version | --help");
+    println!();
+    println!("SUPPORTED INPUTS:");
+    println!("  .docx, .pptx, .xlsx, .csv, .tsv, .doc, .xls, .ppt (plus encrypted OOXML)");
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
-    if args.len() < 3 {
-        eprintln!("Usage:");
-        eprintln!("  oxdoc layout <input.docx> <output.json> [--font-dir <dir>]");
-        eprintln!("  oxdoc render-png <input.docx> <out_dir> [--dpi 150] [--font-dir <dir>]");
-        eprintln!("  oxdoc render-svg <input.docx> <out_dir> [--font-dir <dir>]");
-        eprintln!("  oxdoc batch <fixtures_root> <out_root> [--font-dir <dir>]");
-        std::process::exit(2);
+    if args.len() < 2 || matches!(args[1].as_str(), "-h" | "--help" | "help") {
+        print_usage();
+        return Ok(());
+    }
+    if matches!(args[1].as_str(), "-V" | "--version" | "version") {
+        println!("oxdoc {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
     }
 
     let cmd = args[1].as_str();
+    if cmd == "render" || cmd == "info" {
+        if args.len() < 3 {
+            print_usage();
+            std::process::exit(2);
+        }
+        let input = Path::new(&args[2]);
+        let mut out_path: Option<PathBuf> = None;
+        let mut format = String::from("png");
+        let mut dpi: f64 = 150.0;
+        let mut font_dir: Option<PathBuf> = None;
+        let mut password: Option<String> = None;
+        let mut include_hidden = false;
+
+        let mut i = 3;
+        while i < args.len() {
+            match args[i].as_str() {
+                "-o" | "--out" | "--output" if i + 1 < args.len() => {
+                    out_path = Some(PathBuf::from(&args[i + 1]));
+                    i += 2;
+                }
+                "-f" | "--format" if i + 1 < args.len() => {
+                    format = args[i + 1].to_ascii_lowercase();
+                    i += 2;
+                }
+                "--dpi" if i + 1 < args.len() => {
+                    dpi = args[i + 1].parse::<f64>().unwrap_or(150.0);
+                    i += 2;
+                }
+                "--font-dir" if i + 1 < args.len() => {
+                    font_dir = Some(PathBuf::from(&args[i + 1]));
+                    i += 2;
+                }
+                "--password" if i + 1 < args.len() => {
+                    password = Some(args[i + 1].clone());
+                    i += 2;
+                }
+                "--include-hidden" => {
+                    include_hidden = true;
+                    i += 1;
+                }
+                other if !other.starts_with('-') && out_path.is_none() => {
+                    out_path = Some(PathBuf::from(other));
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
+
+        let mut engine = oxdoc::Engine::new();
+        if let Some(ref d) = font_dir {
+            engine.load_font_dir(d);
+        } else {
+            let win_fonts = Path::new("/mnt/c/Windows/Fonts");
+            if win_fonts.exists() {
+                engine.load_font_dir(win_fonts);
+            }
+        }
+
+        let t0 = Instant::now();
+        let mut doc = engine.open_with_options(
+            input,
+            &oxdoc::OpenOptions {
+                password,
+                include_hidden_slides: include_hidden,
+                force_recalc_formulas: false,
+            },
+        )?;
+        if let Some(ref d) = font_dir {
+            doc.load_font_dir(d);
+        }
+        let open_ms = (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+
+        if cmd == "info" {
+            let info = doc.info();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "file": input.display().to_string(),
+                    "kind": info.kind,
+                    "pageCount": info.page_count,
+                    "sheetNames": info.sheet_names,
+                    "pages": info.pages,
+                    "openMs": open_ms,
+                }))?
+            );
+            return Ok(());
+        }
+
+        let target = out_path.unwrap_or_else(|| {
+            if format == "pdf" {
+                PathBuf::from("output.pdf")
+            } else {
+                PathBuf::from("out")
+            }
+        });
+        let t_render = Instant::now();
+        let written: Vec<String> = match format.as_str() {
+            "pdf" => {
+                let pdf_target = if target.is_dir()
+                    || target
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| !e.eq_ignore_ascii_case("pdf"))
+                        .unwrap_or(true)
+                {
+                    fs::create_dir_all(&target)?;
+                    let stem = input
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("document");
+                    target.join(format!("{stem}.pdf"))
+                } else {
+                    target
+                };
+                doc.export_pdf(&pdf_target)?;
+                vec![pdf_target.display().to_string()]
+            }
+            "svg" => doc
+                .export_svgs(&target)?
+                .into_iter()
+                .map(|p| p.display().to_string())
+                .collect(),
+            "png" => doc
+                .export_pngs(&target, dpi)?
+                .into_iter()
+                .map(|p| p.display().to_string())
+                .collect(),
+            other => {
+                eprintln!("Unsupported format '{other}'. Expected one of: png, svg, pdf");
+                std::process::exit(2);
+            }
+        };
+        let render_ms = (t_render.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "kind": doc.kind(),
+                "format": format,
+                "pages": doc.page_count(),
+                "openMs": open_ms,
+                "renderMs": render_ms,
+                "outputs": written,
+            }))?
+        );
+        return Ok(());
+    }
+
+    if args.len() < 3 {
+        print_usage();
+        std::process::exit(2);
+    }
     let mut font_dir: Option<PathBuf> = None;
     let mut dpi: f64 = 150.0;
     let mut also_png = false;

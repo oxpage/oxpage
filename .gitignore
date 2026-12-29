@@ -4,8 +4,11 @@ node_modules/
 *.png
 *.svg
 *.pdf
+!assets/*.png
+!assets/*.svg
 .DS_Store
 .idea/
 .vscode/
 pkg/
 dist/
+_site/

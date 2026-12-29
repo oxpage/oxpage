@@ -1,0 +1,24 @@
+[package]
+name = "oxdoc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Ergonomic pure-Rust facade for parsing, laying out, and rendering Office documents (DOCX, PPTX, XLSX, CSV, legacy Office) to SVG, PNG, and vector PDF"
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+oxdoc-model.workspace = true
+oxdoc-font.workspace = true
+oxdoc-docx.workspace = true
+oxdoc-pptx.workspace = true
+oxdoc-xlsx.workspace = true
+oxdoc-legacy.workspace = true
+oxdoc-pagination.workspace = true
+oxdoc-render.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
