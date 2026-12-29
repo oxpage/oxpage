@@ -8,10 +8,10 @@
     clippy::print_stderr
 )]
 
-use oxdoc_font::FontManager;
-use oxdoc_layout::{CharStyleSpan, LayoutOptions, layout_paragraph_with_options};
-use oxdoc_model::*;
-use oxdoc_table::LaidOutTableBorder;
+use oxpage_font::FontManager;
+use oxpage_layout::{CharStyleSpan, LayoutOptions, layout_paragraph_with_options};
+use oxpage_model::*;
+use oxpage_table::LaidOutTableBorder;
 
 /// Emit background shading, coalesced full-color `SceneCmd::DrawText`, and underline/strikethrough strokes
 /// for a positioned line whose characters already have page-space `x_pt` and `y_baseline_pt`.

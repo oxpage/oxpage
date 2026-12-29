@@ -11,7 +11,7 @@
 //! 1900-02-29 leap bug at serial 60), and 1904 date system.
 
 use crate::model::{CellRawValue, SharedStringItem};
-use oxdoc_model::Rgba;
+use oxpage_model::Rgba;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq)]

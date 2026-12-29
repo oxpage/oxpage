@@ -14,9 +14,9 @@ use std::path::Path;
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum UnifiedDocument {
-    Docx(oxdoc_model::Document),
-    Pptx(oxdoc_pptx::PresentationDoc),
-    Xlsx(oxdoc_xlsx::Workbook),
+    Docx(oxpage_model::Document),
+    Pptx(oxpage_pptx::PresentationDoc),
+    Xlsx(oxpage_xlsx::Workbook),
 }
 
 /// Returns `true` if `bytes` begins with a ZIP local-file / empty-archive / spanned header.
@@ -49,9 +49,9 @@ pub fn load_document(
 
     // 2. Dispatch by extension (with container magic routing for Office/ET/DPS)
     match ext.as_deref() {
-        Some("docx") => Ok(UnifiedDocument::Docx(oxdoc_docx::parse_docx_bytes(bytes)?)),
-        Some("pptx") => Ok(UnifiedDocument::Pptx(oxdoc_pptx::parse_pptx_bytes(bytes)?)),
-        Some("xlsx" | "xlsm") => Ok(UnifiedDocument::Xlsx(oxdoc_xlsx::parse_xlsx_bytes(bytes)?)),
+        Some("docx") => Ok(UnifiedDocument::Docx(oxpage_docx::parse_docx_bytes(bytes)?)),
+        Some("pptx") => Ok(UnifiedDocument::Pptx(oxpage_pptx::parse_pptx_bytes(bytes)?)),
+        Some("xlsx" | "xlsm") => Ok(UnifiedDocument::Xlsx(oxpage_xlsx::parse_xlsx_bytes(bytes)?)),
         Some("csv") => Ok(UnifiedDocument::Xlsx(parse_csv_bytes(bytes)?)),
         Some("tsv") => Ok(UnifiedDocument::Xlsx(parse_csv_bytes_with_options(
             bytes,
@@ -65,7 +65,7 @@ pub fn load_document(
         Some("ppt") => Ok(UnifiedDocument::Pptx(parse_ppt_bytes(bytes)?)),
         Some("wps") => {
             if is_zip_container(bytes) {
-                Ok(UnifiedDocument::Docx(oxdoc_docx::parse_docx_bytes(bytes)?))
+                Ok(UnifiedDocument::Docx(oxpage_docx::parse_docx_bytes(bytes)?))
             } else if CfbfArchive::is_cfbf(bytes) {
                 Ok(UnifiedDocument::Docx(parse_doc_bytes(bytes)?))
             } else {
@@ -76,7 +76,7 @@ pub fn load_document(
         }
         Some("et") => {
             if is_zip_container(bytes) {
-                Ok(UnifiedDocument::Xlsx(oxdoc_xlsx::parse_xlsx_bytes(bytes)?))
+                Ok(UnifiedDocument::Xlsx(oxpage_xlsx::parse_xlsx_bytes(bytes)?))
             } else if CfbfArchive::is_cfbf(bytes) {
                 Ok(UnifiedDocument::Xlsx(parse_xls_bytes(bytes)?))
             } else {
@@ -87,7 +87,7 @@ pub fn load_document(
         }
         Some("dps") => {
             if is_zip_container(bytes) {
-                Ok(UnifiedDocument::Pptx(oxdoc_pptx::parse_pptx_bytes(bytes)?))
+                Ok(UnifiedDocument::Pptx(oxpage_pptx::parse_pptx_bytes(bytes)?))
             } else if CfbfArchive::is_cfbf(bytes) {
                 Ok(UnifiedDocument::Pptx(parse_ppt_bytes(bytes)?))
             } else {
@@ -102,13 +102,13 @@ pub fn load_document(
 
 fn dispatch_ooxml_zip(ext: Option<&str>, zip_bytes: &[u8]) -> Result<UnifiedDocument, LegacyError> {
     match ext {
-        Some("docx" | "wps") => Ok(UnifiedDocument::Docx(oxdoc_docx::parse_docx_bytes(
+        Some("docx" | "wps") => Ok(UnifiedDocument::Docx(oxpage_docx::parse_docx_bytes(
             zip_bytes,
         )?)),
-        Some("pptx" | "dps") => Ok(UnifiedDocument::Pptx(oxdoc_pptx::parse_pptx_bytes(
+        Some("pptx" | "dps") => Ok(UnifiedDocument::Pptx(oxpage_pptx::parse_pptx_bytes(
             zip_bytes,
         )?)),
-        Some("xlsx" | "xlsm" | "et") => Ok(UnifiedDocument::Xlsx(oxdoc_xlsx::parse_xlsx_bytes(
+        Some("xlsx" | "xlsm" | "et") => Ok(UnifiedDocument::Xlsx(oxpage_xlsx::parse_xlsx_bytes(
             zip_bytes,
         )?)),
         _ => sniff_zip_ooxml(zip_bytes),
@@ -139,15 +139,15 @@ fn dispatch_by_magic(ext: Option<&str>, bytes: &[u8]) -> Result<UnifiedDocument,
 
 fn sniff_zip_ooxml(zip_bytes: &[u8]) -> Result<UnifiedDocument, LegacyError> {
     if contains_subslice(zip_bytes, b"word/document.xml") {
-        Ok(UnifiedDocument::Docx(oxdoc_docx::parse_docx_bytes(
+        Ok(UnifiedDocument::Docx(oxpage_docx::parse_docx_bytes(
             zip_bytes,
         )?))
     } else if contains_subslice(zip_bytes, b"xl/workbook.xml") {
-        Ok(UnifiedDocument::Xlsx(oxdoc_xlsx::parse_xlsx_bytes(
+        Ok(UnifiedDocument::Xlsx(oxpage_xlsx::parse_xlsx_bytes(
             zip_bytes,
         )?))
     } else if contains_subslice(zip_bytes, b"ppt/presentation.xml") {
-        Ok(UnifiedDocument::Pptx(oxdoc_pptx::parse_pptx_bytes(
+        Ok(UnifiedDocument::Pptx(oxpage_pptx::parse_pptx_bytes(
             zip_bytes,
         )?))
     } else {

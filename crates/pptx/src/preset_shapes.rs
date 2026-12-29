@@ -2,7 +2,7 @@
 //! preset shape geometries (`a:prstGeom` + `a:avLst`) plus `a:custGeom` formula evaluation.
 
 use crate::model::{CustomFormulaCmd, CustomFormulaPath};
-use oxdoc_model::{PathOp, rect_path_ops};
+use oxpage_model::{PathOp, rect_path_ops};
 use std::collections::HashMap;
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 

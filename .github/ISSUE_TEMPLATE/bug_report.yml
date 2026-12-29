@@ -8,14 +8,14 @@ body:
     attributes:
       label: Component
       options:
-        - oxdoc (Rust facade / CLI)
-        - oxdoc-docx / layout / pagination
-        - oxdoc-pptx / drawing
-        - oxdoc-xlsx (formulas / grid / numfmt)
-        - oxdoc-chart / oxdoc-math
-        - oxdoc-legacy (DOC / XLS / PPT / CSV / decrypt)
-        - oxdoc-render (SVG / PNG / PDF)
-        - "@oxdoc/wasm (Browser / Node.js)"
+        - oxpage (Rust facade / CLI)
+        - oxpage-docx / layout / pagination
+        - oxpage-pptx / drawing
+        - oxpage-xlsx (formulas / grid / numfmt)
+        - oxpage-chart / oxpage-math
+        - oxpage-legacy (DOC / XLS / PPT / CSV / decrypt)
+        - oxpage-render (SVG / PNG / PDF)
+        - "@oxpage/wasm (Browser / Node.js)"
     validations:
       required: true
   - type: textarea
@@ -36,4 +36,4 @@ body:
     id: env
     attributes:
       label: Environment
-      placeholder: "e.g. Linux x86_64, Rust 1.88, Chrome 132, oxdoc 0.1.0"
+      placeholder: "e.g. Linux x86_64, Rust 1.88, Chrome 132, oxpage 0.1.0"

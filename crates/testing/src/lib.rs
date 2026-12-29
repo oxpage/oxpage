@@ -3,15 +3,15 @@
 
 #[cfg(test)]
 mod tests {
-    use oxdoc_docx::parse_docx_bytes;
-    use oxdoc_drawing::rotated_extent_pt;
-    use oxdoc_font::FontManager;
-    use oxdoc_layout::compute_line_box_height;
-    use oxdoc_model::*;
-    use oxdoc_pagination::paginate_document;
-    use oxdoc_pptx::{layout_presentation, parse_pptx_bytes};
-    use oxdoc_render::{render_page_svg, render_scene_png, render_scene_svg};
-    use oxdoc_xlsx::{
+    use oxpage_docx::parse_docx_bytes;
+    use oxpage_drawing::rotated_extent_pt;
+    use oxpage_font::FontManager;
+    use oxpage_layout::compute_line_box_height;
+    use oxpage_model::*;
+    use oxpage_pagination::paginate_document;
+    use oxpage_pptx::{layout_presentation, parse_pptx_bytes};
+    use oxpage_render::{render_page_svg, render_scene_png, render_scene_svg};
+    use oxpage_xlsx::{
         ColumnWidthConfig, evaluate_workbook, excel_serial_to_ymd, layout_viewport,
         layout_workbook_print, parse_xlsx_bytes, xml_col_width_to_pt,
     };

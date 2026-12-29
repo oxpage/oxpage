@@ -2,17 +2,17 @@
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use oxdoc_docx::parse_docx_bytes;
-use oxdoc_font::FontManager;
-use oxdoc_legacy::{UnifiedDocument, load_document};
-use oxdoc_pagination::paginate_document;
-use oxdoc_pptx::{
+use oxpage_docx::parse_docx_bytes;
+use oxpage_font::FontManager;
+use oxpage_legacy::{UnifiedDocument, load_document};
+use oxpage_pagination::paginate_document;
+use oxpage_pptx::{
     PptxLayoutOptions, layout_presentation, layout_presentation_with_options, parse_pptx_bytes,
 };
-use oxdoc_render::{
+use oxpage_render::{
     render_page_png, render_page_svg, render_scene_png, render_scene_svg_with_media,
 };
-use oxdoc_xlsx::{evaluate_workbook, layout_viewport, layout_workbook_print, parse_xlsx_bytes};
+use oxpage_xlsx::{evaluate_workbook, layout_viewport, layout_workbook_print, parse_xlsx_bytes};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -47,16 +47,16 @@ fn load_fonts(font_dir: Option<&Path>) -> FontManager {
 
 fn print_usage() {
     println!(
-        "oxdoc {} — Pure-Rust, zero-AGPL Office document layout & rendering CLI",
+        "oxpage {} — Pure-Rust, zero-AGPL Office document layout & rendering CLI",
         env!("CARGO_PKG_VERSION")
     );
     println!();
     println!("USAGE:");
     println!(
-        "  oxdoc render <input> -o <out> [--format png|svg|pdf] [--dpi 150] [--font-dir <dir>] [--password <pwd>]"
+        "  oxpage render <input> -o <out> [--format png|svg|pdf] [--dpi 150] [--font-dir <dir>] [--password <pwd>]"
     );
-    println!("  oxdoc info <input> [--font-dir <dir>] [--password <pwd>]");
-    println!("  oxdoc --version | --help");
+    println!("  oxpage info <input> [--font-dir <dir>] [--password <pwd>]");
+    println!("  oxpage --version | --help");
     println!();
     println!("SUPPORTED INPUTS:");
     println!("  .docx, .pptx, .xlsx, .csv, .tsv, .doc, .xls, .ppt (plus encrypted OOXML)");
@@ -69,7 +69,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if matches!(args[1].as_str(), "-V" | "--version" | "version") {
-        println!("oxdoc {}", env!("CARGO_PKG_VERSION"));
+        println!("oxpage {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
 
@@ -122,7 +122,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        let mut engine = oxdoc::Engine::new();
+        let mut engine = oxpage::Engine::new();
         if let Some(ref d) = font_dir {
             engine.load_font_dir(d);
         } else {
@@ -135,7 +135,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let t0 = Instant::now();
         let mut doc = engine.open_with_options(
             input,
-            &oxdoc::OpenOptions {
+            &oxpage::OpenOptions {
                 password,
                 include_hidden_slides: include_hidden,
                 force_recalc_formulas: false,
@@ -690,7 +690,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .iter()
                         .flat_map(|pg| pg.cmds.iter())
                         .map(|cmd| match cmd {
-                            oxdoc_model::SceneCmd::DrawText(t) => t.text.chars().count(),
+                            oxpage_model::SceneCmd::DrawText(t) => t.text.chars().count(),
                             _ => 0,
                         })
                         .sum();

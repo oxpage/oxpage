@@ -1,11 +1,11 @@
 [package]
-name = "oxdoc-model"
+name = "oxpage-model"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Shared geometry, color, ScenePage/LayoutPage IR, and security limits for oxdoc"
+description = "Shared geometry, color, ScenePage/LayoutPage IR, and security limits for oxpage"
 keywords.workspace = true
 categories.workspace = true
 

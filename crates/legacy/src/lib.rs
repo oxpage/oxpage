@@ -19,7 +19,7 @@ pub mod xls;
 
 use thiserror::Error;
 
-/// Unified error type returned by all `oxdoc-legacy` parsers, decryptors, and container routers.
+/// Unified error type returned by all `oxpage-legacy` parsers, decryptors, and container routers.
 #[derive(Debug, Error)]
 pub enum LegacyError {
     #[error("invalid or unsupported container format: {0}")]
@@ -41,13 +41,13 @@ pub enum LegacyError {
     #[error("CSV parse error: {0}")]
     Csv(String),
     #[error("security limit exceeded: {0}")]
-    Limit(#[from] oxdoc_model::LimitError),
+    Limit(#[from] oxpage_model::LimitError),
     #[error("DOCX parse error: {0}")]
-    Docx(#[from] oxdoc_docx::DocxError),
+    Docx(#[from] oxpage_docx::DocxError),
     #[error("PPTX parse error: {0}")]
-    Pptx(#[from] oxdoc_pptx::PptxError),
+    Pptx(#[from] oxpage_pptx::PptxError),
     #[error("XLSX parse error: {0}")]
-    Xlsx(#[from] oxdoc_xlsx::XlsxError),
+    Xlsx(#[from] oxpage_xlsx::XlsxError),
 }
 
 pub use cfbf::CfbfArchive;

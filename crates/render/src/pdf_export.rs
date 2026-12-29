@@ -18,8 +18,8 @@ use crate::scene_render::{
 };
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
-use oxdoc_font::{FontManager, LoadedFont};
-use oxdoc_model::{
+use oxpage_font::{FontManager, LoadedFont};
+use oxpage_model::{
     Affine2D, FillStyle, GradientStop, LayoutPage, PathOp, Rgba, SceneCmd, SceneEffect, ScenePage,
     SceneText, SecurityLimits, StrokeStyle, rect_path_ops, validate_page_count,
 };
@@ -48,7 +48,7 @@ pub fn layout_page_to_scene(page: &LayoutPage) -> ScenePage {
         tag: Some("page-bg".to_string()),
     });
 
-    let push_image = |cmds: &mut Vec<SceneCmd>, im: &oxdoc_model::LayoutImage| {
+    let push_image = |cmds: &mut Vec<SceneCmd>, im: &oxpage_model::LayoutImage| {
         let x0 = im.bbox_pt[0];
         let y0 = im.bbox_pt[1];
         let x1 = x0 + im.width_pt.max(0.0);

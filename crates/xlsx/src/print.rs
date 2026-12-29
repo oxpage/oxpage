@@ -16,9 +16,9 @@ use crate::style::{
     DataBarOverlay, IconBadgeOverlay, ResolvedBorderSide, ResolvedCellStyle,
     apply_conditional_formatting, resolve_cell_style, resolve_color,
 };
-use oxdoc_chart::{ChartRenderOptions, render_chart_to_scene_with_options};
-use oxdoc_font::FontManager;
-use oxdoc_model::{
+use oxpage_chart::{ChartRenderOptions, render_chart_to_scene_with_options};
+use oxpage_font::FontManager;
+use oxpage_model::{
     Affine2D, FillStyle, GradientStop, PathOp, Rgba, SceneCmd, SceneDocument, ScenePage, SceneText,
     StrokeStyle, rect_path_ops,
 };
@@ -319,7 +319,7 @@ fn print_horizontal_scale_for_workbook(
         &grid.config.fallback_font_name,
         grid.config.fallback_font_size_pt,
     );
-    let prefer_cjk = oxdoc_font::is_cjk_family_name(&font_name);
+    let prefer_cjk = oxpage_font::is_cjk_family_name(&font_name);
     let loaded = fonts.resolve(&font_name, false, false, prefer_cjk);
     let exact_mdw_pt = loaded.max_digit_width_pt(font_size);
     if !exact_mdw_pt.is_finite() || exact_mdw_pt <= 0.0 || font_size <= 0.0 {
@@ -464,7 +464,7 @@ fn format_cell_display_for_layout(
         && !fmt_res.text.is_empty()
         && !fmt_res.text.starts_with('#')
     {
-        let prefer_cjk = oxdoc_font::is_cjk_family_name(&style.font_name);
+        let prefer_cjk = oxpage_font::is_cjk_family_name(&style.font_name);
         let loaded = fonts.resolve(&style.font_name, style.bold, style.italic, prefer_cjk);
         let text_w = loaded.measure_text_pt(&fmt_res.text, style.font_size_pt.max(4.0));
         if text_w > w_pt - 2.0 {
@@ -557,8 +557,8 @@ fn paginate_and_compile_sheet(
                 let cell_w = grid.col_index.size_of(coord.col as usize);
                 let indent_pt = f64::from(style.alignment.indent) * crate::layout::INDENT_STEP_PT;
                 let avail_w = (cell_w - 4.0 - indent_pt).max(1.0);
-                let prefer_cjk = oxdoc_font::is_cjk_family_name(&style.font_name)
-                    || text.chars().any(oxdoc_font::is_cjk_char);
+                let prefer_cjk = oxpage_font::is_cjk_family_name(&style.font_name)
+                    || text.chars().any(oxpage_font::is_cjk_char);
                 let loaded = fonts.resolve(&style.font_name, style.bold, style.italic, prefer_cjk);
                 let text_w = loaded.measure_text_pt(&text, style.font_size_pt.max(4.0));
                 if text_w > avail_w + 1.0 {
@@ -3141,7 +3141,7 @@ fn emit_print_headings(
 ) {
     let (font_name, base_sz) = workbook_normal_font(wb, "宋体", 11.0);
     let sz = (base_sz * scale).max(4.0);
-    let prefer_cjk = oxdoc_font::is_cjk_family_name(&font_name);
+    let prefer_cjk = oxpage_font::is_cjk_family_name(&font_name);
     let loaded = fonts.resolve(&font_name, false, false, prefer_cjk);
     let upm = f64::from(loaded.units_per_em).max(1.0);
     let win_desc_pt = (f64::from(loaded.win_descent) / upm) * sz;
@@ -3400,7 +3400,7 @@ fn emit_hf_line(
         i += 1;
     }
 
-    let prefer_cjk = oxdoc_font::is_cjk_family_name(font_name);
+    let prefer_cjk = oxpage_font::is_cjk_family_name(font_name);
     let loaded = fonts.resolve(font_name, false, false, prefer_cjk);
     for (slot, text) in [(0u8, left), (1u8, center), (2u8, right)] {
         if text.trim().is_empty() {

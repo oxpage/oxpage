@@ -8,7 +8,7 @@ use crate::model::{
     Worksheet,
 };
 use crate::numfmt::{format_cell_value, resolve_format_code};
-use oxdoc_model::{FillStyle, GradientStop, Rgba};
+use oxpage_model::{FillStyle, GradientStop, Rgba};
 
 /// Standard 64-entry Excel indexed color palette (§18.8.27).
 pub const EXCEL_INDEXED_COLORS: [Rgba; 64] = [

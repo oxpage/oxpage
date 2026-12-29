@@ -19,8 +19,8 @@ pub use scene_render::{
     render_scene_png, render_scene_svg, render_scene_svg_with_media, svg_to_pixmap,
 };
 
-use oxdoc_font::FontManager;
-use oxdoc_model::*;
+use oxpage_font::FontManager;
+use oxpage_model::*;
 use std::fmt::Write as _;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
@@ -224,7 +224,7 @@ pub fn render_page_png(page: &LayoutPage, dpi: f64, fonts: &mut FontManager) -> 
                 &c.font,
                 c.bold,
                 c.italic,
-                oxdoc_font::is_cjk_family_name(&c.font),
+                oxpage_font::is_cjk_family_name(&c.font),
             );
             if loaded.data.is_empty() {
                 continue;

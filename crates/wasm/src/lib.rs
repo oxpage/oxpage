@@ -4,17 +4,17 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
-use oxdoc_docx::parse_docx_bytes;
-use oxdoc_font::FontManager;
-use oxdoc_legacy::{UnifiedDocument, load_document};
-use oxdoc_model::{LayoutDocument, SceneDocument};
-use oxdoc_pagination::paginate_document;
-use oxdoc_pptx::{layout_presentation, parse_pptx_bytes};
-use oxdoc_render::{
+use oxpage_docx::parse_docx_bytes;
+use oxpage_font::FontManager;
+use oxpage_legacy::{UnifiedDocument, load_document};
+use oxpage_model::{LayoutDocument, SceneDocument};
+use oxpage_pagination::paginate_document;
+use oxpage_pptx::{layout_presentation, parse_pptx_bytes};
+use oxpage_render::{
     render_layout_pages_pdf, render_page_png, render_page_svg, render_scene_pages_pdf,
     render_scene_png, render_scene_svg, render_scene_svg_with_media,
 };
-use oxdoc_xlsx::{
+use oxpage_xlsx::{
     Workbook, evaluate_workbook, layout_viewport, layout_workbook_print, parse_xlsx_bytes,
 };
 use serde::Serialize;
@@ -55,12 +55,12 @@ enum LoadedState {
 
 /// Reusable WASM document engine holding loaded TrueType/OpenType font bytes across documents.
 #[wasm_bindgen]
-pub struct OxDocEngine {
+pub struct OxPageEngine {
     fonts: FontManager,
 }
 
 #[wasm_bindgen]
-impl OxDocEngine {
+impl OxPageEngine {
     /// Create a new engine instance. In browser WASM builds, starts with an empty font registry;
     /// call [`load_font_bytes`](Self::load_font_bytes) to register TTF/OTF fonts on demand.
     #[wasm_bindgen(constructor)]
@@ -87,33 +87,33 @@ impl OxDocEngine {
 
     /// Parse and lay out any supported document (`.docx`, `.pptx`, `.xlsx`, `.csv`, `.tsv`,
     /// `.doc`, `.xls`, `.ppt`, and password-protected OOXML) once, returning a stateful
-    /// [`OxDocDocument`] handle for instant paging, viewport scrolling, PNG, and PDF export.
+    /// [`OxPageDocument`] handle for instant paging, viewport scrolling, PNG, and PDF export.
     #[wasm_bindgen(js_name = openDocument)]
     pub fn open_document(
         &mut self,
         filename: &str,
         bytes: &[u8],
         password: Option<String>,
-    ) -> Result<OxDocDocument, JsValue> {
+    ) -> Result<OxPageDocument, JsValue> {
         self.open_document_inner(filename, bytes, password.as_deref())
             .map_err(|e| JsValue::from_str(&e))
     }
 }
 
-impl Default for OxDocEngine {
+impl Default for OxPageEngine {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl OxDocEngine {
+impl OxPageEngine {
     /// Native Rust entry point (also used by unit tests without JS runtime).
     pub fn open_document_inner(
         &mut self,
         filename: &str,
         bytes: &[u8],
         password: Option<&str>,
-    ) -> Result<OxDocDocument, String> {
+    ) -> Result<OxPageDocument, String> {
         let unified = load_document(filename, bytes, password).map_err(|e| e.to_string())?;
         let state = match unified {
             UnifiedDocument::Docx(doc) => {
@@ -137,18 +137,18 @@ impl OxDocEngine {
             }
         };
 
-        Ok(OxDocDocument { state })
+        Ok(OxPageDocument { state })
     }
 }
 
-/// Stateful parsed & laid-out document handle created by [`OxDocEngine::open_document`].
+/// Stateful parsed & laid-out document handle created by [`OxPageEngine::open_document`].
 #[wasm_bindgen]
-pub struct OxDocDocument {
+pub struct OxPageDocument {
     state: LoadedState,
 }
 
 #[wasm_bindgen]
-impl OxDocDocument {
+impl OxPageDocument {
     /// Document kind: `"docx"`, `"pptx"`, or `"xlsx"`.
     #[wasm_bindgen(getter)]
     pub fn kind(&self) -> String {
@@ -187,7 +187,7 @@ impl OxDocDocument {
     #[wasm_bindgen(js_name = renderPagePng)]
     pub fn render_page_png_js(
         &self,
-        engine: &mut OxDocEngine,
+        engine: &mut OxPageEngine,
         page_index: usize,
         dpi: f64,
     ) -> Result<Vec<u8>, JsValue> {
@@ -199,7 +199,7 @@ impl OxDocDocument {
     #[wasm_bindgen(js_name = renderSheetViewportSvg)]
     pub fn render_sheet_viewport_svg_js(
         &self,
-        engine: &mut OxDocEngine,
+        engine: &mut OxPageEngine,
         sheet_index: usize,
         scroll_x: f64,
         scroll_y: f64,
@@ -219,13 +219,13 @@ impl OxDocDocument {
 
     /// Export all pages/slides of the document as a pure-Rust vector PDF 1.7 byte buffer.
     #[wasm_bindgen(js_name = exportPdf)]
-    pub fn export_pdf_js(&self, engine: &mut OxDocEngine) -> Result<Vec<u8>, JsValue> {
+    pub fn export_pdf_js(&self, engine: &mut OxPageEngine) -> Result<Vec<u8>, JsValue> {
         self.export_pdf_inner(engine)
             .map_err(|e| JsValue::from_str(&e))
     }
 }
 
-impl OxDocDocument {
+impl OxPageDocument {
     pub fn metadata(&self) -> DocumentMetadata {
         match &self.state {
             LoadedState::Docx { layout, .. } => DocumentMetadata {
@@ -299,7 +299,7 @@ impl OxDocDocument {
 
     pub fn render_page_png_inner(
         &self,
-        engine: &mut OxDocEngine,
+        engine: &mut OxPageEngine,
         page_index: usize,
         dpi: f64,
     ) -> Result<Vec<u8>, String> {
@@ -326,7 +326,7 @@ impl OxDocDocument {
 
     pub fn render_sheet_viewport_svg_inner(
         &self,
-        engine: &mut OxDocEngine,
+        engine: &mut OxPageEngine,
         sheet_index: usize,
         scroll_x: f64,
         scroll_y: f64,
@@ -352,7 +352,7 @@ impl OxDocDocument {
         }
     }
 
-    pub fn export_pdf_inner(&self, engine: &mut OxDocEngine) -> Result<Vec<u8>, String> {
+    pub fn export_pdf_inner(&self, engine: &mut OxPageEngine) -> Result<Vec<u8>, String> {
         match &self.state {
             LoadedState::Docx { layout, media } => {
                 render_layout_pages_pdf(&layout.pages, media, &mut engine.fonts)
@@ -455,7 +455,7 @@ mod tests {
 
     #[test]
     fn stateful_engine_opens_csv_and_renders_svg_png_pdf_and_viewport() {
-        let mut engine = OxDocEngine::new();
+        let mut engine = OxPageEngine::new();
         let csv = b"Region,Q1,Q2,Total\nNorth,1200,1450,2650\nSouth,980,1120,2100\n";
         let doc = engine
             .open_document_inner("sales.csv", csv, None)

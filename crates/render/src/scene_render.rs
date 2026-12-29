@@ -11,8 +11,8 @@
 use crate::effects::{build_outer_effect_pixmap, composite_effect_layer};
 use crate::emf_wmf::{decode_metafile_to_scene, is_emf, is_wmf};
 use base64::Engine as _;
-use oxdoc_font::FontManager;
-use oxdoc_model::{
+use oxpage_font::FontManager;
+use oxpage_model::{
     Affine2D, FillStyle, GradientPathKind, GradientStop, PathOp, Rgba, SceneCmd, SceneEffect,
     ScenePage, SceneText, SecurityLimits, StrokeStyle, validate_canvas_dims,
 };

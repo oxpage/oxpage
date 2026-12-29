@@ -13,9 +13,9 @@ use crate::theme::{
     InheritedShapeContext, merge_run_props, resolve_color, resolve_para_props_chain,
     resolve_theme_font_for_char,
 };
-use oxdoc_font::{FontManager, FontOutlineOp, is_cjk_char};
-use oxdoc_math::{MathBox, MathStyleLevel, layout_omml};
-use oxdoc_model::{
+use oxpage_font::{FontManager, FontOutlineOp, is_cjk_char};
+use oxpage_math::{MathBox, MathStyleLevel, layout_omml};
+use oxpage_model::{
     Affine2D, FillStyle, PathOp, Rgba, SceneCmd, SceneText, StrokeStyle, compute_path_bbox,
 };
 use std::collections::HashMap;
@@ -283,7 +283,7 @@ fn measure_chars(
         let is_tab = ch == '\t';
         let font_name = resolve_char_font(rpr, ch, theme);
         let lookup_ch = if is_tab { ' ' } else { ch };
-        let prefer_cjk = is_cjk_char(lookup_ch) || oxdoc_font::is_cjk_family_name(&font_name);
+        let prefer_cjk = is_cjk_char(lookup_ch) || oxpage_font::is_cjk_family_name(&font_name);
         // Line-height metrics come from the run's PRIMARY font so symbol fallbacks (e.g.
         // Segoe UI Symbol 1.33x or Cambria Math) never inflate paragraph line spacing.
         let primary_font = fonts.resolve(&font_name, bold, italic, prefer_cjk);
@@ -604,7 +604,7 @@ fn layout_paragraphs_pass(
             raw_default_size_pt
         };
         let def_font_name = resolve_char_font(&empty_rpr, 'A', theme);
-        let def_prefer_cjk = oxdoc_font::is_cjk_family_name(&def_font_name);
+        let def_prefer_cjk = oxpage_font::is_cjk_family_name(&def_font_name);
         let def_loaded = fonts.resolve(&def_font_name, false, false, def_prefer_cjk);
         let def_vm = def_loaded.vertical_metrics(default_size_pt.max(1.0));
         let (def_ascent_pt, def_single_h_pt) = if def_loaded.is_cjk_family {

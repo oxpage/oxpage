@@ -16,8 +16,8 @@ use crate::model::{
     ThemePalette, VerticalAlign, Workbook, Worksheet, WorksheetTable, XlsxError, parse_cell_ref,
     parse_range_ref,
 };
-use oxdoc_chart::{ChartKind, parse_chart_xml};
-use oxdoc_model::{
+use oxpage_chart::{ChartKind, parse_chart_xml};
+use oxpage_model::{
     Rgba, SecurityLimits, safe_read_bounded, validate_archive_entry_path, validate_zip_entry_budget,
 };
 use quick_xml::Reader;

@@ -17,8 +17,8 @@ use crate::theme::{
     InheritedShapeContext, resolve_color, resolve_fill, resolve_line, resolve_shape_fill,
     resolve_shape_inheritance,
 };
-use oxdoc_font::FontManager;
-use oxdoc_model::{
+use oxpage_font::FontManager;
+use oxpage_model::{
     Affine2D, FillStyle, PathOp, Rgba, SceneCmd, SceneDocument, SceneEffect, ScenePage,
     StrokeStyle, compute_path_bbox, rect_path_ops,
 };
@@ -931,7 +931,7 @@ fn compile_picture(pic: &PictureNode, parent_tf: Affine2D, ctx: &mut SlideCompil
     });
 
     // Note: DrawImage expects `bbox_pt` in local/unrotated coords if `transform` carries rotation,
-    // or slide coords if `transform` is identity. See `oxdoc-render/src/scene_render.rs`
+    // or slide coords if `transform` is identity. See `oxpage-render/src/scene_render.rs`
     // draws DrawImage: pass unrotated local box `[0, 0, w, h]` when `total_tf` has non-translation,
     // OR slide box `[tx, ty, tx+w, ty+h]` with identity transform when pure translation!
     let (img_bbox, img_tf) = if crate::geometry::is_pure_translation(total_tf) {
@@ -1652,7 +1652,7 @@ fn compile_chart(
     let bbox = transformed_rect_bbox(frame_tf, w_pt, h_pt);
     let bw = (bbox[2] - bbox[0]).max(1.0);
     let bh = (bbox[3] - bbox[1]).max(1.0);
-    let defaults = oxdoc_chart::DEFAULT_CHART_PALETTE;
+    let defaults = oxpage_chart::DEFAULT_CHART_PALETTE;
     let theme_accents = [
         ctx.theme
             .color_scheme
@@ -1686,13 +1686,13 @@ fn compile_chart(
             .unwrap_or(defaults[5]),
     ];
     let scale_guard = (bh / 300.0).clamp(0.55, 1.0);
-    let opts = oxdoc_chart::ChartRenderOptions {
+    let opts = oxpage_chart::ChartRenderOptions {
         theme_accents: Some(theme_accents),
         base_font_pt: 18.0 * scale_guard,
         title_font_pt: 21.6 * scale_guard,
         draw_outer_border: false,
     };
-    let chart_cmds = oxdoc_chart::render_chart_to_scene_with_options(
+    let chart_cmds = oxpage_chart::render_chart_to_scene_with_options(
         &ch.model,
         [bbox[0], bbox[1], bw, bh],
         &opts,

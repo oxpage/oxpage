@@ -9,9 +9,9 @@
     clippy::print_stderr
 )]
 
-use oxdoc_font::FontManager;
-use oxdoc_layout::{CharStyleSpan, LayoutOptions, layout_paragraph_with_options};
-use oxdoc_model::*;
+use oxpage_font::FontManager;
+use oxpage_layout::{CharStyleSpan, LayoutOptions, layout_paragraph_with_options};
+use oxpage_model::*;
 
 #[derive(Debug, Clone)]
 pub struct LaidOutCellRect {

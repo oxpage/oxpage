@@ -1,16 +1,16 @@
 {
-  "name": "@oxdoc/wasm",
+  "name": "@oxpage/wasm",
   "version": "0.1.0",
   "description": "Pure-Rust, zero-AGPL Office document layout & rendering engine for WebAssembly (DOCX, PPTX, XLSX, CSV, legacy Office -> SVG/PNG/PDF)",
   "license": "MIT OR Apache-2.0",
-  "homepage": "https://ooxdoc.github.io/oxdoc/",
+  "homepage": "https://oxpage.github.io/oxpage/",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ooxdoc/oxdoc.git",
+    "url": "git+https://github.com/oxpage/oxpage.git",
     "directory": "packages/wasm"
   },
   "bugs": {
-    "url": "https://github.com/ooxdoc/oxdoc/issues"
+    "url": "https://github.com/oxpage/oxpage/issues"
   },
   "type": "module",
   "sideEffects": false,
@@ -29,11 +29,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./pkg/oxdoc_wasm.js": {
-      "types": "./pkg/oxdoc_wasm.d.ts",
-      "import": "./pkg/oxdoc_wasm.js"
+    "./pkg/oxpage_wasm.js": {
+      "types": "./pkg/oxpage_wasm.d.ts",
+      "import": "./pkg/oxpage_wasm.js"
     },
-    "./pkg/oxdoc_wasm_bg.wasm": "./pkg/oxdoc_wasm_bg.wasm"
+    "./pkg/oxpage_wasm_bg.wasm": "./pkg/oxpage_wasm_bg.wasm"
   },
   "files": [
     "dist",

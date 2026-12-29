@@ -6,7 +6,7 @@ use crate::model::{CustomPathCmd, GeometrySpec, Transform2D};
 use crate::preset_shapes::{
     append_elliptical_arc, build_preset_shape_ops, ellipse_ops, evaluate_custom_formula_paths,
 };
-use oxdoc_model::{Affine2D, PathOp};
+use oxpage_model::{Affine2D, PathOp};
 
 pub const EMU_PER_PT: f64 = 12700.0;
 

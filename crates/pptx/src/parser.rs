@@ -13,7 +13,7 @@ use crate::model::{
     TextAlign, TextAnchor, TextBody, TextParagraph, TextRun, TextStyleLevels, TextVert, TextWrap,
     ThemeData, TileFillProps, Transform2D,
 };
-use oxdoc_model::{
+use oxpage_model::{
     MathColAlign, OmmlNode, Rgba, SecurityLimits, safe_read_bounded, validate_xml_depth,
     validate_zip_entry_budget,
 };
@@ -1156,7 +1156,7 @@ fn parse_graphic_frame(
         && let Some(rid) = chart_el.attr_rel("id")
         && let Some(entry) = rels.get(rid)
         && let Some(chart_xml) = files.get(&entry.target)
-        && let Ok(model) = oxdoc_chart::parse_chart_xml(chart_xml)
+        && let Ok(model) = oxpage_chart::parse_chart_xml(chart_xml)
     {
         return Some(SlideElement::Chart(Box::new(ChartNode {
             id,
@@ -1684,9 +1684,9 @@ fn parse_fill_in_node(parent: &XmlNode, rels: &HashMap<String, RelEntry>) -> Opt
                 stops.sort_by(|a, b| a.pos.total_cmp(&b.pos));
                 if let Some(path_node) = ch.child("path") {
                     let path = match path_node.attr("path") {
-                        Some("rect") => oxdoc_model::GradientPathKind::Rect,
-                        Some("shape") => oxdoc_model::GradientPathKind::Shape,
-                        _ => oxdoc_model::GradientPathKind::Circle,
+                        Some("rect") => oxpage_model::GradientPathKind::Rect,
+                        Some("shape") => oxpage_model::GradientPathKind::Shape,
+                        _ => oxpage_model::GradientPathKind::Circle,
                     };
                     let fill_to_rect = path_node
                         .child("fillToRect")

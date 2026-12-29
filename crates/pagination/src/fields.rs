@@ -10,9 +10,9 @@
 )]
 
 use chrono::Local;
-use oxdoc_docx::resolve_paragraph_props;
-use oxdoc_font::FontManager;
-use oxdoc_model::*;
+use oxpage_docx::resolve_paragraph_props;
+use oxpage_font::FontManager;
+use oxpage_model::*;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone)]

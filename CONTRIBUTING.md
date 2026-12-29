@@ -1,6 +1,6 @@
-# Contributing to oxdoc
+# Contributing to oxpage
 
-Thank you for your interest in contributing to **oxdoc**!
+Thank you for your interest in contributing to **oxpage**!
 
 ## Engineering Guardrails
 
@@ -19,4 +19,4 @@ cargo test --workspace
 
 ## Licensing of Contributions
 
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in `oxdoc` shall be dual-licensed under `MIT OR Apache-2.0`, without any additional terms or conditions.
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in `oxpage` shall be dual-licensed under `MIT OR Apache-2.0`, without any additional terms or conditions.

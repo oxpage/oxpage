@@ -1,11 +1,11 @@
 [package]
-name = "oxdoc-font"
+name = "oxpage-font"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Pure-Rust OpenType/TrueType font discovery, metric-compatible fallback, and ODTTF loader for oxdoc"
+description = "Pure-Rust OpenType/TrueType font discovery, metric-compatible fallback, and ODTTF loader for oxpage"
 keywords.workspace = true
 categories.workspace = true
 

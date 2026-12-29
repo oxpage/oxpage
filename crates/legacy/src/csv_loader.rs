@@ -1,12 +1,12 @@
-//! Streaming `.csv` / `.tsv` loader into `oxdoc_xlsx::Workbook` with automatic
+//! Streaming `.csv` / `.tsv` loader into `oxpage_xlsx::Workbook` with automatic
 //! encoding detection (UTF-8/UTF-16 BOM, GBK/GB18030, Shift-JIS, Windows-1252)
 //! and delimiter scoring.
 
 use crate::LegacyError;
 use chardetng::EncodingDetector;
 use encoding_rs::{Encoding, GB18030, UTF_8, UTF_16BE, UTF_16LE};
-use oxdoc_model::{SecurityLimits, validate_cell_count};
-use oxdoc_xlsx::{
+use oxpage_model::{SecurityLimits, validate_cell_count};
+use oxpage_xlsx::{
     BorderDef, CellCoord, CellRange, CellRawValue, CellXf, ColDef, FillDef, FontDef, Workbook,
     Worksheet,
 };
@@ -22,13 +22,13 @@ pub struct CsvOptions {
     pub sheet_name: Option<String>,
 }
 
-/// Parse CSV/TSV bytes into an `oxdoc_xlsx::Workbook` using automatic encoding and
+/// Parse CSV/TSV bytes into an `oxpage_xlsx::Workbook` using automatic encoding and
 /// delimiter detection.
 pub fn parse_csv_bytes(bytes: &[u8]) -> Result<Workbook, LegacyError> {
     parse_csv_bytes_with_options(bytes, &CsvOptions::default())
 }
 
-/// Parse CSV/TSV bytes into an `oxdoc_xlsx::Workbook` with explicit options.
+/// Parse CSV/TSV bytes into an `oxpage_xlsx::Workbook` with explicit options.
 pub fn parse_csv_bytes_with_options(
     bytes: &[u8],
     options: &CsvOptions,

@@ -9,8 +9,8 @@
     clippy::print_stderr
 )]
 
-use oxdoc_font::{FontManager, LoadedFont};
-use oxdoc_model::*;
+use oxpage_font::{FontManager, LoadedFont};
+use oxpage_model::*;
 use ttf_parser::{Face, GlyphId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

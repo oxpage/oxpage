@@ -2,7 +2,7 @@
 //! with strict bounds checking, cyclic FAT/MiniFAT loop rejection, and `SecurityLimits` caps.
 
 use crate::LegacyError;
-use oxdoc_model::{LimitError, SecurityLimits};
+use oxpage_model::{LimitError, SecurityLimits};
 use std::collections::{HashMap, HashSet};
 
 /// 8-byte OLE2 / CFBF header signature (`\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1`).

@@ -1,6 +1,6 @@
-# oxdoc Browser Playground, Showcase & Docs
+# oxpage Browser Playground, Showcase & Docs
 
-Zero-backend, 100% client-side Office document Playground, Bilingual Showcase, and Developer Documentation built with **React 19 + Vite + TypeScript + Tailwind CSS v4 + shadcn/ui (Radix UI)** and powered by `@oxdoc/wasm` — ready for local development and automatic GitHub Pages deployment.
+Zero-backend, 100% client-side Office document Playground, Bilingual Showcase, and Developer Documentation built with **React 19 + Vite + TypeScript + Tailwind CSS v4 + shadcn/ui (Radix UI)** and powered by `@oxpage/wasm` — ready for local development and automatic GitHub Pages deployment.
 
 ## Run Locally
 
@@ -21,7 +21,7 @@ pnpm --dir examples/browser-viewer dev
 bash scripts/build-pages.sh _site
 ```
 
-GitHub Actions (`.github/workflows/pages.yml`) compiles `@oxdoc/wasm`, verifies all sample templates, builds the React + shadcn/ui static site (`base: "./"` with `.nojekyll` and `404.html`), and publishes `_site/` to GitHub Pages on every push to `main`. In your repository settings, enable **Settings → Pages → Source: GitHub Actions**.
+GitHub Actions (`.github/workflows/pages.yml`) compiles `@oxpage/wasm`, verifies all sample templates, builds the React + shadcn/ui static site (`base: "./"` with `.nojekyll` and `404.html`), and publishes `_site/` to GitHub Pages on every push to `main`. In your repository settings, enable **Settings → Pages → Source: GitHub Actions**.
 
 ## Views Included
 

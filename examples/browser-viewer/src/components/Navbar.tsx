@@ -51,7 +51,7 @@ export function Navbar({ activeView, lang, onSelectView, onChangeLang }: NavbarP
             <circle cx="68" cy="61" r="8.5" fill="#FFFFFF" />
             <circle cx="68" cy="61" r="3.5" fill="#274FEE" />
           </svg>
-          <span className="text-[16px] font-bold tracking-tight text-foreground">oxdoc</span>
+          <span className="text-[16px] font-bold tracking-tight text-foreground">oxpage</span>
           <Badge className="hidden sm:inline-flex">{c.brandTag}</Badge>
         </button>
 
@@ -86,7 +86,7 @@ export function Navbar({ activeView, lang, onSelectView, onChangeLang }: NavbarP
           </Tabs>
 
           <Button variant="dark" size="pill" asChild>
-            <a href="https://github.com/ooxdoc/oxdoc" target="_blank" rel="noreferrer">
+            <a href="https://github.com/oxpage/oxpage" target="_blank" rel="noreferrer">
               <span>GitHub</span>
               <ArrowUpRight className="size-3.5" />
             </a>

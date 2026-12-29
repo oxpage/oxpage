@@ -8,7 +8,7 @@
     clippy::print_stderr
 )]
 
-use oxdoc_model::{Rgba, SceneEffect};
+use oxpage_model::{Rgba, SceneEffect};
 use tiny_skia::{BlendMode, FilterQuality, IntSize, Mask, Pixmap, PixmapPaint, Transform};
 
 /// Maximum blur sigma in pixels to prevent excessive CPU work on malformed inputs.

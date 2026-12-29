@@ -9,7 +9,7 @@
 )]
 
 use crate::{attr_i64, attr_str, local_name, parse_blocks_until};
-use oxdoc_model::*;
+use oxpage_model::*;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 

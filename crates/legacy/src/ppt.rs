@@ -1,11 +1,11 @@
 //! Pure-Rust `.ppt` (PowerPoint 97-2003 binary record stream) parser into
-//! `oxdoc_pptx::PresentationDoc`.
+//! `oxpage_pptx::PresentationDoc`.
 
 use crate::LegacyError;
 use crate::cfbf::CfbfArchive;
 use encoding_rs::WINDOWS_1252;
-use oxdoc_model::{Rgba, SecurityLimits};
-use oxdoc_pptx::{
+use oxpage_model::{Rgba, SecurityLimits};
+use oxpage_pptx::{
     BodyProps, ColorSpec, GeometrySpec, ParaProps, PlaceholderRef, PptxFill, PptxLine,
     PresentationDoc, RunProps, ShapeNode, Slide, SlideElement, TextBody, TextParagraph, TextRun,
     TextStyleLevels, ThemeData, Transform2D,
@@ -32,7 +32,7 @@ const ESCHER_CHILD_ANCHOR: u16 = 0xF00F;
 const ESCHER_CLIENT_ANCHOR: u16 = 0xF010;
 
 /// Parse a binary `.ppt` (PowerPoint 97-2003 inside OLE2/CFBF) file into
-/// `oxdoc_pptx::PresentationDoc`.
+/// `oxpage_pptx::PresentationDoc`.
 pub fn parse_ppt_bytes(bytes: &[u8]) -> Result<PresentationDoc, LegacyError> {
     parse_ppt_bytes_with_limits(bytes, &SecurityLimits::default())
 }

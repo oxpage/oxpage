@@ -1,7 +1,7 @@
 //! Data models for OOXML PPTX parsing and layout metadata output.
 
-use oxdoc_chart::ChartModel;
-use oxdoc_model::{GradientPathKind, OmmlNode, Rgba, SceneDocument};
+use oxpage_chart::ChartModel;
+use oxpage_model::{GradientPathKind, OmmlNode, Rgba, SceneDocument};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use thiserror::Error;

@@ -20,17 +20,17 @@ const MIME: Record<string, string> = {
   ".csv": "text/csv; charset=utf-8",
 };
 
-function oxdocStaticAssetsPlugin(): Plugin {
+function oxpageStaticAssetsPlugin(): Plugin {
   return {
-    name: "oxdoc-static-assets",
+    name: "oxpage-static-assets",
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const urlPath = (req.url ?? "/").split("?")[0];
         let target: string | null = null;
         if (urlPath.startsWith("/samples/")) {
           target = path.resolve(samplesDir, urlPath.slice("/samples/".length));
-        } else if (urlPath.startsWith("/oxdoc-assets/")) {
-          target = path.resolve(assetsDir, urlPath.slice("/oxdoc-assets/".length));
+        } else if (urlPath.startsWith("/oxpage-assets/")) {
+          target = path.resolve(assetsDir, urlPath.slice("/oxpage-assets/".length));
         }
         if (
           target &&
@@ -50,7 +50,7 @@ function oxdocStaticAssetsPlugin(): Plugin {
     closeBundle() {
       const outDir = path.resolve(__dirname, "dist");
       const outSamples = path.join(outDir, "samples");
-      const outAssets = path.join(outDir, "oxdoc-assets");
+      const outAssets = path.join(outDir, "oxpage-assets");
       mkdirSync(outSamples, { recursive: true });
       mkdirSync(outAssets, { recursive: true });
 
@@ -65,9 +65,9 @@ function oxdocStaticAssetsPlugin(): Plugin {
           copyFileSync(path.join(assetsDir, file), path.join(outAssets, file));
         }
       }
-      const logoSrc = path.join(assetsDir, "oxdoc-logo.svg");
+      const logoSrc = path.join(assetsDir, "oxpage-logo.svg");
       if (existsSync(logoSrc)) {
-        copyFileSync(logoSrc, path.join(outAssets, "oxdoc-logo.svg"));
+        copyFileSync(logoSrc, path.join(outAssets, "oxpage-logo.svg"));
       }
       const indexHtml = path.join(outDir, "index.html");
       if (existsSync(indexHtml)) {
@@ -80,11 +80,11 @@ function oxdocStaticAssetsPlugin(): Plugin {
 
 export default defineConfig({
   base: "./",
-  plugins: [react(), tailwindcss(), oxdocStaticAssetsPlugin()],
+  plugins: [react(), tailwindcss(), oxpageStaticAssetsPlugin()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
-      "@oxdoc/wasm": path.resolve(repoRoot, "packages/wasm/dist/index.js"),
+      "@oxpage/wasm": path.resolve(repoRoot, "packages/wasm/dist/index.js"),
     },
   },
   server: {
@@ -94,7 +94,7 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    exclude: ["@oxdoc/wasm"],
+    exclude: ["@oxpage/wasm"],
   },
   build: {
     target: "es2022",

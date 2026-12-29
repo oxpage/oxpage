@@ -3,25 +3,25 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { createOxDoc } from "../dist/index.js";
+import { createOxPage } from "../dist/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const wasmPath = path.resolve(__dirname, "../pkg/oxdoc_wasm_bg.wasm");
+const wasmPath = path.resolve(__dirname, "../pkg/oxpage_wasm_bg.wasm");
 const samplesDir = path.resolve(__dirname, "../../../examples/samples");
 
 const SAMPLE_CASES = [
-  { file: "oxdoc-whitepaper-en.docx", kind: "docx", minPages: 2, expectedText: "Pure-Rust" },
-  { file: "oxdoc-launch-deck-en.pptx", kind: "pptx", minPages: 4, expectedText: "oxdoc" },
-  { file: "oxdoc-benchmark-en.xlsx", kind: "xlsx", minPages: 1, expectedText: "$3,573,000" },
-  { file: "oxdoc-whitepaper-zh.docx", kind: "docx", minPages: 2, expectedText: "AGPL" },
-  { file: "oxdoc-launch-deck-zh.pptx", kind: "pptx", minPages: 4, expectedText: "oxdoc" },
-  { file: "oxdoc-benchmark-zh.xlsx", kind: "xlsx", minPages: 1, expectedText: "¥3,573,000" },
+  { file: "oxpage-whitepaper-en.docx", kind: "docx", minPages: 2, expectedText: "Pure-Rust" },
+  { file: "oxpage-launch-deck-en.pptx", kind: "pptx", minPages: 4, expectedText: "oxpage" },
+  { file: "oxpage-benchmark-en.xlsx", kind: "xlsx", minPages: 1, expectedText: "$3,573,000" },
+  { file: "oxpage-whitepaper-zh.docx", kind: "docx", minPages: 2, expectedText: "AGPL" },
+  { file: "oxpage-launch-deck-zh.pptx", kind: "pptx", minPages: 4, expectedText: "oxpage" },
+  { file: "oxpage-benchmark-zh.xlsx", kind: "xlsx", minPages: 1, expectedText: "¥3,573,000" },
   { file: "revenue-summary.csv", kind: "xlsx", minPages: 1, expectedText: "Enterprise" },
 ];
 
-test("@oxdoc/wasm renders DOCX, PPTX, XLSX (with live formulas), and CSV to SVG, PNG, and PDF", async () => {
+test("@oxpage/wasm renders DOCX, PPTX, XLSX (with live formulas), and CSV to SVG, PNG, and PDF", async () => {
   const wasmBytes = await readFile(wasmPath);
-  const engine = await createOxDoc({ wasm: wasmBytes });
+  const engine = await createOxPage({ wasm: wasmBytes });
 
   try {
     assert.equal(engine.fontFaceCount, 0);

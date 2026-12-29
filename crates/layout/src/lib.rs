@@ -9,12 +9,14 @@
     clippy::print_stderr
 )]
 
-use oxdoc_docx::{character_spacing_control, resolve_paragraph_props, resolve_run_props};
-use oxdoc_drawing::{ExclusionZone, constrain_line_for_floats, rotated_dims_pt, rotated_extent_pt};
-use oxdoc_font::FontManager;
-use oxdoc_math::{MathStyleLevel, layout_omml};
-use oxdoc_model::*;
-use oxdoc_shaping::{
+use oxpage_docx::{character_spacing_control, resolve_paragraph_props, resolve_run_props};
+use oxpage_drawing::{
+    ExclusionZone, constrain_line_for_floats, rotated_dims_pt, rotated_extent_pt,
+};
+use oxpage_font::FontManager;
+use oxpage_math::{MathStyleLevel, layout_omml};
+use oxpage_model::*;
+use oxpage_shaping::{
     AtomKind, ShapedAtom, cjk_vertical_metrics, inject_cjk_autospace, shape_text_run,
 };
 
@@ -274,7 +276,7 @@ pub fn layout_paragraph_with_options(
     let mut atom_styles: Vec<CharStyleSpan> = Vec::new();
     let mut floating_drawings: Vec<Drawing> = Vec::new();
     let mut floating_shapes: Vec<DocxShape> = Vec::new();
-    let mut inline_math_boxes: Vec<(usize, oxdoc_math::MathBox)> = Vec::new();
+    let mut inline_math_boxes: Vec<(usize, oxpage_math::MathBox)> = Vec::new();
     let mut inline_shape_map: Vec<(usize, DocxShape, f64, f64)> = Vec::new();
     let mut endnote_atom_map: Vec<(usize, i32)> = Vec::new();
     let mut active_comments: Vec<i32> = Vec::new();
@@ -547,7 +549,7 @@ pub fn layout_paragraph_with_options(
                 let mb = layout_omml(mnode, sz, MathStyleLevel::Text, fonts);
                 let idx = atoms.len();
                 let f = fonts.resolve("Cambria Math", false, false, false);
-                let vm = oxdoc_font::VerticalMetrics {
+                let vm = oxpage_font::VerticalMetrics {
                     ascent_pt: mb.ascent_pt,
                     descent_pt: mb.descent_pt,
                     single_line_h_pt: mb.ascent_pt + mb.descent_pt,
@@ -974,7 +976,7 @@ fn build_line_geometry(
     slice: &[ShapedAtom],
     style_slice: &[CharStyleSpan],
     global_offset: usize,
-    inline_math: &[(usize, oxdoc_math::MathBox)],
+    inline_math: &[(usize, oxpage_math::MathBox)],
     inline_shapes_in: &[(usize, DocxShape, f64, f64)],
     endnote_map: &[(usize, i32)],
     comment_map: &[(usize, i32)],

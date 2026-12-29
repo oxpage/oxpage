@@ -1,5 +1,5 @@
 [package]
-name = "oxdoc-cli"
+name = "oxpage-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,24 +7,24 @@ repository.workspace = true
 homepage.workspace = true
 readme = "../../README.md"
 rust-version.workspace = true
-description = "Command-line renderer and document inspection tool for oxdoc"
+description = "Command-line renderer and document inspection tool for oxpage"
 keywords.workspace = true
 categories.workspace = true
 
 [[bin]]
-name = "oxdoc"
+name = "oxpage"
 path = "src/main.rs"
 
 [dependencies]
-oxdoc.workspace = true
-oxdoc-model.workspace = true
-oxdoc-docx.workspace = true
-oxdoc-pptx.workspace = true
-oxdoc-xlsx.workspace = true
-oxdoc-legacy.workspace = true
-oxdoc-font.workspace = true
-oxdoc-pagination.workspace = true
-oxdoc-render.workspace = true
+oxpage.workspace = true
+oxpage-model.workspace = true
+oxpage-docx.workspace = true
+oxpage-pptx.workspace = true
+oxpage-xlsx.workspace = true
+oxpage-legacy.workspace = true
+oxpage-font.workspace = true
+oxpage-pagination.workspace = true
+oxpage-render.workspace = true
 serde_json.workspace = true
 
 [lints]

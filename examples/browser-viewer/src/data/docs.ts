@@ -39,14 +39,14 @@ export const DOCS_CONTENT: Record<Lang, DocsBundle> = {
         group: "start",
         badge: "5-Min Guide",
         shortTitle: "Quick Start",
-        title: "Quick Start with oxdoc",
+        title: "Quick Start with oxpage",
         lead: "Render DOCX, PPTX, XLSX, CSV, and legacy Office files to SVG, PNG, and vector PDF in pure Rust or 100% client-side WebAssembly — no LibreOffice or AGPL dependencies.",
         sections: [
           {
             id: "why",
-            title: "Why oxdoc?",
+            title: "Why oxpage?",
             paragraphs: [
-              "Traditional server-side Office preview pipelines wrap LibreOffice headless (~600 MB external C++ suite, ~1s process startup) or AGPL-licensed web suites. oxdoc replaces the entire stack with a memory-safe, #![forbid(unsafe_code)] Rust workspace dual-licensed under MIT OR Apache-2.0.",
+              "Traditional server-side Office preview pipelines wrap LibreOffice headless (~600 MB external C++ suite, ~1s process startup) or AGPL-licensed web suites. oxpage replaces the entire stack with a memory-safe, #![forbid(unsafe_code)] Rust workspace dual-licensed under MIT OR Apache-2.0.",
             ],
             callout: {
               title: "Single Layout Tree Across Outputs",
@@ -57,18 +57,18 @@ export const DOCS_CONTENT: Record<Lang, DocsBundle> = {
             id: "rust-install",
             title: "Use from Rust (3 Lines)",
             paragraphs: [
-              "Add the top-level oxdoc facade crate and render any supported file format with automatic font discovery via SharedFontManager:",
+              "Add the top-level oxpage facade crate and render any supported file format with automatic font discovery via SharedFontManager:",
             ],
             codeTabs: [
               {
                 label: "Rust",
-                code: `let mut doc = oxdoc::open("examples/samples/oxdoc-whitepaper-en.docx")?;
+                code: `let mut doc = oxpage::open("examples/samples/oxpage-whitepaper-en.docx")?;
 doc.export_pdf("whitepaper.pdf")?;
 doc.export_pngs("./out", 150.0)?;`,
               },
               {
                 label: "Reuse Fonts (Batch)",
-                code: `let mut engine = oxdoc::Engine::new();
+                code: `let mut engine = oxpage::Engine::new();
 engine.load_font_dir("./fonts");
 
 for path in ["report.docx", "deck.pptx", "model.xlsx"] {
@@ -97,9 +97,9 @@ for path in ["report.docx", "deck.pptx", "model.xlsx"] {
       {
         slug: "wasm-sdk",
         group: "sdk",
-        badge: "@oxdoc/wasm",
+        badge: "@oxpage/wasm",
         shortTitle: "Browser WASM SDK",
-        title: "Zero-Backend Browser SDK (@oxdoc/wasm)",
+        title: "Zero-Backend Browser SDK (@oxpage/wasm)",
         lead: "Parse, calculate live spreadsheet formulas, render crisp SVG/PNG pages, and export pure-Rust vector PDF entirely inside the browser WebAssembly sandbox.",
         sections: [
           {
@@ -118,14 +118,14 @@ pnpm --dir packages/wasm test`,
             id: "api",
             title: "TypeScript API Reference",
             paragraphs: [
-              "Create a single OxDoc engine instance per session so loaded TrueType/OpenType fonts are reused across documents. Call doc.dispose() when switching documents to immediately reclaim WASM heap memory.",
+              "Create a single OxPage engine instance per session so loaded TrueType/OpenType fonts are reused across documents. Call doc.dispose() when switching documents to immediately reclaim WASM heap memory.",
             ],
             codeTabs: [
               {
                 label: "TypeScript",
-                code: `import { createOxDoc } from "@oxdoc/wasm";
+                code: `import { createOxPage } from "@oxpage/wasm";
 
-const engine = await createOxDoc({
+const engine = await createOxPage({
   fonts: ["/fonts/NotoSansSC-Regular.ttf"], // optional on-demand fonts
 });
 
@@ -147,7 +147,7 @@ doc.dispose();`,
             ],
             callout: {
               title: "When to Add a Backend?",
-              body: "Pure WASM is ideal for offline viewers, privacy-first apps, and zero-cost GitHub Pages hosting. For DRM anti-download protection, server-side pixel watermarks, or 100 MB+ corporate documents without client font downloads, deploy the native Rust oxdoc binary on your backend.",
+              body: "Pure WASM is ideal for offline viewers, privacy-first apps, and zero-cost GitHub Pages hosting. For DRM anti-download protection, server-side pixel watermarks, or 100 MB+ corporate documents without client font downloads, deploy the native Rust oxpage binary on your backend.",
             },
           },
         ],
@@ -157,7 +157,7 @@ doc.dispose();`,
         group: "sdk",
         badge: "CLI",
         shortTitle: "CLI Reference",
-        title: "oxdoc Command-Line Tool",
+        title: "oxpage Command-Line Tool",
         lead: "Standalone single-binary CLI for CI pipelines, batch conversions, metadata inspection, and reproducible benchmarking.",
         sections: [
           {
@@ -166,20 +166,20 @@ doc.dispose();`,
             table: {
               headers: ["Command", "Description"],
               rows: [
-                ["oxdoc info <file>", "Print JSON metadata: document kind, page count, page pt sizes, and sheet names"],
-                ["oxdoc render <file> -o <out> --format png", "Render every page/slide to numbered PNGs (page_001.png, ...)"],
-                ["oxdoc render <file> -o <out> --format svg", "Render every page/slide to standalone SVG with embedded media"],
-                ["oxdoc render <file> -o out.pdf --format pdf", "Export a single pure-Rust vector PDF 1.7 document"],
+                ["oxpage info <file>", "Print JSON metadata: document kind, page count, page pt sizes, and sheet names"],
+                ["oxpage render <file> -o <out> --format png", "Render every page/slide to numbered PNGs (page_001.png, ...)"],
+                ["oxpage render <file> -o <out> --format svg", "Render every page/slide to standalone SVG with embedded media"],
+                ["oxpage render <file> -o out.pdf --format pdf", "Export a single pure-Rust vector PDF 1.7 document"],
               ],
             },
             codeTabs: [
               {
                 label: "Examples",
-                code: `cargo build --release -p oxdoc-cli
+                code: `cargo build --release -p oxpage-cli
 
-./target/release/oxdoc info examples/samples/oxdoc-benchmark-en.xlsx
-./target/release/oxdoc render examples/samples/oxdoc-launch-deck-en.pptx -o ./out --format png --dpi 150
-./target/release/oxdoc render examples/samples/oxdoc-whitepaper-en.docx -o ./out.pdf --format pdf`,
+./target/release/oxpage info examples/samples/oxpage-benchmark-en.xlsx
+./target/release/oxpage render examples/samples/oxpage-launch-deck-en.pptx -o ./out --format png --dpi 150
+./target/release/oxpage render examples/samples/oxpage-whitepaper-en.docx -o ./out.pdf --format pdf`,
               },
             ],
           },
@@ -191,7 +191,7 @@ doc.dispose();`,
         badge: "18 Crates · Pages",
         shortTitle: "Architecture & Pages",
         title: "Workspace Architecture & GitHub Pages Deployment",
-        lead: "How oxdoc achieves millisecond latency, #![forbid(unsafe_code)] memory safety, and zero-backend React + GitHub Pages static deployment.",
+        lead: "How oxpage achieves millisecond latency, #![forbid(unsafe_code)] memory safety, and zero-backend React + GitHub Pages static deployment.",
         sections: [
           {
             id: "crates",
@@ -199,10 +199,10 @@ doc.dispose();`,
             table: {
               headers: ["Layer", "Crates", "Responsibility"],
               rows: [
-                ["Facade & Apps", "oxdoc, oxdoc-cli, oxdoc-wasm", "Ergonomic 3-line Rust API, CLI binary, and WebAssembly bindings"],
-                ["Format Engines", "oxdoc-docx, oxdoc-pptx, oxdoc-xlsx, oxdoc-legacy, oxdoc-chart, oxdoc-math", "OOXML/OLE2 parsing, 187 preset shapes, 120+ formulas, shared charts, OMML"],
-                ["Typography & Layout", "oxdoc-font, oxdoc-shaping, oxdoc-layout, oxdoc-table, oxdoc-pagination, oxdoc-drawing", "fontdb + ttf-parser, rustybuzz + BiDi, CJK kinsoku, cross-page pagination"],
-                ["IR & Render", "oxdoc-model, oxdoc-render", "Shared ScenePage IR, security fuses, SVG, tiny-skia PNG, pdf-writer PDF"],
+                ["Facade & Apps", "oxpage, oxpage-cli, oxpage-wasm", "Ergonomic 3-line Rust API, CLI binary, and WebAssembly bindings"],
+                ["Format Engines", "oxpage-docx, oxpage-pptx, oxpage-xlsx, oxpage-legacy, oxpage-chart, oxpage-math", "OOXML/OLE2 parsing, 187 preset shapes, 120+ formulas, shared charts, OMML"],
+                ["Typography & Layout", "oxpage-font, oxpage-shaping, oxpage-layout, oxpage-table, oxpage-pagination, oxpage-drawing", "fontdb + ttf-parser, rustybuzz + BiDi, CJK kinsoku, cross-page pagination"],
+                ["IR & Render", "oxpage-model, oxpage-render", "Shared ScenePage IR, security fuses, SVG, tiny-skia PNG, pdf-writer PDF"],
               ],
             },
           },
@@ -215,7 +215,7 @@ doc.dispose();`,
             codeTabs: [
               {
                 label: "Build Static Site",
-                code: `# 1. Build @oxdoc/wasm (Release + wasm-opt -Oz)
+                code: `# 1. Build @oxpage/wasm (Release + wasm-opt -Oz)
 pnpm --dir packages/wasm install
 pnpm --dir packages/wasm build
 
@@ -234,7 +234,7 @@ bash scripts/build-pages.sh _site`,
             bullets: [
               "Workspace-wide #![forbid(unsafe_code)] and #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)].",
               "Bounded ZIP decompression size & expansion-ratio guards against ZIP bombs.",
-              "XML nesting depth limits, path traversal rejection, and canvas/grid OOM fuses in oxdoc-model::limits.",
+              "XML nesting depth limits, path traversal rejection, and canvas/grid OOM fuses in oxpage-model::limits.",
             ],
           },
         ],
@@ -253,14 +253,14 @@ bash scripts/build-pages.sh _site`,
         group: "start",
         badge: "5 分钟上手",
         shortTitle: "快速上手",
-        title: "oxdoc 快速上手指南",
+        title: "oxpage 快速上手指南",
         lead: "纯 Rust、零 AGPL 跨平台 Office 文档排版渲染引擎：无需 LibreOffice 或无头浏览器，在服务端或浏览器 WebAssembly 直接将 DOCX / PPTX / XLSX / CSV / 旧版 Office 渲染为 SVG、PNG 与矢量 PDF。",
         sections: [
           {
             id: "why",
-            title: "为什么选择 oxdoc？",
+            title: "为什么选择 oxpage？",
             paragraphs: [
-              "传统的文档预览方案往往依赖笨重的 LibreOffice 无头进程（约 600 MB 外部套件、冷启动约 1 秒）或带强传染协议的 AGPL 套件。oxdoc 采用全栈纯 Rust 实现（禁止 unsafe），采用 MIT OR Apache-2.0 双协议，单二进制与浏览器 WASM 双端通吃。",
+              "传统的文档预览方案往往依赖笨重的 LibreOffice 无头进程（约 600 MB 外部套件、冷启动约 1 秒）或带强传染协议的 AGPL 套件。oxpage 采用全栈纯 Rust 实现（禁止 unsafe），采用 MIT OR Apache-2.0 双协议，单二进制与浏览器 WASM 双端通吃。",
             ],
             callout: {
               title: "同一布局树驱动所有输出后端",
@@ -271,18 +271,18 @@ bash scripts/build-pages.sh _site`,
             id: "rust-install",
             title: "Rust 后端 3 行接入",
             paragraphs: [
-              "引入顶层门面 crate oxdoc，内部自动通过 SharedFontManager 复用系统或企业自定义字体库：",
+              "引入顶层门面 crate oxpage，内部自动通过 SharedFontManager 复用系统或企业自定义字体库：",
             ],
             codeTabs: [
               {
                 label: "Rust",
-                code: `let mut doc = oxdoc::open("examples/samples/oxdoc-whitepaper-zh.docx")?;
+                code: `let mut doc = oxpage::open("examples/samples/oxpage-whitepaper-zh.docx")?;
 doc.export_pdf("whitepaper.pdf")?;
 doc.export_pngs("./out", 150.0)?;`,
               },
               {
                 label: "批量复用字体引擎",
-                code: `let mut engine = oxdoc::Engine::new();
+                code: `let mut engine = oxpage::Engine::new();
 engine.load_font_dir("./fonts");
 
 for path in ["report.docx", "deck.pptx", "model.xlsx"] {
@@ -311,9 +311,9 @@ for path in ["report.docx", "deck.pptx", "model.xlsx"] {
       {
         slug: "wasm-sdk",
         group: "sdk",
-        badge: "@oxdoc/wasm",
+        badge: "@oxpage/wasm",
         shortTitle: "浏览器 WASM SDK",
-        title: "零后端浏览器离线 SDK（@oxdoc/wasm）",
+        title: "零后端浏览器离线 SDK（@oxpage/wasm）",
         lead: "将整套纯 Rust 排版渲染内核编译为 WebAssembly（约 2.5 MB gzip），文件永不上传服务器，直接在浏览器内完成解析、公式求值、SVG 预览、PNG 与矢量 PDF 导出。",
         sections: [
           {
@@ -332,14 +332,14 @@ pnpm --dir packages/wasm test`,
             id: "api",
             title: "TypeScript 集成示例",
             paragraphs: [
-              "推荐在应用生命周期内复用单个 OxDoc 实例以共享已加载字体；切换文档时调用 doc.dispose() 及时释放 WebAssembly 堆内存。",
+              "推荐在应用生命周期内复用单个 OxPage 实例以共享已加载字体；切换文档时调用 doc.dispose() 及时释放 WebAssembly 堆内存。",
             ],
             codeTabs: [
               {
                 label: "TypeScript",
-                code: `import { createOxDoc } from "@oxdoc/wasm";
+                code: `import { createOxPage } from "@oxpage/wasm";
 
-const engine = await createOxDoc({
+const engine = await createOxPage({
   fonts: ["/fonts/NotoSansSC-Regular.ttf"], // 可选：按需加载开源中文字体
 });
 
@@ -361,7 +361,7 @@ doc.dispose();`,
             ],
             callout: {
               title: "零后端 WASM 与服务端渲染如何选型？",
-              body: "零后端 WASM 适合注重隐私的本地查看器、开源工具与零成本 GitHub Pages 静态托管；如果业务需要防下载防泄密水印、超大文档服务端缓存秒开或全量中文字体免客户端下载，可在服务端直接运行原生 Rust oxdoc 引擎。",
+              body: "零后端 WASM 适合注重隐私的本地查看器、开源工具与零成本 GitHub Pages 静态托管；如果业务需要防下载防泄密水印、超大文档服务端缓存秒开或全量中文字体免客户端下载，可在服务端直接运行原生 Rust oxpage 引擎。",
             },
           },
         ],
@@ -371,7 +371,7 @@ doc.dispose();`,
         group: "sdk",
         badge: "CLI",
         shortTitle: "命令行参考",
-        title: "oxdoc 命令行工具参考",
+        title: "oxpage 命令行工具参考",
         lead: "单二进制命令行工具，适用于 CI 自动化转换、文档元信息探查与可复现性能基准测试。",
         sections: [
           {
@@ -380,20 +380,20 @@ doc.dispose();`,
             table: {
               headers: ["命令", "说明"],
               rows: [
-                ["oxdoc info <file>", "输出 JSON 元信息：文档类型、总页数、物理尺寸（pt）与工作表名称"],
-                ["oxdoc render <file> -o <out> --format png", "逐页输出高清 PNG（page_001.png ...）"],
-                ["oxdoc render <file> -o <out> --format svg", "逐页输出内嵌媒体的矢量 SVG"],
-                ["oxdoc render <file> -o out.pdf --format pdf", "导出纯 Rust 矢量 PDF 1.7 文档"],
+                ["oxpage info <file>", "输出 JSON 元信息：文档类型、总页数、物理尺寸（pt）与工作表名称"],
+                ["oxpage render <file> -o <out> --format png", "逐页输出高清 PNG（page_001.png ...）"],
+                ["oxpage render <file> -o <out> --format svg", "逐页输出内嵌媒体的矢量 SVG"],
+                ["oxpage render <file> -o out.pdf --format pdf", "导出纯 Rust 矢量 PDF 1.7 文档"],
               ],
             },
             codeTabs: [
               {
                 label: "命令示例",
-                code: `cargo build --release -p oxdoc-cli
+                code: `cargo build --release -p oxpage-cli
 
-./target/release/oxdoc info examples/samples/oxdoc-benchmark-zh.xlsx
-./target/release/oxdoc render examples/samples/oxdoc-launch-deck-zh.pptx -o ./out --format png --dpi 150
-./target/release/oxdoc render examples/samples/oxdoc-whitepaper-zh.docx -o ./out.pdf --format pdf`,
+./target/release/oxpage info examples/samples/oxpage-benchmark-zh.xlsx
+./target/release/oxpage render examples/samples/oxpage-launch-deck-zh.pptx -o ./out --format png --dpi 150
+./target/release/oxpage render examples/samples/oxpage-whitepaper-zh.docx -o ./out.pdf --format pdf`,
               },
             ],
           },
@@ -405,7 +405,7 @@ doc.dispose();`,
         badge: "18 Crates · Pages",
         shortTitle: "架构与 Pages 部署",
         title: "工作区架构与 GitHub Pages 静态部署",
-        lead: "解析 oxdoc 如何通过 18 个纯 Rust crate 实现毫秒级冷启动、内存安全以及 React + shadcn/ui 示例站的 GitHub Pages 零后端自动发布。",
+        lead: "解析 oxpage 如何通过 18 个纯 Rust crate 实现毫秒级冷启动、内存安全以及 React + shadcn/ui 示例站的 GitHub Pages 零后端自动发布。",
         sections: [
           {
             id: "crates",
@@ -413,10 +413,10 @@ doc.dispose();`,
             table: {
               headers: ["层级", "核心 Crate", "职责"],
               rows: [
-                ["门面与应用", "oxdoc, oxdoc-cli, oxdoc-wasm", "3 行 Rust 极简门面、独立命令行与 WebAssembly 绑定"],
-                ["格式引擎", "oxdoc-docx, oxdoc-pptx, oxdoc-xlsx, oxdoc-legacy, oxdoc-chart, oxdoc-math", "OOXML/OLE2 解析、187 预设图形、120+ 公式、共享图表、OMML 数学"],
-                ["字体与排版", "oxdoc-font, oxdoc-shaping, oxdoc-layout, oxdoc-table, oxdoc-pagination, oxdoc-drawing", "fontdb + ttf-parser、rustybuzz + BiDi、CJK 禁则、跨页排版"],
-                ["统一 IR 与渲染", "oxdoc-model, oxdoc-render", "ScenePage 场景树、安全熔断、SVG、tiny-skia PNG 与 pdf-writer PDF"],
+                ["门面与应用", "oxpage, oxpage-cli, oxpage-wasm", "3 行 Rust 极简门面、独立命令行与 WebAssembly 绑定"],
+                ["格式引擎", "oxpage-docx, oxpage-pptx, oxpage-xlsx, oxpage-legacy, oxpage-chart, oxpage-math", "OOXML/OLE2 解析、187 预设图形、120+ 公式、共享图表、OMML 数学"],
+                ["字体与排版", "oxpage-font, oxpage-shaping, oxpage-layout, oxpage-table, oxpage-pagination, oxpage-drawing", "fontdb + ttf-parser、rustybuzz + BiDi、CJK 禁则、跨页排版"],
+                ["统一 IR 与渲染", "oxpage-model, oxpage-render", "ScenePage 场景树、安全熔断、SVG、tiny-skia PNG 与 pdf-writer PDF"],
               ],
             },
           },
@@ -429,7 +429,7 @@ doc.dispose();`,
             codeTabs: [
               {
                 label: "本地打包静态站",
-                code: `# 1. 构建 @oxdoc/wasm（wasm-release + wasm-opt -Oz）
+                code: `# 1. 构建 @oxpage/wasm（wasm-release + wasm-opt -Oz）
 pnpm --dir packages/wasm install
 pnpm --dir packages/wasm build
 
@@ -448,7 +448,7 @@ bash scripts/build-pages.sh _site`,
             bullets: [
               "全仓强制 #![forbid(unsafe_code)]，非测试代码严禁 .unwrap() / .expect() / panic!()。",
               "内置 ZIP 炸弹解压大小与膨胀比熔断器，拒绝恶意压缩包耗尽内存。",
-              "内置 XML 嵌套深度限制、路径穿越拦截与超大画布 OOM 熔断（oxdoc-model::limits）。",
+              "内置 XML 嵌套深度限制、路径穿越拦截与超大画布 OOM 熔断（oxpage-model::limits）。",
             ],
           },
         ],

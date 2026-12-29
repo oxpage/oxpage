@@ -1,6 +1,6 @@
 import initWasm, {
-  OxDocDocument as RawOxDocDocument,
-  OxDocEngine as RawOxDocEngine,
+  OxPageDocument as RawOxPageDocument,
+  OxPageEngine as RawOxPageEngine,
   layout_docx_to_json,
   layout_pptx_to_json,
   layout_xlsx_to_json,
@@ -9,20 +9,20 @@ import initWasm, {
   render_xlsx_page_svg,
   render_xlsx_viewport_svg,
   type InitInput,
-} from "../pkg/oxdoc_wasm.js";
+} from "../pkg/oxpage_wasm.js";
 
-export type OxDocKind = "docx" | "pptx" | "xlsx";
+export type OxPageKind = "docx" | "pptx" | "xlsx";
 
-export interface OxDocPageSummary {
+export interface OxPagePageSummary {
   index: number;
   widthPt: number;
   heightPt: number;
 }
 
-export interface OxDocMetadata {
-  kind: OxDocKind;
+export interface OxPageMetadata {
+  kind: OxPageKind;
   pageCount: number;
-  pages: OxDocPageSummary[];
+  pages: OxPagePageSummary[];
   sheetNames: string[];
 }
 
@@ -36,9 +36,9 @@ export interface SheetViewportOptions {
 export type BinarySource = Uint8Array | ArrayBuffer | Blob;
 export type FontSource = BinarySource | string | URL;
 
-export interface CreateOxDocOptions {
+export interface CreateOxPageOptions {
   /**
-   * Optional URL, `Response`, `WebAssembly.Module`, or raw bytes for `oxdoc_wasm_bg.wasm`.
+   * Optional URL, `Response`, `WebAssembly.Module`, or raw bytes for `oxpage_wasm_bg.wasm`.
    * When omitted in browsers, `wasm-bindgen` resolves the adjacent `.wasm` asset automatically.
    */
   wasm?: InitInput | Promise<InitInput>;
@@ -68,19 +68,19 @@ async function toBytes(input: BinarySource): Promise<Uint8Array> {
  * Stateful handle to a parsed and laid-out document inside WebAssembly memory.
  * Call {@link dispose} when finished to immediately release WASM heap allocations.
  */
-export class OxDocHandle {
-  readonly metadata: OxDocMetadata;
+export class OxPageHandle {
+  readonly metadata: OxPageMetadata;
   #disposed = false;
-  readonly #engine: RawOxDocEngine;
-  readonly #doc: RawOxDocDocument;
+  readonly #engine: RawOxPageEngine;
+  readonly #doc: RawOxPageDocument;
 
-  constructor(engine: RawOxDocEngine, doc: RawOxDocDocument) {
+  constructor(engine: RawOxPageEngine, doc: RawOxPageDocument) {
     this.#engine = engine;
     this.#doc = doc;
-    this.metadata = JSON.parse(doc.metadataJson()) as OxDocMetadata;
+    this.metadata = JSON.parse(doc.metadataJson()) as OxPageMetadata;
   }
 
-  get kind(): OxDocKind {
+  get kind(): OxPageKind {
     return this.metadata.kind;
   }
 
@@ -98,7 +98,7 @@ export class OxDocHandle {
 
   #assertOpen(): void {
     if (this.#disposed) {
-      throw new Error("OxDocHandle has already been disposed");
+      throw new Error("OxPageHandle has already been disposed");
     }
   }
 
@@ -147,14 +147,14 @@ export class OxDocHandle {
 }
 
 /**
- * Reusable browser/Node.js Office rendering engine backed by `oxdoc-wasm`.
+ * Reusable browser/Node.js Office rendering engine backed by `oxpage-wasm`.
  * Keeps loaded TrueType/OpenType fonts in memory across multiple opened documents.
  */
-export class OxDoc {
+export class OxPage {
   #disposed = false;
-  readonly #engine: RawOxDocEngine;
+  readonly #engine: RawOxPageEngine;
 
-  constructor(engine: RawOxDocEngine) {
+  constructor(engine: RawOxPageEngine) {
     this.#engine = engine;
   }
 
@@ -165,7 +165,7 @@ export class OxDoc {
 
   #assertOpen(): void {
     if (this.#disposed) {
-      throw new Error("OxDoc engine has already been disposed");
+      throw new Error("OxPage engine has already been disposed");
     }
   }
 
@@ -193,15 +193,15 @@ export class OxDoc {
     filename: string,
     data: BinarySource,
     password?: string,
-  ): Promise<OxDocHandle> {
+  ): Promise<OxPageHandle> {
     this.#assertOpen();
     const bytes = await toBytes(data);
     const rawDoc = this.#engine.openDocument(filename, bytes, password);
-    return new OxDocHandle(this.#engine, rawDoc);
+    return new OxPageHandle(this.#engine, rawDoc);
   }
 
   /** Convenience helper: open a browser `File` object directly. */
-  async openFile(file: File, password?: string): Promise<OxDocHandle> {
+  async openFile(file: File, password?: string): Promise<OxPageHandle> {
     return this.open(file.name, file, password);
   }
 
@@ -218,10 +218,10 @@ export class OxDoc {
   }
 }
 
-/** Initialize the `oxdoc` WebAssembly module and create a reusable {@link OxDoc} engine instance. */
-export async function createOxDoc(options: CreateOxDocOptions = {}): Promise<OxDoc> {
+/** Initialize the `oxpage` WebAssembly module and create a reusable {@link OxPage} engine instance. */
+export async function createOxPage(options: CreateOxPageOptions = {}): Promise<OxPage> {
   await ensureWasmInitialized(options.wasm);
-  const engine = new OxDoc(new RawOxDocEngine());
+  const engine = new OxPage(new RawOxPageEngine());
   if (options.fonts && options.fonts.length > 0) {
     for (const font of options.fonts) {
       await engine.loadFont(font);
@@ -231,8 +231,8 @@ export async function createOxDoc(options: CreateOxDocOptions = {}): Promise<OxD
 }
 
 export {
-  RawOxDocDocument,
-  RawOxDocEngine,
+  RawOxPageDocument,
+  RawOxPageEngine,
   initWasm,
   layout_docx_to_json,
   layout_pptx_to_json,

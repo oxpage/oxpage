@@ -12,7 +12,7 @@
 
 mod vml;
 
-use oxdoc_model::*;
+use oxpage_model::*;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::collections::{HashMap, HashSet};

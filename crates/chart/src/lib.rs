@@ -9,8 +9,8 @@
     clippy::print_stderr
 )]
 
-use oxdoc_font::FontManager;
-use oxdoc_model::{
+use oxpage_font::FontManager;
+use oxpage_model::{
     Affine2D, FillStyle, GradientStop, PathOp, Rgba, SceneCmd, SceneText, StrokeStyle,
     compute_path_bbox, rect_path_ops,
 };
@@ -1546,7 +1546,7 @@ fn build_curve_ops(pts: &[(f64, f64)], smooth: bool) -> Vec<PathOp> {
 fn split_cjk_latin_runs(text: &str) -> Vec<(String, bool)> {
     let mut runs: Vec<(String, bool)> = Vec::new();
     for ch in text.chars() {
-        let is_cjk = oxdoc_font::is_cjk_char(ch);
+        let is_cjk = oxpage_font::is_cjk_char(ch);
         if let Some((last_s, last_cjk)) = runs.last_mut()
             && *last_cjk == is_cjk
         {

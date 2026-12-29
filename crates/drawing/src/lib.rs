@@ -8,7 +8,7 @@
     clippy::print_stderr
 )]
 
-use oxdoc_model::*;
+use oxpage_model::*;
 
 #[derive(Debug, Clone)]
 pub struct ExclusionZone {

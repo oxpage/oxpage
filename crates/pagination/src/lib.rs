@@ -19,15 +19,15 @@ use fields::{
     extract_heading_level, extract_paragraph_plain_text, paragraph_style_keys,
     resolve_blocks_fields,
 };
-use oxdoc_docx::resolve_paragraph_props;
-use oxdoc_drawing::{ExclusionZone, place_floating_drawing_with_polygon, place_floating_shape};
-use oxdoc_font::FontManager;
-use oxdoc_layout::{
+use oxpage_docx::resolve_paragraph_props;
+use oxpage_drawing::{ExclusionZone, place_floating_drawing_with_polygon, place_floating_shape};
+use oxpage_font::FontManager;
+use oxpage_layout::{
     LaidOutParagraph, LayoutOptions, ParagraphLine, format_list_label,
     layout_paragraph_with_options,
 };
-use oxdoc_model::*;
-use oxdoc_table::{LaidOutTableRow, layout_table_with_options};
+use oxpage_model::*;
+use oxpage_table::{LaidOutTableRow, layout_table_with_options};
 use scene_emit::{
     border_edge_total_width, emit_comment_cards_scene, emit_page_borders_scene,
     emit_paragraph_box_scene, emit_ruby_annotations_scene, emit_shape_frame_scene,
@@ -1554,7 +1554,7 @@ fn place_paragraph_with_constraints(
         let mut sim_fn_h = page.footnote_height_pt;
 
         for l in &lp.lines[line_idx..] {
-            if let Err(jump_y) = oxdoc_drawing::constrain_line_for_floats(
+            if let Err(jump_y) = oxpage_drawing::constrain_line_for_floats(
                 page.col_left_pt(),
                 page.col_left_pt() + page.col_width_pt,
                 sim_y,
@@ -1627,7 +1627,7 @@ fn place_paragraph_with_constraints(
 
         for k in 0..actual_take {
             let pl = &lp.lines[line_idx + k];
-            if let Err(jump_y) = oxdoc_drawing::constrain_line_for_floats(
+            if let Err(jump_y) = oxpage_drawing::constrain_line_for_floats(
                 page.col_left_pt(),
                 page.col_left_pt() + page.col_width_pt,
                 page.cursor_y,

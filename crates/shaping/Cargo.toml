@@ -1,17 +1,17 @@
 [package]
-name = "oxdoc-shaping"
+name = "oxpage-shaping"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "OpenType text shaping (rustybuzz), BiDi, East Asian vertical metrics, and CJK auto-spacing for oxdoc"
+description = "OpenType text shaping (rustybuzz), BiDi, East Asian vertical metrics, and CJK auto-spacing for oxpage"
 keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-oxdoc-model.workspace = true
-oxdoc-font.workspace = true
+oxpage-model.workspace = true
+oxpage-font.workspace = true
 rustybuzz.workspace = true
 unicode-bidi.workspace = true
 unicode-segmentation.workspace = true

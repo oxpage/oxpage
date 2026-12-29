@@ -11,8 +11,8 @@ use crate::style::{
     ResolvedBorderSide, ResolvedCellStyle, apply_conditional_formatting, resolve_cell_style,
     resolve_color,
 };
-use oxdoc_font::{FontManager, is_cjk_char, is_cjk_family_name};
-use oxdoc_model::{Affine2D, Rgba, emu_to_pt};
+use oxpage_font::{FontManager, is_cjk_char, is_cjk_family_name};
+use oxpage_model::{Affine2D, Rgba, emu_to_pt};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 

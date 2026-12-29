@@ -6,8 +6,8 @@ cd "$ROOT_DIR"
 
 OUT_DIR="${1:-_site}"
 
-if [ ! -f packages/wasm/pkg/oxdoc_wasm_bg.wasm ] || [ ! -f packages/wasm/dist/index.js ]; then
-  echo "==> Building @oxdoc/wasm..."
+if [ ! -f packages/wasm/pkg/oxpage_wasm_bg.wasm ] || [ ! -f packages/wasm/dist/index.js ]; then
+  echo "==> Building @oxpage/wasm..."
   pnpm --dir packages/wasm install --no-frozen-lockfile
   pnpm --dir packages/wasm build
 fi

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate strict ECMA-376 OOXML-compliant English and Chinese Office showcase documents
 (DOCX, PPTX, XLSX, CSV) that open cleanly with zero repair dialogs in WPS Office,
-Microsoft Office, LibreOffice, and oxdoc."""
+Microsoft Office, LibreOffice, and oxpage."""
 
 import posixpath
 import xml.etree.ElementTree as ET
@@ -19,8 +19,8 @@ CORE_PROPS = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
                    xmlns:dcterms="http://purl.org/dc/terms/"
                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <dc:title>{title}</dc:title>
-  <dc:creator>oxdoc</dc:creator>
-  <cp:lastModifiedBy>oxdoc</cp:lastModifiedBy>
+  <dc:creator>oxpage</dc:creator>
+  <cp:lastModifiedBy>oxpage</cp:lastModifiedBy>
   <dcterms:created xsi:type="dcterms:W3CDTF">2026-12-30T00:00:00Z</dcterms:created>
   <dcterms:modified xsi:type="dcterms:W3CDTF">2026-12-30T00:00:00Z</dcterms:modified>
 </cp:coreProperties>"""
@@ -122,16 +122,16 @@ def inline_image_docx(rid: str, doc_pr_id: int, name: str, cx_emu: int, cy_emu: 
 
 def build_docx(lang: str, art: dict[str, bytes]) -> None:
     is_zh = lang == "zh"
-    out_path = SAMPLES / ("oxdoc-whitepaper-zh.docx" if is_zh else "oxdoc-whitepaper-en.docx")
+    out_path = SAMPLES / ("oxpage-whitepaper-zh.docx" if is_zh else "oxpage-whitepaper-en.docx")
     latin_font = "Calibri"
     ea_font = "Microsoft YaHei"
 
     if is_zh:
-        doc_title = "oxdoc 技术白皮书"
-        badge = "OXDOC 技术白皮书 · 2026"
+        doc_title = "oxpage 技术白皮书"
+        badge = "OXPAGE 技术白皮书 · 2026"
         title = "纯 Rust 零 AGPL 跨平台文档渲染引擎"
         lead_bold = "核心摘要："
-        lead_body = "oxdoc 基于纯 Rust 与内存安全架构打造，无需安装 LibreOffice 或无头浏览器，即可在服务端与浏览器 WebAssembly 中高保真解析、排版并渲染 Word、PPT、Excel 与旧版 Office 文档，统一输出 SVG、PNG 与矢量 PDF。"
+        lead_body = "oxpage 基于纯 Rust 与内存安全架构打造，无需安装 LibreOffice 或无头浏览器，即可在服务端与浏览器 WebAssembly 中高保真解析、排版并渲染 Word、PPT、Excel 与旧版 Office 文档，统一输出 SVG、PNG 与矢量 PDF。"
         h1 = "1. 核心工程能力与安全保障"
         bullets = [
             "OpenType 精确塑形：基于 rustybuzz（GSUB/GPOS/字距调整）、Unicode BiDi 与中日韩标点禁则，保障中英混排视觉稳定。",
@@ -139,7 +139,7 @@ def build_docx(lang: str, art: dict[str, bytes]) -> None:
             "零 AGPL 与抗畸形熔断：MIT OR Apache-2.0 双协议，全仓禁止 unsafe，内建 ZIP 炸弹、XML 深度与超大画布熔断保护。",
         ]
         h2 = "2. 主流文档渲染方案横向对比"
-        headers = ["能力维度", "oxdoc（纯 Rust）", "LibreOffice", "OnlyOffice"]
+        headers = ["能力维度", "oxpage（纯 Rust）", "LibreOffice", "OnlyOffice"]
         rows = [
             ["开源许可协议", "MIT / Apache-2.0", "MPL-2.0 / LGPL", "AGPL-3.0（传染）"],
             ["运行环境依赖", "单二进制 / WASM", "~600 MB 外部套件", "多容器服务端集群"],
@@ -149,13 +149,13 @@ def build_docx(lang: str, art: dict[str, bytes]) -> None:
         h3 = "3. 统一三阶段渲染管线"
         p3 = "文档经安全边界解析后进入共享字体与排版引擎，统一编译为格式无关的 ScenePage 矢量指令流，再按需输出为 SVG、PNG 或矢量 PDF。"
         h4 = "4. 零后端浏览器 WebAssembly 沙箱"
-        p4 = "借助 @oxdoc/wasm，前端应用无需搭建任何转换服务器，涉密合同与财务模型在用户浏览器本地即可毫秒级预览并导出矢量 PDF，文件永不离开本地设备。"
+        p4 = "借助 @oxpage/wasm，前端应用无需搭建任何转换服务器，涉密合同与财务模型在用户浏览器本地即可毫秒级预览并导出矢量 PDF，文件永不离开本地设备。"
     else:
-        doc_title = "oxdoc Technical Whitepaper"
-        badge = "OXDOC TECHNICAL WHITEPAPER · 2026"
+        doc_title = "oxpage Technical Whitepaper"
+        badge = "OXPAGE TECHNICAL WHITEPAPER · 2026"
         title = "Pure-Rust, Zero-AGPL Document Rendering Engine"
         lead_bold = "Executive Summary: "
-        lead_body = "oxdoc parses, shapes, paginates, evaluates formulas, and renders DOCX, PPTX, XLSX, and legacy Office documents directly in memory-safe Rust — delivering millisecond native throughput and 100% client-side WebAssembly previews with no LibreOffice or headless browser."
+        lead_body = "oxpage parses, shapes, paginates, evaluates formulas, and renders DOCX, PPTX, XLSX, and legacy Office documents directly in memory-safe Rust — delivering millisecond native throughput and 100% client-side WebAssembly previews with no LibreOffice or headless browser."
         h1 = "1. Core Engineering Architecture &amp; Safety"
         bullets = [
             "OpenType Shaping &amp; CJK Fidelity: Powered by rustybuzz (GSUB/GPOS/kerning), Unicode BiDi, and East Asian kinsoku line breaking.",
@@ -163,7 +163,7 @@ def build_docx(lang: str, art: dict[str, bytes]) -> None:
             "Hardened &amp; Permissively Licensed: MIT OR Apache-2.0 dual license, #![forbid(unsafe_code)], bounded ZIP guards, XML depth limits, and OOM fuses.",
         ]
         h2 = "2. Architectural Comparison"
-        headers = ["Dimension", "oxdoc (Pure Rust)", "LibreOffice", "OnlyOffice"]
+        headers = ["Dimension", "oxpage (Pure Rust)", "LibreOffice", "OnlyOffice"]
         rows = [
             ["License", "MIT / Apache-2.0", "MPL-2.0 / LGPL", "AGPL-3.0 (Copyleft)"],
             ["Runtime Footprint", "Single Binary / WASM", "~600 MB External Suite", "Multi-Container Server"],
@@ -173,7 +173,7 @@ def build_docx(lang: str, art: dict[str, bytes]) -> None:
         h3 = "3. Three-Stage Unified Rendering Pipeline"
         p3 = "Every format passes through bounded security decoders and shared OpenType layout into a format-agnostic ScenePage vector command stream before emitting SVG, PNG, or vector PDF 1.7."
         h4 = "4. Zero-Backend Browser WebAssembly"
-        p4 = "With @oxdoc/wasm, sensitive contracts, slide decks, and formula-driven spreadsheets render and export to vector PDF completely inside the user's browser sandbox — files never leave the device."
+        p4 = "With @oxpage/wasm, sensitive contracts, slide decks, and formula-driven spreadsheets render and export to vector PDF completely inside the user's browser sandbox — files never leave the device."
 
     content_types = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -358,7 +358,7 @@ def build_docx(lang: str, art: dict[str, bytes]) -> None:
             "[Content_Types].xml": content_types,
             "_rels/.rels": rels,
             "docProps/core.xml": CORE_PROPS.format(title=doc_title),
-            "docProps/app.xml": app_props("oxdoc"),
+            "docProps/app.xml": app_props("oxpage"),
             "word/_rels/document.xml.rels": doc_rels,
             "word/styles.xml": styles,
             "word/settings.xml": settings,
@@ -463,14 +463,14 @@ def build_pptx_chart_xml(is_zh: bool) -> str:
 
 def build_pptx(lang: str, art: dict[str, bytes]) -> None:
     is_zh = lang == "zh"
-    out_path = SAMPLES / ("oxdoc-launch-deck-zh.pptx" if is_zh else "oxdoc-launch-deck-en.pptx")
+    out_path = SAMPLES / ("oxpage-launch-deck-zh.pptx" if is_zh else "oxpage-launch-deck-en.pptx")
     latin_font = "Calibri"
     ea_font = "Microsoft YaHei"
-    deck_title = "oxdoc 发布演讲稿" if is_zh else "oxdoc Launch Deck"
+    deck_title = "oxpage 发布演讲稿" if is_zh else "oxpage Launch Deck"
 
     if is_zh:
         s1_badge = "PURE RUST · 零 AGPL · WEBASSEMBLY"
-        s1_title = "oxdoc"
+        s1_title = "oxpage"
         s1_sub = "纯 Rust 跨平台文档排版与渲染引擎"
         s1_desc = "无需 LibreOffice，无需无头浏览器。原生毫秒级解析 DOCX / PPTX / XLSX 与旧版 Office，统一输出 SVG、PNG 与矢量 PDF。"
         s1_pill = "MIT OR Apache-2.0  ·  禁止 unsafe  ·  浏览器离线 WASM"
@@ -492,11 +492,11 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
         ]
 
         s4_kicker = "ZERO BACKEND · 100% 浏览器离线运行"
-        s4_title = "3 行代码嵌入 @oxdoc/wasm"
+        s4_title = "3 行代码嵌入 @oxpage/wasm"
         s4_desc = "文档解析、公式计算与 PDF/PNG 导出全部在浏览器 WebAssembly 沙箱内完成，文件永不上传服务器。"
     else:
         s1_badge = "PURE RUST · ZERO AGPL · WEBASSEMBLY"
-        s1_title = "oxdoc"
+        s1_title = "oxpage"
         s1_sub = "Pure-Rust Office Document Layout &amp; Rendering Engine"
         s1_desc = "No LibreOffice. No headless browser. Millisecond native parsing &amp; rendering for DOCX, PPTX, XLSX, and legacy Office to SVG, PNG, and vector PDF."
         s1_pill = "MIT OR Apache-2.0  ·  #![forbid(unsafe)]  ·  Client-Side WASM"
@@ -518,7 +518,7 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
         ]
 
         s4_kicker = "ZERO BACKEND · 100% CLIENT-SIDE"
-        s4_title = "Embed @oxdoc/wasm in 3 Lines"
+        s4_title = "Embed @oxpage/wasm in 3 Lines"
         s4_desc = "Parse, evaluate live formulas, preview multi-page SVG, and export vector PDF entirely inside the browser sandbox — files never leave the user's device."
 
     content_types = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -639,9 +639,9 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
 
     # Strict ECMA-376 CT_StyleMatrix requires 3+ entries in fillStyleLst, lnStyleLst, effectStyleLst, bgFillStyleLst
     theme = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="oxdoc-univer">
+<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="oxpage-univer">
   <a:themeElements>
-    <a:clrScheme name="oxdoc-univer">
+    <a:clrScheme name="oxpage-univer">
       <a:dk1><a:srgbClr val="0F172A"/></a:dk1>
       <a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
       <a:dk2><a:srgbClr val="1E293B"/></a:dk2>
@@ -655,11 +655,11 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
       <a:hlink><a:srgbClr val="274FEE"/></a:hlink>
       <a:folHlink><a:srgbClr val="6366F1"/></a:folHlink>
     </a:clrScheme>
-    <a:fontScheme name="oxdoc-univer">
+    <a:fontScheme name="oxpage-univer">
       <a:majorFont><a:latin typeface="{latin_font}"/><a:ea typeface="{ea_font}"/><a:cs typeface="{latin_font}"/></a:majorFont>
       <a:minorFont><a:latin typeface="{latin_font}"/><a:ea typeface="{ea_font}"/><a:cs typeface="{latin_font}"/></a:minorFont>
     </a:fontScheme>
-    <a:fmtScheme name="oxdoc-univer">
+    <a:fmtScheme name="oxpage-univer">
       <a:fillStyleLst>
         <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
         <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
@@ -892,8 +892,8 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
         <p:txBody>
           <a:bodyPr lIns="240000" tIns="220000" rIns="220000" bIns="180000"/>
           <a:lstStyle/>
-          <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="93C5FD"/></a:solidFill><a:latin typeface="Consolas"/></a:rPr><a:t>import {{ createOxDoc }} from "@oxdoc/wasm";</a:t></a:r></a:p>
-          <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="F8FAFC"/></a:solidFill><a:latin typeface="Consolas"/></a:rPr><a:t>const engine = await createOxDoc();</a:t></a:r></a:p>
+          <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="93C5FD"/></a:solidFill><a:latin typeface="Consolas"/></a:rPr><a:t>import {{ createOxPage }} from "@oxpage/wasm";</a:t></a:r></a:p>
+          <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="F8FAFC"/></a:solidFill><a:latin typeface="Consolas"/></a:rPr><a:t>const engine = await createOxPage();</a:t></a:r></a:p>
           <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="F8FAFC"/></a:solidFill><a:latin typeface="Consolas"/></a:rPr><a:t>const doc = await engine.openFile(file);</a:t></a:r></a:p>
           <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="6EE7B7"/></a:solidFill><a:latin typeface="Consolas"/></a:rPr><a:t>el.innerHTML = doc.renderPageSvg(0);</a:t></a:r></a:p>
           <a:p><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="FCD34D"/></a:solidFill><a:latin typeface="Consolas"/></a:rPr><a:t>const pdf = doc.exportPdf();</a:t></a:r></a:p>
@@ -918,7 +918,7 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
             "[Content_Types].xml": content_types,
             "_rels/.rels": rels,
             "docProps/core.xml": CORE_PROPS.format(title=deck_title),
-            "docProps/app.xml": app_props("oxdoc"),
+            "docProps/app.xml": app_props("oxpage"),
             "ppt/_rels/presentation.xml.rels": pres_rels,
             "ppt/presentation.xml": presentation,
             "ppt/presProps.xml": pres_props,
@@ -958,14 +958,14 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
 
 def build_xlsx(lang: str) -> None:
     is_zh = lang == "zh"
-    out_path = SAMPLES / ("oxdoc-benchmark-zh.xlsx" if is_zh else "oxdoc-benchmark-en.xlsx")
+    out_path = SAMPLES / ("oxpage-benchmark-zh.xlsx" if is_zh else "oxpage-benchmark-en.xlsx")
     font = "Microsoft YaHei" if is_zh else "Calibri"
     money_fmt = "¥#,##0" if is_zh else "$#,##0"
-    wb_title = "oxdoc 经营业绩看板" if is_zh else "oxdoc Executive Revenue Dashboard"
+    wb_title = "oxpage 经营业绩看板" if is_zh else "oxpage Executive Revenue Dashboard"
 
     if is_zh:
         sh1_name, sh2_name = "经营与公式看板", "区域指标明细"
-        title = "oxdoc 经营业绩与实时公式看板"
+        title = "oxpage 经营业绩与实时公式看板"
         subtitle = "FY 2026 · Q1–Q3 · 纯 Rust 实时公式求值与原生图表渲染"
         kpis = [
             ("前三季总营收", "=F12", "3573000", "同比 +31.9% · 全线正增长"),
@@ -989,7 +989,7 @@ def build_xlsx(lang: str) -> None:
         sh2_rows = [("华东大区", 142, 1860000, 1.24), ("华北大区", 96, 1420000, 1.19), ("华南大区", 68, 940000, 1.15)]
     else:
         sh1_name, sh2_name = "Executive Dashboard", "Regional ARR"
-        title = "oxdoc Executive Revenue &amp; Live Formula Dashboard"
+        title = "oxpage Executive Revenue &amp; Live Formula Dashboard"
         subtitle = "FY 2026 · Q1–Q3 · Pure-Rust Formula Evaluation &amp; Native OOXML Charts"
         kpis = [
             ("YTD Total Revenue", "=F12", "3573000", "+31.9% YoY across all lines"),
@@ -1405,7 +1405,7 @@ def build_xlsx(lang: str) -> None:
             "[Content_Types].xml": content_types,
             "_rels/.rels": rels,
             "docProps/core.xml": CORE_PROPS.format(title=wb_title),
-            "docProps/app.xml": app_props("oxdoc"),
+            "docProps/app.xml": app_props("oxpage"),
             "xl/_rels/workbook.xml.rels": wb_rels,
             "xl/workbook.xml": workbook,
             "xl/styles.xml": styles,

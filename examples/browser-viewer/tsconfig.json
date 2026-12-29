@@ -18,7 +18,7 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"],
-      "@oxdoc/wasm": ["../../packages/wasm/dist/index.d.ts"]
+      "@oxpage/wasm": ["../../packages/wasm/dist/index.d.ts"]
     }
   },
   "include": ["src", "vite.config.ts"]

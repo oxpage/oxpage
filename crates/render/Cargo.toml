@@ -1,17 +1,17 @@
 [package]
-name = "oxdoc-render"
+name = "oxpage-render"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Unified SVG, tiny-skia PNG, pure-Rust vector PDF 1.7, Gaussian effects, and EMF/WMF renderer for oxdoc"
+description = "Unified SVG, tiny-skia PNG, pure-Rust vector PDF 1.7, Gaussian effects, and EMF/WMF renderer for oxpage"
 keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-oxdoc-model.workspace = true
-oxdoc-font.workspace = true
+oxpage-model.workspace = true
+oxpage-font.workspace = true
 ttf-parser.workspace = true
 tiny-skia.workspace = true
 image.workspace = true

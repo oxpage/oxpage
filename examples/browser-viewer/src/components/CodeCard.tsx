@@ -5,7 +5,7 @@ import { UI_COPY, type Lang } from "@/data/i18n";
 import { cn } from "@/lib/utils";
 
 const TOK_RE =
-  /(\/\/.*$|#.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:import|from|export|const|let|var|await|async|fn|for|in|if|else|return|Ok|Err|Result|mut|new|true|false|function|oxdoc|cargo|pnpm|bash)\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*(?=\s*\())/g;
+  /(\/\/.*$|#.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:import|from|export|const|let|var|await|async|fn|for|in|if|else|return|Ok|Err|Result|mut|new|true|false|function|oxpage|cargo|pnpm|bash)\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*(?=\s*\())/g;
 
 function escapeHtml(str: string): string {
   return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -26,7 +26,7 @@ function highlightCode(code: string): string {
         else if (tok.startsWith('"') || tok.startsWith("'")) cls = "tok-str";
         else if (/^\d/.test(tok)) cls = "tok-num";
         else if (
-          /^(import|from|export|const|let|var|await|async|fn|for|in|if|else|return|Ok|Err|Result|mut|new|true|false|function|oxdoc|cargo|pnpm|bash)$/.test(
+          /^(import|from|export|const|let|var|await|async|fn|for|in|if|else|return|Ok|Err|Result|mut|new|true|false|function|oxpage|cargo|pnpm|bash)$/.test(
             tok,
           )
         ) {

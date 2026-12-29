@@ -1,16 +1,16 @@
 [package]
-name = "oxdoc-docx"
+name = "oxpage-docx"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Pure-Rust OOXML WordprocessingML (.docx) parser and VML/DrawingML extractor for oxdoc"
+description = "Pure-Rust OOXML WordprocessingML (.docx) parser and VML/DrawingML extractor for oxpage"
 keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-oxdoc-model.workspace = true
+oxpage-model.workspace = true
 quick-xml.workspace = true
 zip.workspace = true
 thiserror.workspace = true

@@ -1,9 +1,9 @@
-//! Pure-Rust `.doc` (WW8 / Word 97-2003) binary parser into `oxdoc_model::Document`.
+//! Pure-Rust `.doc` (WW8 / Word 97-2003) binary parser into `oxpage_model::Document`.
 
 use crate::LegacyError;
 use crate::cfbf::CfbfArchive;
 use encoding_rs::WINDOWS_1252;
-use oxdoc_model::{
+use oxpage_model::{
     Block, BreakKind, Document, ParaItem, ParaProps, Paragraph, Run, RunContent, RunProps, Section,
     SectionProps, SecurityLimits, Table, TableCell, TableRow, TableWidth,
 };
@@ -12,7 +12,7 @@ const WW8_MAGIC: u16 = 0xA5EC;
 const FIB_FLAG_ENCRYPTED: u16 = 0x0100;
 const FIB_FLAG_WHICH_TBL_STM: u16 = 0x0200;
 
-/// Parse a binary `.doc` (WW8 inside OLE2/CFBF) file into `oxdoc_model::Document`.
+/// Parse a binary `.doc` (WW8 inside OLE2/CFBF) file into `oxpage_model::Document`.
 pub fn parse_doc_bytes(bytes: &[u8]) -> Result<Document, LegacyError> {
     parse_doc_bytes_with_limits(bytes, &SecurityLimits::default())
 }

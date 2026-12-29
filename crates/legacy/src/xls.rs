@@ -1,10 +1,10 @@
-//! Pure-Rust `.xls` (BIFF8 / Excel 97-2003) parser into `oxdoc_xlsx::Workbook`.
+//! Pure-Rust `.xls` (BIFF8 / Excel 97-2003) parser into `oxpage_xlsx::Workbook`.
 
 use crate::LegacyError;
 use crate::cfbf::CfbfArchive;
 use crate::csv_loader::ensure_default_styles;
-use oxdoc_model::{Rgba, SecurityLimits, validate_cell_count};
-use oxdoc_xlsx::{
+use oxpage_model::{Rgba, SecurityLimits, validate_cell_count};
+use oxpage_xlsx::{
     AlignmentDef, BorderDef, BorderSide, BorderStyleKind, CellCoord, CellRange, CellRawValue,
     CellRecord, CellXf, ColDef, ColorSpec, FillDef, FontDef, FormulaCell, FormulaKind,
     HorizontalAlign, PageOrientation, RowMeta, SharedStringItem, SheetState, VerticalAlign,
@@ -45,7 +45,7 @@ const REC_SHRFMLA: u16 = 0x04BC;
 const REC_ARRAY: u16 = 0x0221;
 const REC_TABLE: u16 = 0x0236;
 
-/// Parse a binary `.xls` (BIFF8 inside OLE2/CFBF) file into `oxdoc_xlsx::Workbook`.
+/// Parse a binary `.xls` (BIFF8 inside OLE2/CFBF) file into `oxpage_xlsx::Workbook`.
 pub fn parse_xls_bytes(bytes: &[u8]) -> Result<Workbook, LegacyError> {
     parse_xls_bytes_with_limits(bytes, &SecurityLimits::default())
 }

@@ -35,8 +35,8 @@ pub use theme::{
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use oxdoc_font::FontManager;
-    use oxdoc_model::{Affine2D, PathOp, Rgba, compute_path_bbox};
+    use oxpage_font::FontManager;
+    use oxpage_model::{Affine2D, PathOp, Rgba, compute_path_bbox};
     use std::collections::HashMap;
     use std::io::{Cursor, Write};
     use zip::ZipWriter;
@@ -1181,7 +1181,7 @@ mod tests {
         assert!(
             res_blip.cmds.iter().any(|c| matches!(
                 c,
-                oxdoc_model::SceneCmd::DrawImage { media_key, .. } if media_key == "ppt/media/bullet1.png"
+                oxpage_model::SceneCmd::DrawImage { media_key, .. } if media_key == "ppt/media/bullet1.png"
             )),
             "expected DrawImage for picture bullet"
         );
@@ -1222,7 +1222,7 @@ mod tests {
             .cmds
             .iter()
             .filter_map(|c| match c {
-                oxdoc_model::SceneCmd::DrawText(t) => Some(t),
+                oxpage_model::SceneCmd::DrawText(t) => Some(t),
                 _ => None,
             })
             .collect();
@@ -1241,9 +1241,9 @@ mod tests {
             paragraphs: vec![TextParagraph {
                 ppr: ParaProps::default(),
                 runs: vec![TextRun {
-                    math: Some(oxdoc_model::OmmlNode::Frac {
-                        num: Box::new(oxdoc_model::OmmlNode::Run("a+b".to_string())),
-                        den: Box::new(oxdoc_model::OmmlNode::Run("c".to_string())),
+                    math: Some(oxpage_model::OmmlNode::Frac {
+                        num: Box::new(oxpage_model::OmmlNode::Run("a+b".to_string())),
+                        den: Box::new(oxpage_model::OmmlNode::Run("c".to_string())),
                     }),
                     rpr: RunProps {
                         size_hundredths_pt: Some(2000),
@@ -1270,14 +1270,14 @@ mod tests {
             res_math
                 .cmds
                 .iter()
-                .any(|c| matches!(c, oxdoc_model::SceneCmd::DrawText(_))),
+                .any(|c| matches!(c, oxpage_model::SceneCmd::DrawText(_))),
             "expected DrawText from OMML math"
         );
         assert!(
             res_math
                 .cmds
                 .iter()
-                .any(|c| matches!(c, oxdoc_model::SceneCmd::StrokePath { .. })),
+                .any(|c| matches!(c, oxpage_model::SceneCmd::StrokePath { .. })),
             "expected StrokePath (fraction rule) from OMML math"
         );
     }
@@ -1426,12 +1426,12 @@ mod tests {
         let push_cnt = page0
             .cmds
             .iter()
-            .filter(|c| matches!(c, oxdoc_model::SceneCmd::PushEffectLayer { .. }))
+            .filter(|c| matches!(c, oxpage_model::SceneCmd::PushEffectLayer { .. }))
             .count();
         let pop_cnt = page0
             .cmds
             .iter()
-            .filter(|c| matches!(c, oxdoc_model::SceneCmd::PopEffectLayer))
+            .filter(|c| matches!(c, oxpage_model::SceneCmd::PopEffectLayer))
             .count();
         assert_eq!(push_cnt, 6, "expected 6 PushEffectLayer commands");
         assert_eq!(pop_cnt, 6, "expected 6 balanced PopEffectLayer commands");
@@ -1447,8 +1447,8 @@ mod tests {
         let has_header_fill = page0.cmds.iter().any(|c| {
             matches!(
                 c,
-                oxdoc_model::SceneCmd::FillPath {
-                    fill: oxdoc_model::FillStyle::Solid(col),
+                oxpage_model::SceneCmd::FillPath {
+                    fill: oxpage_model::FillStyle::Solid(col),
                     tag: Some(t),
                     ..
                 } if t.starts_with("tbl_cell_4_0_") && *col == Rgba::rgb(0x11, 0x22, 0x33)
@@ -1457,8 +1457,8 @@ mod tests {
         let has_band1_fill = page0.cmds.iter().any(|c| {
             matches!(
                 c,
-                oxdoc_model::SceneCmd::FillPath {
-                    fill: oxdoc_model::FillStyle::Solid(col),
+                oxpage_model::SceneCmd::FillPath {
+                    fill: oxpage_model::FillStyle::Solid(col),
                     tag: Some(t),
                     ..
                 } if t.starts_with("tbl_cell_4_1_") && *col == Rgba::rgb(0xDD, 0xEE, 0xFF)
@@ -1477,7 +1477,7 @@ mod tests {
         let has_white_bold_header = page0.cmds.iter().any(|c| {
             matches!(
                 c,
-                oxdoc_model::SceneCmd::DrawText(t)
+                oxpage_model::SceneCmd::DrawText(t)
                     if t.text.contains("Header") && t.bold && t.color == Rgba::WHITE
             )
         });
@@ -1527,7 +1527,7 @@ mod tests {
 
     #[test]
     fn test_shape_blip_fill_jpan_script_slidenum_subscript_and_unstyled_table() {
-        use oxdoc_model::SceneCmd;
+        use oxpage_model::SceneCmd;
         let pres_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
 <p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
                 xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
@@ -1690,7 +1690,7 @@ mod tests {
 
     #[test]
     fn test_double_strikethrough_and_ln_spc_above_baseline() {
-        use oxdoc_model::SceneCmd;
+        use oxpage_model::SceneCmd;
         let pres_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
 <p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
                 xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
@@ -1887,9 +1887,9 @@ mod tests {
         let has_path_grad = res.scene.pages[0].cmds.iter().any(|c| {
             matches!(
                 c,
-                oxdoc_model::SceneCmd::FillPath {
-                    fill: oxdoc_model::FillStyle::PathGradient {
-                        path: oxdoc_model::GradientPathKind::Rect,
+                oxpage_model::SceneCmd::FillPath {
+                    fill: oxpage_model::FillStyle::PathGradient {
+                        path: oxpage_model::GradientPathKind::Rect,
                         fill_to_rect,
                         ..
                     },
@@ -2029,7 +2029,7 @@ mod tests {
             &InheritedShapeContext::default(),
             300.0,
             200.0,
-            oxdoc_model::Affine2D::identity(),
+            oxpage_model::Affine2D::identity(),
             &theme,
             &clr_map,
             &mut fonts,
@@ -2041,7 +2041,7 @@ mod tests {
             &InheritedShapeContext::default(),
             300.0,
             200.0,
-            oxdoc_model::Affine2D::identity(),
+            oxpage_model::Affine2D::identity(),
             &theme,
             &clr_map,
             &mut fonts,
@@ -2077,7 +2077,7 @@ mod tests {
             &InheritedShapeContext::default(),
             400.0,
             200.0,
-            oxdoc_model::Affine2D::identity(),
+            oxpage_model::Affine2D::identity(),
             &theme,
             &clr_map,
             &mut fonts,
@@ -2116,7 +2116,7 @@ mod tests {
             &InheritedShapeContext::default(),
             162.0,
             200.0,
-            oxdoc_model::Affine2D::identity(),
+            oxpage_model::Affine2D::identity(),
             &theme,
             &clr_map,
             &mut fonts,
@@ -2187,16 +2187,16 @@ mod tests {
             &InheritedShapeContext::default(),
             400.0,
             100.0,
-            oxdoc_model::Affine2D::identity(),
+            oxpage_model::Affine2D::identity(),
             &theme,
             &clr_map,
             &mut fonts,
         );
-        let heavy_strokes: Vec<&oxdoc_model::StrokeStyle> = res_tab
+        let heavy_strokes: Vec<&oxpage_model::StrokeStyle> = res_tab
             .cmds
             .iter()
             .filter_map(|c| match c {
-                oxdoc_model::SceneCmd::StrokePath { stroke, .. } => Some(stroke),
+                oxpage_model::SceneCmd::StrokePath { stroke, .. } => Some(stroke),
                 _ => None,
             })
             .collect();
@@ -2239,7 +2239,7 @@ mod tests {
             &InheritedShapeContext::default(),
             145.0,
             200.0,
-            oxdoc_model::Affine2D::identity(),
+            oxpage_model::Affine2D::identity(),
             &theme,
             &clr_map,
             &mut fonts,
@@ -2292,7 +2292,7 @@ mod tests {
             &InheritedShapeContext::default(),
             400.0,
             100.0,
-            oxdoc_model::Affine2D::identity(),
+            oxpage_model::Affine2D::identity(),
             &theme,
             &clr_map,
             &mut fonts,
@@ -2330,7 +2330,7 @@ mod tests {
             &InheritedShapeContext::default(),
             120.0,
             240.0,
-            oxdoc_model::Affine2D::identity(),
+            oxpage_model::Affine2D::identity(),
             &theme,
             &clr_map,
             &mut fonts,
@@ -2345,7 +2345,7 @@ mod tests {
         // 6. ECMA-376 `star5` and `pentagon` touch full [0..w, 0..h] bounding box
         for name in ["star5", "pentagon", "flowChartTerminator"] {
             let ops = preset_shapes::build_preset_shape_ops(name, &[], 200.0, 120.0);
-            let bb = oxdoc_model::compute_path_bbox(&ops);
+            let bb = oxpage_model::compute_path_bbox(&ops);
             assert!(
                 bb[0].abs() < 1.0
                     && bb[1].abs() < 1.0
@@ -2569,7 +2569,7 @@ mod tests {
         assert!(
             !page.cmds.iter().any(|c| matches!(
                 c,
-                oxdoc_model::SceneCmd::FillPath { tag: Some(t), .. }
+                oxpage_model::SceneCmd::FillPath { tag: Some(t), .. }
                     if t == "shape_2" || t == "shape_4"
             )),
             "hidden shapes must not emit FillPath commands"
@@ -2580,7 +2580,7 @@ mod tests {
             .cmds
             .iter()
             .filter_map(|c| match c {
-                oxdoc_model::SceneCmd::DrawImage { media_key, .. } => Some(media_key.as_str()),
+                oxpage_model::SceneCmd::DrawImage { media_key, .. } => Some(media_key.as_str()),
                 _ => None,
             })
             .collect();
@@ -2655,7 +2655,7 @@ mod tests {
             .cmds
             .iter()
             .filter_map(|c| match c {
-                oxdoc_model::SceneCmd::StrokePath {
+                oxpage_model::SceneCmd::StrokePath {
                     ops,
                     stroke,
                     tag: Some(t),

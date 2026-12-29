@@ -10,8 +10,8 @@
     clippy::print_stderr
 )]
 
-use oxdoc_font::{FontManager, LoadedFont, VerticalMetrics, is_cjk_char, metric_width_scale};
-use oxdoc_model::*;
+use oxpage_font::{FontManager, LoadedFont, VerticalMetrics, is_cjk_char, metric_width_scale};
+use oxpage_model::*;
 use rustybuzz::ttf_parser::Tag;
 use rustybuzz::{Direction, Face as RbFace, Feature, UnicodeBuffer};
 use std::sync::Arc;

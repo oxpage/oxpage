@@ -1,8 +1,8 @@
 //! Core sparse workbook model, strict 3-representation cell records, styles, theme,
 //! conditional formatting, page setup, and drawing anchors for XLSX.
 
-use oxdoc_chart::ChartModel;
-use oxdoc_model::Rgba;
+use oxpage_chart::ChartModel;
+use oxpage_model::Rgba;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
@@ -1840,7 +1840,7 @@ impl Workbook {
         &self,
         sheet_idx: usize,
         cfg: &crate::layout::ColumnWidthConfig,
-        fonts: &mut oxdoc_font::FontManager,
+        fonts: &mut oxpage_font::FontManager,
     ) -> Option<Arc<crate::layout::SheetGridLayout>> {
         if sheet_idx >= self.sheets.len() {
             return None;

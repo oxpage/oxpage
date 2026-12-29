@@ -27,18 +27,18 @@ export const SHOWCASE_CATALOG: ShowcaseItem[] = [
     id: "pptx-zh",
     kind: "pptx",
     edition: "zh",
-    file: "oxdoc-launch-deck-zh.pptx",
+    file: "oxpage-launch-deck-zh.pptx",
     initialPage: 0,
-    thumb: "./oxdoc-assets/preview-pptx-zh.png",
+    thumb: "./oxpage-assets/preview-pptx-zh.png",
     pagesLabel: { en: "4 slides · 1.2 MB", zh: "4 页幻灯片 · 1.2 MB" },
     en: {
       catLabel: "PPTX · 中文版",
-      title: "oxdoc Launch Deck (Chinese Edition)",
+      title: "oxpage Launch Deck (Chinese Edition)",
       desc: "Widescreen 16:9 Chinese launch deck with glassmorphic artwork, 3-stage pipeline cards, native OOXML column chart, and WASM snippet.",
     },
     zh: {
       catLabel: "PPTX · 中文模板",
-      title: "oxdoc 发布会演讲稿（中文版 · 4 页）",
+      title: "oxpage 发布会演讲稿（中文版 · 4 页）",
       desc: "16:9 宽屏发布会演示文稿，含原创玻璃拟态封面插图、三阶段管线卡片、原生 OOXML 柱状图与浏览器代码演示页。",
     },
   },
@@ -46,9 +46,9 @@ export const SHOWCASE_CATALOG: ShowcaseItem[] = [
     id: "xlsx-zh",
     kind: "xlsx",
     edition: "zh",
-    file: "oxdoc-benchmark-zh.xlsx",
+    file: "oxpage-benchmark-zh.xlsx",
     initialPage: 0,
-    thumb: "./oxdoc-assets/preview-xlsx-zh.png",
+    thumb: "./oxpage-assets/preview-xlsx-zh.png",
     pagesLabel: { en: "2 sheets · 9.3 KB", zh: "2 个工作表 · 9.3 KB" },
     en: {
       catLabel: "XLSX · 中文版",
@@ -65,9 +65,9 @@ export const SHOWCASE_CATALOG: ShowcaseItem[] = [
     id: "docx-zh",
     kind: "docx",
     edition: "zh",
-    file: "oxdoc-whitepaper-zh.docx",
+    file: "oxpage-whitepaper-zh.docx",
     initialPage: 0,
-    thumb: "./oxdoc-assets/preview-docx-zh.png",
+    thumb: "./oxpage-assets/preview-docx-zh.png",
     pagesLabel: { en: "2 pages · 1.2 MB", zh: "2 页白皮书 · 1.2 MB" },
     en: {
       catLabel: "DOCX · 中文版",
@@ -76,7 +76,7 @@ export const SHOWCASE_CATALOG: ShowcaseItem[] = [
     },
     zh: {
       catLabel: "DOCX · 中文模板",
-      title: "oxdoc 纯 Rust 文档引擎技术白皮书（中文版）",
+      title: "oxpage 纯 Rust 文档引擎技术白皮书（中文版）",
       desc: "完整展示中英混排 OpenType 塑形、CJK 标点禁则、嵌入封面与架构管线插图、摘要高亮块与高清样式表格。",
     },
   },
@@ -84,9 +84,9 @@ export const SHOWCASE_CATALOG: ShowcaseItem[] = [
     id: "pptx-chart-zh",
     kind: "pptx",
     edition: "zh",
-    file: "oxdoc-launch-deck-zh.pptx",
+    file: "oxpage-launch-deck-zh.pptx",
     initialPage: 2,
-    thumb: "./oxdoc-assets/preview-pptx-chart-zh.png",
+    thumb: "./oxpage-assets/preview-pptx-chart-zh.png",
     pagesLabel: { en: "Slide 3 · Native Chart", zh: "第 3 页 · 原生图表" },
     en: {
       catLabel: "PPTX · Native Chart",
@@ -103,18 +103,18 @@ export const SHOWCASE_CATALOG: ShowcaseItem[] = [
     id: "pptx-en",
     kind: "pptx",
     edition: "en",
-    file: "oxdoc-launch-deck-en.pptx",
+    file: "oxpage-launch-deck-en.pptx",
     initialPage: 0,
-    thumb: "./oxdoc-assets/preview-pptx-en.png",
+    thumb: "./oxpage-assets/preview-pptx-en.png",
     pagesLabel: { en: "4 slides · 1.2 MB", zh: "4 页幻灯片 · 1.2 MB" },
     en: {
       catLabel: "PPTX · English",
-      title: "oxdoc Launch Presentation (4 Slides)",
+      title: "oxpage Launch Presentation (4 Slides)",
       desc: "Widescreen 16:9 English deck with embedded glassmorphic hero artwork, 3-stage pipeline layout, native OOXML clustered column chart, and code.",
     },
     zh: {
       catLabel: "PPTX · 英文模板",
-      title: "oxdoc Launch Presentation（英文版 · 4 页）",
+      title: "oxpage Launch Presentation（英文版 · 4 页）",
       desc: "英文版 16:9 宽屏发布演示文稿，展示纯 Rust 排版在拉丁字偶距、矢量图标、原生图表与代码卡片上的还原度。",
     },
   },
@@ -122,9 +122,9 @@ export const SHOWCASE_CATALOG: ShowcaseItem[] = [
     id: "xlsx-en",
     kind: "xlsx",
     edition: "en",
-    file: "oxdoc-benchmark-en.xlsx",
+    file: "oxpage-benchmark-en.xlsx",
     initialPage: 0,
-    thumb: "./oxdoc-assets/preview-xlsx-en.png",
+    thumb: "./oxpage-assets/preview-xlsx-en.png",
     pagesLabel: { en: "2 sheets · 8.9 KB", zh: "2 个工作表 · 8.9 KB" },
     en: {
       catLabel: "XLSX · English",
@@ -141,9 +141,9 @@ export const SHOWCASE_CATALOG: ShowcaseItem[] = [
     id: "docx-en",
     kind: "docx",
     edition: "en",
-    file: "oxdoc-whitepaper-en.docx",
+    file: "oxpage-whitepaper-en.docx",
     initialPage: 0,
-    thumb: "./oxdoc-assets/preview-docx-en.png",
+    thumb: "./oxpage-assets/preview-docx-en.png",
     pagesLabel: { en: "2 pages · 1.2 MB", zh: "2 页白皮书 · 1.2 MB" },
     en: {
       catLabel: "DOCX · English",
@@ -162,7 +162,7 @@ export const SHOWCASE_CATALOG: ShowcaseItem[] = [
     edition: "all",
     file: "revenue-summary.csv",
     initialPage: 0,
-    thumb: "./oxdoc-assets/preview-csv.png",
+    thumb: "./oxpage-assets/preview-csv.png",
     pagesLabel: { en: "1 sheet · 316 B", zh: "1 个数据表 · 316 B" },
     en: {
       catLabel: "CSV · Streaming",
@@ -198,9 +198,9 @@ export function getSnippetForFile(filename: string, lang: Lang): CodeTab[] {
   const isZh = lang === "zh";
   return [
     {
-      label: "React + @oxdoc/wasm",
+      label: "React + @oxpage/wasm",
       code: `import { useEffect, useState } from "react";
-import { createOxDoc } from "@oxdoc/wasm";
+import { createOxPage } from "@oxpage/wasm";
 
 export function OfficePreview() {
   const [svg, setSvg] = useState("");
@@ -209,7 +209,7 @@ export function OfficePreview() {
     let disposed = false;
     (async () => {
       // ${isZh ? "1. 初始化零后端 WebAssembly 引擎" : "1. Initialize zero-backend WebAssembly engine"}
-      const engine = await createOxDoc();
+      const engine = await createOxPage();
       const res = await fetch("./samples/${filename}");
       const doc = await engine.open("${filename}", await res.arrayBuffer());
       if (!disposed) setSvg(doc.renderPageSvg(0));
@@ -222,24 +222,24 @@ export function OfficePreview() {
 }`,
     },
     {
-      label: "Rust (oxdoc)",
-      code: `// Cargo.toml: oxdoc = "0.1"
-fn main() -> Result<(), oxdoc::OxDocError> {
+      label: "Rust (oxpage)",
+      code: `// Cargo.toml: oxpage = "0.1"
+fn main() -> Result<(), oxpage::OxPageError> {
     // ${isZh ? "3 行代码完成解析、公式计算、分页与矢量 PDF / PNG 导出" : "Parse, evaluate formulas, paginate, and export in 3 lines"}
-    let mut doc = oxdoc::open("examples/samples/${filename}")?;
+    let mut doc = oxpage::open("examples/samples/${filename}")?;
     doc.export_pdf("output.pdf")?;
     doc.export_pngs("./out", 150.0)?;
     Ok(())
 }`,
     },
     {
-      label: "CLI (oxdoc)",
+      label: "CLI (oxpage)",
       code: `# ${isZh ? "查看页数、尺寸与工作表元信息" : "Inspect pages, dimensions, and sheet names"}
-oxdoc info examples/samples/${filename}
+oxpage info examples/samples/${filename}
 
 # ${isZh ? "导出 150 DPI PNG 或纯 Rust 矢量 PDF 1.7" : "Render to 150 DPI PNG or pure-Rust vector PDF 1.7"}
-oxdoc render examples/samples/${filename} -o ./out --format png --dpi 150
-oxdoc render examples/samples/${filename} -o ./output.pdf --format pdf`,
+oxpage render examples/samples/${filename} -o ./out --format png --dpi 150
+oxpage render examples/samples/${filename} -o ./output.pdf --format pdf`,
     },
   ];
 }

@@ -1,4 +1,4 @@
-//! # oxdoc
+//! # oxpage
 //!
 //! Pure-Rust, zero-AGPL Office document layout and rendering engine.
 //!
@@ -9,9 +9,9 @@
 //!
 //! ```rust
 //! let csv = b"Region,Q1,Q2\nEast,1200,1450\nWest,980,1120\n";
-//! let mut doc = oxdoc::from_bytes("sales.csv", csv)?;
+//! let mut doc = oxpage::from_bytes("sales.csv", csv)?;
 //!
-//! assert_eq!(doc.kind(), oxdoc::DocumentKind::Xlsx);
+//! assert_eq!(doc.kind(), oxpage::DocumentKind::Xlsx);
 //! assert!(doc.page_count() >= 1);
 //!
 //! let svg = doc.render_svg(0)?;
@@ -19,7 +19,7 @@
 //!
 //! let pdf = doc.to_pdf_bytes()?;
 //! assert!(pdf.starts_with(b"%PDF-1.7"));
-//! # Ok::<(), oxdoc::OxDocError>(())
+//! # Ok::<(), oxpage::OxPageError>(())
 //! ```
 #![forbid(unsafe_code)]
 #![deny(
@@ -31,34 +31,34 @@
 )]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
-pub use oxdoc_docx as docx;
-pub use oxdoc_font as font;
-pub use oxdoc_legacy as legacy;
-pub use oxdoc_model as model;
-pub use oxdoc_pagination as pagination;
-pub use oxdoc_pptx as pptx;
-pub use oxdoc_render as render;
-pub use oxdoc_xlsx as xlsx;
+pub use oxpage_docx as docx;
+pub use oxpage_font as font;
+pub use oxpage_legacy as legacy;
+pub use oxpage_model as model;
+pub use oxpage_pagination as pagination;
+pub use oxpage_pptx as pptx;
+pub use oxpage_render as render;
+pub use oxpage_xlsx as xlsx;
 
-use oxdoc_font::SharedFontManager;
-use oxdoc_legacy::{LegacyError, UnifiedDocument, load_document};
-use oxdoc_model::{LayoutDocument, SceneDocument};
-use oxdoc_pagination::paginate_document;
-use oxdoc_pptx::{PptxLayoutOptions, layout_presentation_with_options};
-use oxdoc_render::{
+use oxpage_font::SharedFontManager;
+use oxpage_legacy::{LegacyError, UnifiedDocument, load_document};
+use oxpage_model::{LayoutDocument, SceneDocument};
+use oxpage_pagination::paginate_document;
+use oxpage_pptx::{PptxLayoutOptions, layout_presentation_with_options};
+use oxpage_render::{
     render_layout_pages_pdf, render_page_png, render_page_svg, render_scene_pages_pdf,
     render_scene_png, render_scene_svg_with_media,
 };
-use oxdoc_xlsx::{Workbook, evaluate_workbook, layout_viewport, layout_workbook_print};
+use oxpage_xlsx::{Workbook, evaluate_workbook, layout_viewport, layout_workbook_print};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
-/// Unified error type for high-level `oxdoc` operations.
+/// Unified error type for high-level `oxpage` operations.
 #[derive(Debug, Error)]
-pub enum OxDocError {
+pub enum OxPageError {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("document decode error: {0}")]
@@ -165,7 +165,7 @@ impl Engine {
     }
 
     /// Open a document from a filesystem path.
-    pub fn open(&mut self, path: impl AsRef<Path>) -> Result<Document, OxDocError> {
+    pub fn open(&mut self, path: impl AsRef<Path>) -> Result<Document, OxPageError> {
         self.open_with_options(path, &OpenOptions::default())
     }
 
@@ -174,7 +174,7 @@ impl Engine {
         &mut self,
         path: impl AsRef<Path>,
         options: &OpenOptions,
-    ) -> Result<Document, OxDocError> {
+    ) -> Result<Document, OxPageError> {
         let p = path.as_ref();
         let bytes = fs::read(p)?;
         let filename = p.file_name().and_then(|n| n.to_str()).unwrap_or("document");
@@ -182,7 +182,7 @@ impl Engine {
     }
 
     /// Parse and lay out an in-memory document buffer.
-    pub fn from_bytes(&mut self, filename: &str, bytes: &[u8]) -> Result<Document, OxDocError> {
+    pub fn from_bytes(&mut self, filename: &str, bytes: &[u8]) -> Result<Document, OxPageError> {
         self.from_bytes_with_options(filename, bytes, &OpenOptions::default())
     }
 
@@ -192,7 +192,7 @@ impl Engine {
         filename: &str,
         bytes: &[u8],
         options: &OpenOptions,
-    ) -> Result<Document, OxDocError> {
+    ) -> Result<Document, OxPageError> {
         let unified = load_document(filename, bytes, options.password.as_deref())?;
         let state = self.fonts.with_write(|fm| match unified {
             UnifiedDocument::Docx(doc) => {
@@ -317,14 +317,14 @@ impl Document {
     }
 
     /// Render a 0-indexed page or slide to a standalone SVG string (with embedded images).
-    pub fn render_svg(&self, page_index: usize) -> Result<String, OxDocError> {
+    pub fn render_svg(&self, page_index: usize) -> Result<String, OxPageError> {
         let total = self.page_count();
         match &self.state {
             DocumentState::Docx { layout, .. } => {
                 let page = layout
                     .pages
                     .get(page_index)
-                    .ok_or(OxDocError::PageOutOfRange {
+                    .ok_or(OxPageError::PageOutOfRange {
                         index: page_index,
                         total,
                     })?;
@@ -334,7 +334,7 @@ impl Document {
                 let page = scene
                     .pages
                     .get(page_index)
-                    .ok_or(OxDocError::PageOutOfRange {
+                    .ok_or(OxPageError::PageOutOfRange {
                         index: page_index,
                         total,
                     })?;
@@ -344,7 +344,7 @@ impl Document {
     }
 
     /// Render a 0-indexed page or slide to PNG bytes at `dpi` (clamped to `36..=300`).
-    pub fn render_png(&mut self, page_index: usize, dpi: f64) -> Result<Vec<u8>, OxDocError> {
+    pub fn render_png(&mut self, page_index: usize, dpi: f64) -> Result<Vec<u8>, OxPageError> {
         let total = self.page_count();
         let clamped_dpi = dpi.clamp(36.0, 300.0);
         self.fonts.with_write(|fm| match &self.state {
@@ -352,23 +352,23 @@ impl Document {
                 let page = layout
                     .pages
                     .get(page_index)
-                    .ok_or(OxDocError::PageOutOfRange {
+                    .ok_or(OxPageError::PageOutOfRange {
                         index: page_index,
                         total,
                     })?;
                 render_page_png(page, clamped_dpi, fm)
-                    .ok_or_else(|| OxDocError::Render("PNG rasterization failed".into()))
+                    .ok_or_else(|| OxPageError::Render("PNG rasterization failed".into()))
             }
             DocumentState::Pptx { scene } | DocumentState::Xlsx { scene, .. } => {
                 let page = scene
                     .pages
                     .get(page_index)
-                    .ok_or(OxDocError::PageOutOfRange {
+                    .ok_or(OxPageError::PageOutOfRange {
                         index: page_index,
                         total,
                     })?;
                 render_scene_png(page, &scene.media, clamped_dpi, fm)
-                    .ok_or_else(|| OxDocError::Render("PNG rasterization failed".into()))
+                    .ok_or_else(|| OxPageError::Render("PNG rasterization failed".into()))
             }
         })
     }
@@ -381,7 +381,7 @@ impl Document {
         scroll_y: f64,
         width_pt: f64,
         height_pt: f64,
-    ) -> Result<String, OxDocError> {
+    ) -> Result<String, OxPageError> {
         self.fonts.with_write(|fm| match &self.state {
             DocumentState::Xlsx {
                 workbook, scene, ..
@@ -397,26 +397,26 @@ impl Document {
                 );
                 Ok(render_scene_svg_with_media(&page, &scene.media))
             }
-            _ => Err(OxDocError::UnsupportedOperation(
+            _ => Err(OxPageError::UnsupportedOperation(
                 "render_sheet_viewport_svg is only supported for spreadsheet documents".into(),
             )),
         })
     }
 
     /// Export all pages or slides to a pure-Rust vector PDF 1.7 byte buffer.
-    pub fn to_pdf_bytes(&mut self) -> Result<Vec<u8>, OxDocError> {
+    pub fn to_pdf_bytes(&mut self) -> Result<Vec<u8>, OxPageError> {
         self.fonts.with_write(|fm| match &self.state {
             DocumentState::Docx { layout, media } => {
-                render_layout_pages_pdf(&layout.pages, media, fm).map_err(OxDocError::Render)
+                render_layout_pages_pdf(&layout.pages, media, fm).map_err(OxPageError::Render)
             }
             DocumentState::Pptx { scene } | DocumentState::Xlsx { scene, .. } => {
-                render_scene_pages_pdf(&scene.pages, &scene.media, fm).map_err(OxDocError::Render)
+                render_scene_pages_pdf(&scene.pages, &scene.media, fm).map_err(OxPageError::Render)
             }
         })
     }
 
     /// Export the document directly to a `.pdf` file on disk.
-    pub fn export_pdf(&mut self, output_path: impl AsRef<Path>) -> Result<(), OxDocError> {
+    pub fn export_pdf(&mut self, output_path: impl AsRef<Path>) -> Result<(), OxPageError> {
         let p = output_path.as_ref();
         if let Some(parent) = p.parent()
             && !parent.as_os_str().is_empty()
@@ -433,7 +433,7 @@ impl Document {
         &mut self,
         out_dir: impl AsRef<Path>,
         dpi: f64,
-    ) -> Result<Vec<PathBuf>, OxDocError> {
+    ) -> Result<Vec<PathBuf>, OxPageError> {
         let dir = out_dir.as_ref();
         fs::create_dir_all(dir)?;
         let count = self.page_count();
@@ -448,7 +448,7 @@ impl Document {
     }
 
     /// Render all pages/slides as numbered SVG files (`page_001.svg`, ...) inside `out_dir`.
-    pub fn export_svgs(&self, out_dir: impl AsRef<Path>) -> Result<Vec<PathBuf>, OxDocError> {
+    pub fn export_svgs(&self, out_dir: impl AsRef<Path>) -> Result<Vec<PathBuf>, OxPageError> {
         let dir = out_dir.as_ref();
         fs::create_dir_all(dir)?;
         let count = self.page_count();
@@ -464,12 +464,12 @@ impl Document {
 }
 
 /// Convenience function: open and lay out any supported Office document from a file path.
-pub fn open(path: impl AsRef<Path>) -> Result<Document, OxDocError> {
+pub fn open(path: impl AsRef<Path>) -> Result<Document, OxPageError> {
     Engine::new().open(path)
 }
 
 /// Convenience function: parse and lay out an in-memory document buffer.
-pub fn from_bytes(filename: &str, bytes: &[u8]) -> Result<Document, OxDocError> {
+pub fn from_bytes(filename: &str, bytes: &[u8]) -> Result<Document, OxPageError> {
     Engine::new().from_bytes(filename, bytes)
 }
 
@@ -478,7 +478,7 @@ pub fn from_bytes_with_password(
     filename: &str,
     bytes: &[u8],
     password: &str,
-) -> Result<Document, OxDocError> {
+) -> Result<Document, OxPageError> {
     Engine::new().from_bytes_with_options(
         filename,
         bytes,

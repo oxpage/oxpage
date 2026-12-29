@@ -1,18 +1,18 @@
 [package]
-name = "oxdoc-table"
+name = "oxpage-table"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Cross-page table autofit width solver, layout, and border conflict engine for oxdoc"
+description = "Cross-page table autofit width solver, layout, and border conflict engine for oxpage"
 keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-oxdoc-model.workspace = true
-oxdoc-font.workspace = true
-oxdoc-layout.workspace = true
+oxpage-model.workspace = true
+oxpage-font.workspace = true
+oxpage-layout.workspace = true
 
 [lints]
 workspace = true

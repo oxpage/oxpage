@@ -1,5 +1,5 @@
 [package]
-name = "oxdoc-legacy"
+name = "oxpage-legacy"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,10 +10,10 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-oxdoc-model.workspace = true
-oxdoc-docx.workspace = true
-oxdoc-pptx.workspace = true
-oxdoc-xlsx.workspace = true
+oxpage-model.workspace = true
+oxpage-docx.workspace = true
+oxpage-pptx.workspace = true
+oxpage-xlsx.workspace = true
 chardetng.workspace = true
 encoding_rs.workspace = true
 csv.workspace = true

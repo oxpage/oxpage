@@ -14,7 +14,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use cbc::cipher::block_padding::NoPadding;
 use cbc::cipher::{BlockDecryptMut, KeyIvInit};
 use ecb::cipher::KeyInit;
-use oxdoc_model::{LimitError, SecurityLimits};
+use oxpage_model::{LimitError, SecurityLimits};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use sha1::{Digest as Sha1Digest, Sha1};

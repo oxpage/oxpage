@@ -1,16 +1,16 @@
 [package]
-name = "oxdoc-drawing"
+name = "oxpage-drawing"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "DrawingML bounding boxes, rotation transforms, and tight polygon text-wrapping for oxdoc"
+description = "DrawingML bounding boxes, rotation transforms, and tight polygon text-wrapping for oxpage"
 keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-oxdoc-model.workspace = true
+oxpage-model.workspace = true
 
 [lints]
 workspace = true

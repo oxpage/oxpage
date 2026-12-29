@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/oxdoc-banner-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="./assets/oxdoc-banner.svg" />
-    <img src="./assets/oxdoc-banner.svg" alt="oxdoc — 纯 Rust 零 AGPL 跨平台 Office 文档排版渲染引擎" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/oxpage-banner-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./assets/oxpage-banner.svg" />
+    <img src="./assets/oxpage-banner.svg" alt="oxpage — 纯 Rust 零 AGPL 跨平台 Office 文档排版渲染引擎" width="100%" />
   </picture>
 </p>
 
@@ -11,7 +11,7 @@
   <a href="./README.zh-CN.md"><strong>简体中文</strong></a> ·
   <a href="./docs/architecture.md">架构设计</a> ·
   <a href="./ROADMAP.md">路线图</a> ·
-  <a href="https://ooxdoc.github.io/oxdoc/?lang=zh">在线演示与文档（GitHub Pages）</a>
+  <a href="https://oxpage.github.io/oxpage/?lang=zh">在线演示与文档（GitHub Pages）</a>
 </p>
 
 <p align="center">
@@ -22,42 +22,42 @@
   <img src="https://img.shields.io/badge/AGPL-zero-0f172a.svg" alt="零 AGPL" />
 </p>
 
-**oxdoc** 是一个纯 Rust、内存安全、零 AGPL 依赖的跨平台 Office 文档排版与渲染引擎。无需安装 LibreOffice、无需无头浏览器，单二进制或浏览器 WebAssembly 即可直接解析、塑形、分页、计算公式并将 **DOCX、PPTX、XLSX、CSV/TSV 及旧版 Office（`.doc`/`.xls`/`.ppt`）** 高保真渲染为 **SVG、PNG（`tiny-skia`）与纯 Rust 矢量 PDF 1.7**。
+**oxpage** 是一个纯 Rust、内存安全、零 AGPL 依赖的跨平台 Office 文档排版与渲染引擎。无需安装 LibreOffice、无需无头浏览器，单二进制或浏览器 WebAssembly 即可直接解析、塑形、分页、计算公式并将 **DOCX、PPTX、XLSX、CSV/TSV 及旧版 Office（`.doc`/`.xls`/`.ppt`）** 高保真渲染为 **SVG、PNG（`tiny-skia`）与纯 Rust 矢量 PDF 1.7**。
 
 ---
 
-## 真实渲染效果（由 `oxdoc` 自身实时渲染）
+## 真实渲染效果（由 `oxpage` 自身实时渲染）
 
-以下四张展示图均直接由 `oxdoc render --format png --dpi 144` 渲染 [`examples/samples/`](./examples/samples) 中的原创中文演示模板生成（零外部办公套件依赖）：
+以下四张展示图均直接由 `oxpage render --format png --dpi 144` 渲染 [`examples/samples/`](./examples/samples) 中的原创中文演示模板生成（零外部办公套件依赖）：
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="./assets/preview-pptx-zh.png" alt="oxdoc 中文 PPT 封面渲染" width="100%" /><br/>
-      <sub><strong>PPTX 发布会演示稿</strong> — <code>oxdoc-launch-deck-zh.pptx</code>（视觉封面 + 嵌入配图）</sub>
+      <img src="./assets/preview-pptx-zh.png" alt="oxpage 中文 PPT 封面渲染" width="100%" /><br/>
+      <sub><strong>PPTX 发布会演示稿</strong> — <code>oxpage-launch-deck-zh.pptx</code>（视觉封面 + 嵌入配图）</sub>
     </td>
     <td align="center" width="50%">
-      <img src="./assets/preview-pptx-chart-zh.png" alt="oxdoc 中文 PPT 原生图表渲染" width="100%" /><br/>
-      <sub><strong>PPTX 原生 OOXML 图表</strong> — <code>oxdoc-launch-deck-zh.pptx</code>（第 3 页 · <code>c:chartSpace</code>）</sub>
+      <img src="./assets/preview-pptx-chart-zh.png" alt="oxpage 中文 PPT 原生图表渲染" width="100%" /><br/>
+      <sub><strong>PPTX 原生 OOXML 图表</strong> — <code>oxpage-launch-deck-zh.pptx</code>（第 3 页 · <code>c:chartSpace</code>）</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="./assets/preview-xlsx-zh.png" alt="oxdoc 中文 Excel 经营看板渲染" width="100%" /><br/>
-      <sub><strong>XLSX 经营业绩看板</strong> — <code>oxdoc-benchmark-zh.xlsx</code>（实时公式、数据条与双图表）</sub>
+      <img src="./assets/preview-xlsx-zh.png" alt="oxpage 中文 Excel 经营看板渲染" width="100%" /><br/>
+      <sub><strong>XLSX 经营业绩看板</strong> — <code>oxpage-benchmark-zh.xlsx</code>（实时公式、数据条与双图表）</sub>
     </td>
     <td align="center" width="50%">
-      <img src="./assets/preview-docx-zh.png" alt="oxdoc 中文 Word 白皮书渲染" width="100%" /><br/>
-      <sub><strong>DOCX 技术白皮书</strong> — <code>oxdoc-whitepaper-zh.docx</code>（中英混排、插图与样式表）</sub>
+      <img src="./assets/preview-docx-zh.png" alt="oxpage 中文 Word 白皮书渲染" width="100%" /><br/>
+      <sub><strong>DOCX 技术白皮书</strong> — <code>oxpage-whitepaper-zh.docx</code>（中英混排、插图与样式表）</sub>
     </td>
   </tr>
 </table>
 
 ---
 
-## 为什么选择 `oxdoc`？
+## 为什么选择 `oxpage`？
 
-| 对比维度 | **oxdoc（纯 Rust）** | LibreOffice Headless | OnlyOffice Docs | 前端 JS 解析器（mammoth / SheetJS） |
+| 对比维度 | **oxpage（纯 Rust）** | LibreOffice Headless | OnlyOffice Docs | 前端 JS 解析器（mammoth / SheetJS） |
 | --- | --- | --- | --- | --- |
 | **开源协议** | **MIT OR Apache-2.0** | MPL-2.0 / LGPL | AGPL-3.0（强传染） | BSD / Apache / 商业 |
 | **运行依赖** | **单一二进制 / WASM** | ~600 MB 套件 + 进程守护 | 多容器重型服务 | 浏览器 / Node.js |
@@ -70,34 +70,34 @@
 
 ## 3 行代码快速上手
 
-### Rust 后端嵌入（统一门面 `oxdoc`）
+### Rust 后端嵌入（统一门面 `oxpage`）
 
 ```rust
-let mut doc = oxdoc::open("examples/samples/oxdoc-whitepaper-zh.docx")?;
+let mut doc = oxpage::open("examples/samples/oxpage-whitepaper-zh.docx")?;
 doc.export_pdf("whitepaper.pdf")?;
 doc.export_pngs("./out", 150.0)?;
 ```
 
-### 命令行工具（`oxdoc`）
+### 命令行工具（`oxpage`）
 
 ```bash
-cargo build --release -p oxdoc-cli
+cargo build --release -p oxpage-cli
 
 # 查看文档页数、页面物理尺寸与工作表列表
-./target/release/oxdoc info examples/samples/oxdoc-benchmark-zh.xlsx
+./target/release/oxpage info examples/samples/oxpage-benchmark-zh.xlsx
 
 # 将 DOCX / PPTX / XLSX / CSV / 旧版 Office 渲染为 PNG、SVG 或矢量 PDF
-./target/release/oxdoc render examples/samples/oxdoc-launch-deck-zh.pptx -o ./out --format png --dpi 150
-./target/release/oxdoc render examples/samples/oxdoc-whitepaper-zh.docx -o ./whitepaper.pdf --format pdf
+./target/release/oxpage render examples/samples/oxpage-launch-deck-zh.pptx -o ./out --format png --dpi 150
+./target/release/oxpage render examples/samples/oxpage-whitepaper-zh.docx -o ./whitepaper.pdf --format pdf
 ```
 
-### 浏览器 WebAssembly 离线预览（`@oxdoc/wasm`）
+### 浏览器 WebAssembly 离线预览（`@oxpage/wasm`）
 
 ```ts
-import { createOxDoc } from "@oxdoc/wasm";
+import { createOxPage } from "@oxpage/wasm";
 
-const oxdoc = await createOxDoc();
-const doc = await oxdoc.openFile(selectedFile);
+const oxpage = await createOxPage();
+const doc = await oxpage.openFile(selectedFile);
 
 previewEl.innerHTML = doc.renderPageSvg(0);
 const pngBytes = doc.renderPagePng(0, 150);
@@ -119,14 +119,14 @@ pnpm --dir examples/browser-viewer dev
 
 ## 可复现性能基准
 
-在 Linux x86_64 环境下直接运行 `bash scripts/bench.sh` 实测（`target/release/oxdoc`，`SharedFontManager` 复用字体缓存）：
+在 Linux x86_64 环境下直接运行 `bash scripts/bench.sh` 实测（`target/release/oxpage`，`SharedFontManager` 复用字体缓存）：
 
 | 测试样例 | 页数 | 解析 + 排版 | 150 DPI PNG 导出 | 纯 Rust 矢量 PDF 导出 |
 | --- | ---: | ---: | ---: | ---: |
 | `quarterly-report.docx`（表格 + 提示块 + 排版） | 1 | **4.07 ms** | 19.43 ms | 16.96 ms |
 | `architecture-deck.pptx`（渐变 + 预设图形） | 2 | **2.71 – 2.83 ms** | 33.47 ms | 17.58 ms |
 | `financial-model.xlsx`（多 Sheet + 实时 `SUM` 公式） | 3 | **3.62 – 4.40 ms** | 37.10 ms | 16.39 ms |
-| `@oxdoc/wasm` 体积（`wasm-release`） | — | **2.5 MB gzip**（配合 `wasm-opt -Oz` 可进一步压缩） | 四格式全量 E2E 仅 **140.5 ms** | — |
+| `@oxpage/wasm` 体积（`wasm-release`） | — | **2.5 MB gzip**（配合 `wasm-opt -Oz` 可进一步压缩） | 四格式全量 E2E 仅 **140.5 ms** | — |
 
 ---
 
@@ -140,7 +140,7 @@ pnpm --dir examples/browser-viewer dev
 | **图表** (`c:chartSpace`) | ✅ 三端共享 | 柱状、条形、折线、面积、饼图/圆环、散点、雷达、双轴组合图、数据标签与图例 |
 | **CSV / TSV** | ✅ 生产可用 | `chardetng` 自动识别 UTF-8 / GBK 编码并流式装载 |
 | **旧版二进制 Office** (`.doc`/`.xls`/`.ppt`) | 🚧 预览阶段 | 纯 Rust CFBF/OLE2 解码器（WW8 / BIFF8 / PPT97-2003）+ OOXML Standard/Agile 加密解密 |
-| **在线协同编辑** | 📋 不在范围 | `oxdoc` 专注高保真文档解析、排版、渲染与格式转换 |
+| **在线协同编辑** | 📋 不在范围 | `oxpage` 专注高保真文档解析、排版、渲染与格式转换 |
 
 ---
 
@@ -148,7 +148,7 @@ pnpm --dir examples/browser-viewer dev
 
 - 全仓开启 `#![forbid(unsafe_code)]`
 - 非测试代码严禁 `.unwrap()` / `.expect()` / `panic!()`
-- 内建 ZIP 炸弹大小/膨胀比限制、XML 嵌套深度保护、路径穿越拦截与超大画布 OOM 熔断（`oxdoc_model::limits`）
+- 内建 ZIP 炸弹大小/膨胀比限制、XML 嵌套深度保护、路径穿越拦截与超大画布 OOM 熔断（`oxpage_model::limits`）
 
 ## 参与贡献与开源协议
 

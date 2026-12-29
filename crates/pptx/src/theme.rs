@@ -6,7 +6,7 @@ use crate::model::{
     PptxFill, PptxLine, PresentationDoc, RunProps, ShapeNode, ShapeStyleRef, SlideElement,
     SlideLayout, SlideMaster, TextStyleLevels, ThemeData, Transform2D,
 };
-use oxdoc_model::{FillStyle, GradientStop, LinearRgba, Rgba, StrokeStyle};
+use oxpage_model::{FillStyle, GradientStop, LinearRgba, Rgba, StrokeStyle};
 use std::collections::HashMap;
 
 /// Default OOXML color mapping (`p:clrMap`) when a master omits explicit mappings.
@@ -649,7 +649,7 @@ pub fn merge_run_props(base: &mut RunProps, overlay: &RunProps) {
         // Office / PowerPoint CJK-in-<a:latin> rule: when a run or defRPr explicitly sets a CJK
         // family in <a:latin> without an explicit <a:ea>, propagate it to ea_font so it overrides
         // inherited "+mn-ea" / "+mj-ea" theme defaults.
-        if overlay.ea_font.is_none() && oxdoc_font::is_cjk_family_name(lf) {
+        if overlay.ea_font.is_none() && oxpage_font::is_cjk_family_name(lf) {
             base.ea_font = Some(lf.clone());
         }
     }

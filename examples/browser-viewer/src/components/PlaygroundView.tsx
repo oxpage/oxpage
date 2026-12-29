@@ -140,7 +140,7 @@ export function PlaygroundView({
             <span>›</span>
             <span className="uppercase">{docKind || "PPTX"}</span>
             <span>›</span>
-            <span className="font-medium text-foreground">{activeFilename || "oxdoc-launch-deck-zh.pptx"}</span>
+            <span className="font-medium text-foreground">{activeFilename || "oxpage-launch-deck-zh.pptx"}</span>
           </div>
 
           <div className="mt-2.5 flex flex-wrap items-end justify-between gap-4">
@@ -416,7 +416,7 @@ export function PlaygroundView({
           ) : (
             <div className="min-h-[580px] bg-[#fafbfd] p-7">
               <CodeCard
-                tabs={getSnippetForFile(activeFilename || `oxdoc-launch-deck-${lang}.pptx`, lang)}
+                tabs={getSnippetForFile(activeFilename || `oxpage-launch-deck-${lang}.pptx`, lang)}
                 lang={lang}
                 className="mx-auto max-w-[840px]"
               />

@@ -1,12 +1,12 @@
 [package]
-name = "oxdoc-wasm"
+name = "oxpage-wasm"
 publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "WebAssembly bindings for oxdoc multi-format Office layout and rendering"
+description = "WebAssembly bindings for oxpage multi-format Office layout and rendering"
 keywords.workspace = true
 categories.workspace = true
 
@@ -14,14 +14,14 @@ categories.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-oxdoc-model.workspace = true
-oxdoc-docx.workspace = true
-oxdoc-pptx.workspace = true
-oxdoc-xlsx.workspace = true
-oxdoc-legacy.workspace = true
-oxdoc-font.workspace = true
-oxdoc-pagination.workspace = true
-oxdoc-render.workspace = true
+oxpage-model.workspace = true
+oxpage-docx.workspace = true
+oxpage-pptx.workspace = true
+oxpage-xlsx.workspace = true
+oxpage-legacy.workspace = true
+oxpage-font.workspace = true
+oxpage-pagination.workspace = true
+oxpage-render.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 wasm-bindgen.workspace = true

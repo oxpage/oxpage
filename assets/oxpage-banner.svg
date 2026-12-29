@@ -127,7 +127,7 @@
     </g>
 
     <!-- Bold geometric wordmark -->
-    <text x="98" y="61" fill="#0F172A" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif" font-size="66" font-weight="750" letter-spacing="-2.4">oxdoc</text>
+    <text x="98" y="61" fill="#0F172A" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif" font-size="66" font-weight="750" letter-spacing="-2.4">oxpage</text>
   </g>
 
   <!-- Clean centered headline & subtitle (generous breathing room, zero overlap) -->

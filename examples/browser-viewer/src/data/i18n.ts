@@ -5,7 +5,7 @@ export function detectInitialLang(): Lang {
   const q = new URLSearchParams(window.location.search).get("lang");
   if (q === "zh" || q === "en") return q;
   try {
-    const saved = localStorage.getItem("oxdoc_lang");
+    const saved = localStorage.getItem("oxpage_lang");
     if (saved === "zh" || saved === "en") return saved;
   } catch {
     // ignore restricted storage
@@ -15,7 +15,7 @@ export function detectInitialLang(): Lang {
 
 export const UI_COPY = {
   en: {
-    pageTitle: "oxdoc — Pure-Rust Office Rendering Playground, Showcase & Docs",
+    pageTitle: "oxpage — Pure-Rust Office Rendering Playground, Showcase & Docs",
     brandTag: "Pure Rust · WASM",
     playground: "Playground",
     showcase: "Showcase",
@@ -45,9 +45,9 @@ export const UI_COPY = {
     stripSubtitle: "All 7 generated DOCX / PPTX / XLSX / CSV templates ready for instant client-side preview.",
     stripViewAll: "All Showcase Cards",
     scBadge: "Zero-Backend WebAssembly Sandbox · All 7 Generated Templates",
-    scTitle: "oxdoc Interactive Showcase",
+    scTitle: "oxpage Interactive Showcase",
     scSub:
-      "Every thumbnail is rendered directly by oxdoc. Launch any template in the live WebAssembly Playground or download the original OOXML/CSV file.",
+      "Every thumbnail is rendered directly by oxpage. Launch any template in the live WebAssembly Playground or download the original OOXML/CSV file.",
     allCat: "All Samples",
     catZh: "Chinese Templates",
     catEn: "English Templates",
@@ -70,7 +70,7 @@ export const UI_COPY = {
     dropSub: "DOCX · PPTX · XLSX · CSV · DOC · XLS · PPT — 100% client-side WebAssembly",
   },
   zh: {
-    pageTitle: "oxdoc — 纯 Rust Office 渲染引擎在线演示、案例与文档",
+    pageTitle: "oxpage — 纯 Rust Office 渲染引擎在线演示、案例与文档",
     brandTag: "纯 Rust · WASM",
     playground: "在线演示",
     showcase: "案例展示",
@@ -100,9 +100,9 @@ export const UI_COPY = {
     stripSubtitle: "全部 7 个自动生成的 DOCX / PPTX / XLSX / CSV 模板，均支持浏览器零后端实时预览。",
     stripViewAll: "查看全部案例",
     scBadge: "零后端浏览器 WebAssembly 沙箱 · 覆盖全部 7 个生成模板",
-    scTitle: "oxdoc 交互案例展示",
+    scTitle: "oxpage 交互案例展示",
     scSub:
-      "每张缩略图均由 oxdoc 引擎实时渲染生成，点击「在线预览」即刻在浏览器内交互查看并检阅代码，或直接下载源模板文件。",
+      "每张缩略图均由 oxpage 引擎实时渲染生成，点击「在线预览」即刻在浏览器内交互查看并检阅代码，或直接下载源模板文件。",
     allCat: "全部示例",
     catZh: "中文模板",
     catEn: "英文模板",

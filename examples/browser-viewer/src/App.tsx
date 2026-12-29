@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createOxDoc, type OxDoc, type OxDocHandle } from "@oxdoc/wasm";
+import { createOxPage, type OxPage, type OxPageHandle } from "@oxpage/wasm";
 import { DocsView } from "@/components/DocsView";
 import { Navbar, type AppView } from "@/components/Navbar";
 import { PlaygroundView } from "@/components/PlaygroundView";
@@ -37,8 +37,8 @@ export function App() {
   const [docSlug, setDocSlug] = useState<string>(initialRoute.docSlug);
   const [playgroundTab, setPlaygroundTab] = useState<"preview" | "code">("preview");
 
-  const engineRef = useRef<OxDoc | null>(null);
-  const docRef = useRef<OxDocHandle | null>(null);
+  const engineRef = useRef<OxPage | null>(null);
+  const docRef = useRef<OxPageHandle | null>(null);
   const dragDepthRef = useRef(0);
 
   const [engineReady, setEngineReady] = useState(false);
@@ -75,7 +75,7 @@ export function App() {
 
   const renderPageFromDoc = useCallback(
     (
-      doc: OxDocHandle,
+      doc: OxPageHandle,
       pageIdx: number,
       sheetIdx: number,
       mode: "print" | "viewport",
@@ -165,7 +165,7 @@ export function App() {
     let cancelled = false;
     (async () => {
       try {
-        const instance = await createOxDoc();
+        const instance = await createOxPage();
         if (cancelled) {
           instance.dispose();
           return;
@@ -266,7 +266,7 @@ export function App() {
     if (nextLang === lang) return;
     setLang(nextLang);
     try {
-      localStorage.setItem("oxdoc_lang", nextLang);
+      localStorage.setItem("oxpage_lang", nextLang);
     } catch {
       // ignore restricted storage
     }
@@ -405,7 +405,7 @@ export function App() {
         <footer className="mt-12 border-t border-border bg-[#fafbfd] py-6 text-[12.5px] text-slate-500">
           <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-3 px-6">
             <div>
-              © 2026 <strong className="text-foreground">oxdoc</strong> · {c.footerCopy}
+              © 2026 <strong className="text-foreground">oxpage</strong> · {c.footerCopy}
             </div>
             <div className="flex items-center gap-5">
               <button type="button" onClick={() => navigate("playground")} className="cursor-pointer hover:text-foreground">
@@ -418,7 +418,7 @@ export function App() {
                 {c.docs}
               </button>
               <a
-                href="https://github.com/ooxdoc/oxdoc"
+                href="https://github.com/oxpage/oxpage"
                 target="_blank"
                 rel="noreferrer"
                 className="hover:text-foreground"

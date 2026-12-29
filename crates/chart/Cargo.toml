@@ -1,17 +1,17 @@
 [package]
-name = "oxdoc-chart"
+name = "oxpage-chart"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Shared OOXML DrawingML chart (c:chartSpace) vector layout engine for oxdoc"
+description = "Shared OOXML DrawingML chart (c:chartSpace) vector layout engine for oxpage"
 keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-oxdoc-model.workspace = true
-oxdoc-font.workspace = true
+oxpage-model.workspace = true
+oxpage-font.workspace = true
 quick-xml.workspace = true
 serde.workspace = true
 thiserror.workspace = true

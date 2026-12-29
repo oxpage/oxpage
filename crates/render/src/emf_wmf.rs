@@ -9,7 +9,7 @@
     clippy::print_stderr
 )]
 
-use oxdoc_model::{
+use oxpage_model::{
     Affine2D, FillStyle, PathOp, Rgba, SceneCmd, SceneText, StrokeStyle, compute_path_bbox,
 };
 use std::collections::HashMap;

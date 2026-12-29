@@ -47,8 +47,8 @@ pub use style::{
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use oxdoc_font::FontManager;
-    use oxdoc_model::{FillStyle, Rgba, SceneCmd};
+    use oxpage_font::FontManager;
+    use oxpage_model::{FillStyle, Rgba, SceneCmd};
     use std::io::{Cursor, Write};
     use zip::ZipWriter;
     use zip::write::SimpleFileOptions;

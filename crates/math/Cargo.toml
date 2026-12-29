@@ -1,17 +1,17 @@
 [package]
-name = "oxdoc-math"
+name = "oxpage-math"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "OOXML Office Math (OMML) parser and mathematical typesetting engine for oxdoc"
+description = "OOXML Office Math (OMML) parser and mathematical typesetting engine for oxpage"
 keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-oxdoc-model.workspace = true
-oxdoc-font.workspace = true
+oxpage-model.workspace = true
+oxpage-font.workspace = true
 ttf-parser.workspace = true
 
 [lints]
