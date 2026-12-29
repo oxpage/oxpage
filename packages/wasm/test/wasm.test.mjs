@@ -10,9 +10,12 @@ const wasmPath = path.resolve(__dirname, "../pkg/oxdoc_wasm_bg.wasm");
 const samplesDir = path.resolve(__dirname, "../../../examples/samples");
 
 const SAMPLE_CASES = [
-  { file: "quarterly-report.docx", kind: "docx", minPages: 1, expectedText: "Architecture" },
-  { file: "architecture-deck.pptx", kind: "pptx", minPages: 2, expectedText: "Pipeline" },
-  { file: "financial-model.xlsx", kind: "xlsx", minPages: 1, expectedText: "$3,573,000" },
+  { file: "oxdoc-whitepaper-en.docx", kind: "docx", minPages: 2, expectedText: "Pure-Rust" },
+  { file: "oxdoc-launch-deck-en.pptx", kind: "pptx", minPages: 4, expectedText: "oxdoc" },
+  { file: "oxdoc-benchmark-en.xlsx", kind: "xlsx", minPages: 1, expectedText: "$3,573,000" },
+  { file: "oxdoc-whitepaper-zh.docx", kind: "docx", minPages: 2, expectedText: "AGPL" },
+  { file: "oxdoc-launch-deck-zh.pptx", kind: "pptx", minPages: 4, expectedText: "oxdoc" },
+  { file: "oxdoc-benchmark-zh.xlsx", kind: "xlsx", minPages: 1, expectedText: "¥3,573,000" },
   { file: "revenue-summary.csv", kind: "xlsx", minPages: 1, expectedText: "Enterprise" },
 ];
 

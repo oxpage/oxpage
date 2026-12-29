@@ -23,10 +23,24 @@ let engine = null;
 let activeDoc = null;
 let activeFilename = "";
 let activeSample = "";
+let sampleLang = "en";
 let currentPage = 0;
 let currentSheet = 0;
 let sheetMode = "print"; // "print" | "viewport"
 let zoom = 1.0;
+
+const SAMPLES_BY_LANG = {
+  en: {
+    docx: "oxdoc-whitepaper-en.docx",
+    pptx: "oxdoc-launch-deck-en.pptx",
+    xlsx: "oxdoc-benchmark-en.xlsx",
+  },
+  zh: {
+    docx: "oxdoc-whitepaper-zh.docx",
+    pptx: "oxdoc-launch-deck-zh.pptx",
+    xlsx: "oxdoc-benchmark-zh.xlsx",
+  },
+};
 
 function downloadBlob(bytes, filename, mime) {
   const blob = new Blob([bytes], { type: mime });
@@ -42,6 +56,15 @@ function updateSamplePills() {
   for (const btn of document.querySelectorAll("button[data-sample]")) {
     const isCurrent = btn.getAttribute("data-sample") === activeSample;
     btn.classList.toggle("active-pill", isCurrent);
+  }
+  for (const btn of document.querySelectorAll("button[data-sample-kind]")) {
+    const kind = btn.getAttribute("data-sample-kind");
+    const target = SAMPLES_BY_LANG[sampleLang]?.[kind];
+    btn.classList.toggle("active-pill", target === activeSample);
+  }
+  const langBtn = document.getElementById("btn-lang");
+  if (langBtn) {
+    langBtn.textContent = sampleLang === "en" ? "Samples: EN" : "样例: 中文";
   }
 }
 
@@ -164,6 +187,24 @@ for (const btn of document.querySelectorAll("button[data-sample]")) {
     if (name) void loadSample(name);
   });
 }
+
+for (const btn of document.querySelectorAll("button[data-sample-kind]")) {
+  btn.addEventListener("click", () => {
+    const kind = btn.getAttribute("data-sample-kind");
+    const name = SAMPLES_BY_LANG[sampleLang]?.[kind];
+    if (name) void loadSample(name);
+  });
+}
+
+document.getElementById("btn-lang")?.addEventListener("click", () => {
+  const prevKind = Object.entries(SAMPLES_BY_LANG[sampleLang]).find(([, v]) => v === activeSample)?.[0];
+  sampleLang = sampleLang === "en" ? "zh" : "en";
+  updateSamplePills();
+  if (prevKind) {
+    void loadSample(SAMPLES_BY_LANG[sampleLang][prevKind]);
+  }
+});
+updateSamplePills();
 
 docInput.addEventListener("change", async () => {
   const file = docInput.files?.[0];

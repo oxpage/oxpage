@@ -28,11 +28,30 @@
 
 ## 真实渲染效果（由 `oxdoc` 自身实时渲染）
 
-以下三张图片均直接由 `oxdoc render --format png --dpi 144` 渲染 [`examples/samples/`](./examples/samples) 中的样例文件生成：
+以下四张展示图均直接由 `oxdoc render --format png --dpi 144` 渲染 [`examples/samples/`](./examples/samples) 中的原创中文演示模板生成（零外部办公套件依赖）：
 
-| Word 文档（`quarterly-report.docx`） | PowerPoint 演示（`architecture-deck.pptx`） | Excel 实时公式（`financial-model.xlsx`） |
-| :---: | :---: | :---: |
-| <img src="./assets/preview-docx.png" alt="oxdoc DOCX 渲染效果" width="320" /> | <img src="./assets/preview-pptx.png" alt="oxdoc PPTX 渲染效果" width="320" /> | <img src="./assets/preview-xlsx.png" alt="oxdoc XLSX 渲染效果" width="320" /> |
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./assets/preview-pptx-zh.png" alt="oxdoc 中文 PPT 封面渲染" width="100%" /><br/>
+      <sub><strong>PPTX 发布会演示稿</strong> — <code>oxdoc-launch-deck-zh.pptx</code>（视觉封面 + 嵌入配图）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./assets/preview-pptx-chart-zh.png" alt="oxdoc 中文 PPT 原生图表渲染" width="100%" /><br/>
+      <sub><strong>PPTX 原生 OOXML 图表</strong> — <code>oxdoc-launch-deck-zh.pptx</code>（第 3 页 · <code>c:chartSpace</code>）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./assets/preview-xlsx-zh.png" alt="oxdoc 中文 Excel 经营看板渲染" width="100%" /><br/>
+      <sub><strong>XLSX 经营业绩看板</strong> — <code>oxdoc-benchmark-zh.xlsx</code>（实时公式、数据条与双图表）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./assets/preview-docx-zh.png" alt="oxdoc 中文 Word 白皮书渲染" width="100%" /><br/>
+      <sub><strong>DOCX 技术白皮书</strong> — <code>oxdoc-whitepaper-zh.docx</code>（中英混排、插图与样式表）</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -54,8 +73,8 @@
 ### Rust 后端嵌入（统一门面 `oxdoc`）
 
 ```rust
-let mut doc = oxdoc::open("examples/samples/quarterly-report.docx")?;
-doc.export_pdf("report.pdf")?;
+let mut doc = oxdoc::open("examples/samples/oxdoc-whitepaper-zh.docx")?;
+doc.export_pdf("whitepaper.pdf")?;
 doc.export_pngs("./out", 150.0)?;
 ```
 
@@ -65,11 +84,11 @@ doc.export_pngs("./out", 150.0)?;
 cargo build --release -p oxdoc-cli
 
 # 查看文档页数、页面物理尺寸与工作表列表
-./target/release/oxdoc info examples/samples/financial-model.xlsx
+./target/release/oxdoc info examples/samples/oxdoc-benchmark-zh.xlsx
 
 # 将 DOCX / PPTX / XLSX / CSV / 旧版 Office 渲染为 PNG、SVG 或矢量 PDF
-./target/release/oxdoc render examples/samples/architecture-deck.pptx -o ./out --format png --dpi 150
-./target/release/oxdoc render examples/samples/quarterly-report.docx -o ./report.pdf --format pdf
+./target/release/oxdoc render examples/samples/oxdoc-launch-deck-zh.pptx -o ./out --format png --dpi 150
+./target/release/oxdoc render examples/samples/oxdoc-whitepaper-zh.docx -o ./whitepaper.pdf --format pdf
 ```
 
 ### 浏览器 WebAssembly 离线预览（`@oxdoc/wasm`）

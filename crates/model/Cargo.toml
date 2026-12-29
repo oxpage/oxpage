@@ -3,6 +3,7 @@ name = "oxdoc-model"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 rust-version.workspace = true
 description = "Shared geometry, color, ScenePage/LayoutPage IR, and security limits for oxdoc"
 keywords.workspace = true

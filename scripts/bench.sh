@@ -14,9 +14,9 @@ trap 'rm -rf "$TMP_OUT"' EXIT
 echo ""
 echo "==> Running reproducible single-document benchmarks (150 DPI PNG + Vector PDF)..."
 for file in \
-  examples/samples/quarterly-report.docx \
-  examples/samples/architecture-deck.pptx \
-  examples/samples/financial-model.xlsx \
+  examples/samples/oxdoc-whitepaper-en.docx \
+  examples/samples/oxdoc-launch-deck-en.pptx \
+  examples/samples/oxdoc-benchmark-en.xlsx \
   examples/samples/revenue-summary.csv
 do
   echo "--- $file (PNG @ 150 DPI) ---"

@@ -3,6 +3,7 @@ name = "oxdoc-xlsx"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 rust-version.workspace = true
 description = "Pure-Rust OOXML SpreadsheetML (.xlsx) parser, 120+ formula evaluator, and 1M-row SoA layout engine"
 keywords.workspace = true

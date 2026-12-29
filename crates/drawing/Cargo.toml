@@ -3,6 +3,7 @@ name = "oxdoc-drawing"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 rust-version.workspace = true
 description = "DrawingML bounding boxes, rotation transforms, and tight polygon text-wrapping for oxdoc"
 keywords.workspace = true
