@@ -1,0 +1,19 @@
+[package]
+name = "oxdoc-shaping"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+oxdoc-model.workspace = true
+oxdoc-font.workspace = true
+rustybuzz.workspace = true
+unicode-bidi.workspace = true
+unicode-segmentation.workspace = true
+
+[lints]
+workspace = true

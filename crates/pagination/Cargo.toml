@@ -1,0 +1,21 @@
+[package]
+name = "oxdoc-pagination"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+oxdoc-model.workspace = true
+oxdoc-docx.workspace = true
+oxdoc-font.workspace = true
+oxdoc-layout.workspace = true
+oxdoc-table.workspace = true
+oxdoc-drawing.workspace = true
+chrono.workspace = true
+
+[lints]
+workspace = true

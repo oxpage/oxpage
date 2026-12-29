@@ -1,0 +1,3006 @@
+//! OOXML (.docx) archive parser with full style inheritance, theme, fontTable, sections,
+//! fields, bookmarks, core properties, tables (nested, diagonal borders, shading), DrawingML/VML,
+//! endnotes, tracked revisions, comments, and OMML.
+#![forbid(unsafe_code)]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stdout,
+    clippy::print_stderr
+)]
+
+mod vml;
+
+use oxdoc_model::*;
+use quick_xml::Reader;
+use quick_xml::events::{BytesStart, Event};
+use std::collections::{HashMap, HashSet};
+use std::io::Cursor;
+use thiserror::Error;
+use vml::{ParsedDrawing, parse_drawing_element, parse_vml_pict};
+use zip::ZipArchive;
+
+#[derive(Debug, Error)]
+pub enum DocxError {
+    #[error("zip error: {0}")]
+    Zip(#[from] zip::result::ZipError),
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("xml error: {0}")]
+    Xml(#[from] quick_xml::Error),
+    #[error("missing required part: {0}")]
+    MissingPart(&'static str),
+    #[error("security limit exceeded: {0}")]
+    Limit(#[from] LimitError),
+}
+
+pub fn parse_docx_bytes(bytes: &[u8]) -> Result<Document, DocxError> {
+    parse_docx_bytes_with_limits(bytes, &SecurityLimits::default())
+}
+
+pub fn parse_docx_bytes_with_limits(
+    bytes: &[u8],
+    limits: &SecurityLimits,
+) -> Result<Document, DocxError> {
+    let mut zip = ZipArchive::new(Cursor::new(bytes))?;
+    let mut total_uncompressed = 0u64;
+    for i in 0..zip.len() {
+        let entry = zip.by_index(i)?;
+        total_uncompressed = validate_zip_entry_budget(
+            entry.name(),
+            entry.compressed_size(),
+            entry.size(),
+            i + 1,
+            total_uncompressed,
+            limits,
+        )?;
+    }
+    let mut doc = Document::default();
+
+    // Parse relationships first
+    let rels = read_optional_string(&mut zip, "word/_rels/document.xml.rels")?
+        .map(|s| parse_rels(&s))
+        .unwrap_or_default();
+
+    let has_styles_xml = if let Some(s) = read_optional_string(&mut zip, "word/styles.xml")? {
+        doc.styles = parse_styles(&s);
+        true
+    } else {
+        // ECMA-376 / Office default Normal template when word/styles.xml is omitted.
+        doc.styles.doc_default_rpr.ascii_font = Some("Calibri".to_string());
+        doc.styles.doc_default_rpr.hansi_font = Some("Calibri".to_string());
+        doc.styles.doc_default_rpr.east_asia_font = Some("SimSun".to_string());
+        doc.styles.doc_default_ppr.jc = Some(Alignment::Both);
+        false
+    };
+    let mut char_spacing_ctrl: Option<String> = None;
+    if let Some(s) = read_optional_string(&mut zip, "word/settings.xml")? {
+        doc.settings = parse_settings(&s);
+        char_spacing_ctrl = parse_character_spacing_control(&s);
+    }
+    if let Some(s) = read_optional_string(&mut zip, "word/theme/theme1.xml")? {
+        doc.theme = parse_theme(&s);
+    }
+    if let Some(s) = read_optional_string(&mut zip, "word/fontTable.xml")? {
+        doc.font_table = parse_font_table(&s);
+    }
+    if let Some(ctrl) = char_spacing_ctrl {
+        doc.font_table
+            .insert(CHAR_SPACING_CONTROL_KEY.to_string(), ctrl);
+    }
+    if let Some(s) = read_optional_string(&mut zip, "word/numbering.xml")? {
+        doc.numbering = parse_numbering(&s);
+    }
+    if let Some(s) = read_optional_string(&mut zip, "word/footnotes.xml")? {
+        doc.footnotes = parse_notes_part(&s, b"footnote");
+    }
+    if let Some(s) = read_optional_string(&mut zip, "word/endnotes.xml")? {
+        doc.endnotes = parse_notes_part(&s, b"endnote");
+    }
+    if let Some(s) = read_optional_string(&mut zip, "word/comments.xml")? {
+        doc.comments = parse_comments(&s);
+    }
+    if let Some(s) = read_optional_string(&mut zip, "docProps/core.xml")? {
+        doc.core_props = parse_core_props(&s);
+    }
+
+    for (rid, target) in &rels {
+        let norm = if target.starts_with("word/") {
+            target.clone()
+        } else {
+            format!("word/{}", target.trim_start_matches('/'))
+        };
+        if target.contains("header") {
+            if let Some(s) = read_optional_string(&mut zip, &norm)? {
+                doc.headers.insert(rid.clone(), parse_blocks_fragment(&s));
+            }
+        } else if target.contains("footer") {
+            if let Some(s) = read_optional_string(&mut zip, &norm)? {
+                doc.footers.insert(rid.clone(), parse_blocks_fragment(&s));
+            }
+        } else if target.contains("media/")
+            && let Some(raw) = read_optional_bytes(&mut zip, &norm)?
+        {
+            doc.media.insert(rid.clone(), raw);
+        }
+    }
+
+    let doc_xml = read_optional_string(&mut zip, "word/document.xml")?
+        .ok_or(DocxError::MissingPart("word/document.xml"))?;
+    doc.sections = parse_document_sections(&doc_xml);
+    if !has_styles_xml {
+        apply_east_asia_space_hint_sections(&mut doc.sections);
+    }
+    Ok(doc)
+}
+
+fn is_cjk_ideograph_char(ch: char) -> bool {
+    let u = ch as u32;
+    matches!(u, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF)
+}
+
+/// When `word/styles.xml` is omitted and a run specifies only `w:eastAsia` (no `w:ascii`/`w:hAnsi`),
+/// WordprocessingML East Asian locale hint routes ASCII spaces adjacent to CJK ideographs to the run's
+/// `eastAsia` font slot (giving 0.5em CJK half-width spacing around mixed Latin/symbols).
+fn apply_east_asia_space_hint_sections(sections: &mut [Section]) {
+    for sec in sections {
+        apply_east_asia_space_hint_blocks(&mut sec.blocks);
+    }
+}
+
+fn apply_east_asia_space_hint_blocks(blocks: &mut [Block]) {
+    for blk in blocks {
+        match blk {
+            Block::Paragraph(p) => apply_east_asia_space_hint_para(p),
+            Block::Table(t) => {
+                for row in &mut t.rows {
+                    for cell in &mut row.cells {
+                        apply_east_asia_space_hint_blocks(&mut cell.blocks);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn apply_east_asia_space_hint_para(p: &mut Paragraph) {
+    if !p.rubies.is_empty() {
+        return;
+    }
+    let mut new_items: Vec<ParaItem> = Vec::with_capacity(p.items.len());
+    for item in p.items.drain(..) {
+        match item {
+            ParaItem::Run(run)
+                if run.rpr.east_asia_font.is_some()
+                    && run.rpr.ascii_font.is_none()
+                    && run.rpr.hansi_font.is_none() =>
+            {
+                if let RunContent::Text(ref txt) = run.content
+                    && txt.contains(' ')
+                {
+                    let chars: Vec<char> = txt.chars().collect();
+                    let has_ea_space = chars.iter().enumerate().any(|(i, &ch)| {
+                        ch == ' '
+                            && ((i > 0 && is_cjk_ideograph_char(chars[i - 1]))
+                                || (i + 1 < chars.len() && is_cjk_ideograph_char(chars[i + 1])))
+                    });
+                    if has_ea_space {
+                        let ea_font = run.rpr.east_asia_font.clone();
+                        let mut seg = String::new();
+                        let mut seg_is_ea_space = false;
+                        for (i, &ch) in chars.iter().enumerate() {
+                            let is_ea_sp = ch == ' '
+                                && ((i > 0 && is_cjk_ideograph_char(chars[i - 1]))
+                                    || (i + 1 < chars.len()
+                                        && is_cjk_ideograph_char(chars[i + 1])));
+                            if !seg.is_empty() && is_ea_sp != seg_is_ea_space {
+                                let mut sub_rpr = run.rpr.clone();
+                                if seg_is_ea_space {
+                                    sub_rpr.ascii_font = ea_font.clone();
+                                    sub_rpr.hansi_font = ea_font.clone();
+                                }
+                                new_items.push(ParaItem::Run(Run {
+                                    rpr: sub_rpr,
+                                    content: RunContent::Text(std::mem::take(&mut seg)),
+                                }));
+                            }
+                            seg_is_ea_space = is_ea_sp;
+                            seg.push(ch);
+                        }
+                        if !seg.is_empty() {
+                            let mut sub_rpr = run.rpr.clone();
+                            if seg_is_ea_space {
+                                sub_rpr.ascii_font = ea_font;
+                                sub_rpr.hansi_font = sub_rpr.ascii_font.clone();
+                            }
+                            new_items.push(ParaItem::Run(Run {
+                                rpr: sub_rpr,
+                                content: RunContent::Text(seg),
+                            }));
+                        }
+                        continue;
+                    }
+                }
+                new_items.push(ParaItem::Run(run));
+            }
+            other => new_items.push(other),
+        }
+    }
+    p.items = new_items;
+}
+
+pub fn resolve_paragraph_props(doc: &Document, ppr: &ParaProps) -> ParaProps {
+    let mut out = doc.styles.doc_default_ppr.clone();
+    let style_id = ppr
+        .style_id
+        .as_deref()
+        .or(doc.styles.default_para_style_id.as_deref());
+    if let Some(sid) = style_id {
+        for s in style_chain(&doc.styles, sid) {
+            out.merge_from(&s.ppr);
+        }
+    }
+    if let Some(num_id) = ppr.num_id.or(out.num_id) {
+        let ilvl = ppr.ilvl.or(out.ilvl).unwrap_or(0);
+        if let Some(&abs_id) = doc.numbering.num_to_abstract.get(&num_id)
+            && let Some(lvl) = doc
+                .numbering
+                .abstract_nums
+                .get(&abs_id)
+                .and_then(|m| m.get(&ilvl))
+        {
+            if lvl.indent_left_twips.is_some() {
+                out.indent_left_twips = lvl.indent_left_twips;
+            }
+            if lvl.indent_hanging_twips.is_some() {
+                out.indent_hanging_twips = lvl.indent_hanging_twips;
+            }
+        }
+    }
+    out.merge_from(ppr);
+    out
+}
+
+pub fn resolve_run_props(
+    doc: &Document,
+    ppr: &ParaProps,
+    para_rpr: &RunProps,
+    run_rpr: &RunProps,
+) -> RunProps {
+    let mut out = doc.styles.doc_default_rpr.clone();
+    let p_style_id = ppr
+        .style_id
+        .as_deref()
+        .or(doc.styles.default_para_style_id.as_deref());
+    if let Some(sid) = p_style_id {
+        for s in style_chain(&doc.styles, sid) {
+            out.merge_from(&s.rpr);
+        }
+    }
+    out.merge_from(para_rpr);
+    if let Some(rsid) = run_rpr.style_id.as_deref() {
+        for s in style_chain(&doc.styles, rsid) {
+            out.merge_from(&s.rpr);
+        }
+    }
+    out.merge_from(run_rpr);
+
+    // Resolve theme references
+    if let Some(ref th) = out.ascii_theme {
+        let resolved = if th.starts_with("major") {
+            doc.theme.major_latin.clone()
+        } else {
+            doc.theme.minor_latin.clone()
+        };
+        if let Some(f) = resolved {
+            out.ascii_font = Some(f);
+        }
+    }
+    if let Some(ref th) = out.hansi_theme {
+        let resolved = if th.starts_with("major") {
+            doc.theme.major_latin.clone()
+        } else {
+            doc.theme.minor_latin.clone()
+        };
+        if let Some(f) = resolved {
+            out.hansi_font = Some(f);
+        }
+    }
+    if let Some(ref th) = out.east_asia_theme {
+        let resolved = if th.starts_with("major") {
+            doc.theme.major_ea.clone()
+        } else {
+            doc.theme.minor_ea.clone()
+        };
+        if let Some(f) = resolved {
+            out.east_asia_font = Some(f);
+        }
+    }
+
+    // Apply fontTable altName substitution if present
+    for slot in [
+        &mut out.ascii_font,
+        &mut out.hansi_font,
+        &mut out.east_asia_font,
+        &mut out.cs_font,
+    ] {
+        if let Some(name) = slot.as_ref()
+            && let Some(alt) = doc.font_table.get(name)
+        {
+            *slot = Some(alt.clone());
+        }
+    }
+
+    out
+}
+
+fn style_chain<'a>(sheet: &'a StyleSheet, start_id: &str) -> Vec<&'a StyleDef> {
+    let mut chain = Vec::new();
+    let mut visited = HashSet::new();
+    let mut cur = Some(start_id);
+    while let Some(id) = cur {
+        if !visited.insert(id.to_string()) || chain.len() >= 32 {
+            break;
+        }
+        if let Some(def) = sheet.styles.get(id) {
+            chain.push(def);
+            cur = def.based_on.as_deref();
+        } else {
+            break;
+        }
+    }
+    chain.reverse();
+    chain
+}
+
+fn read_optional_bytes(
+    zip: &mut ZipArchive<Cursor<&[u8]>>,
+    name: &str,
+) -> Result<Option<Vec<u8>>, DocxError> {
+    let limits = SecurityLimits::default();
+    match zip.by_name(name) {
+        Ok(f) => Ok(Some(safe_read_bounded(
+            f,
+            limits.max_entry_uncompressed_bytes,
+        )?)),
+        Err(zip::result::ZipError::FileNotFound) => Ok(None),
+        Err(e) => Err(DocxError::Zip(e)),
+    }
+}
+
+fn read_optional_string(
+    zip: &mut ZipArchive<Cursor<&[u8]>>,
+    name: &str,
+) -> Result<Option<String>, DocxError> {
+    Ok(read_optional_bytes(zip, name)?.map(|b| String::from_utf8_lossy(&b).into_owned()))
+}
+
+pub(crate) fn local_name(bytes: &[u8]) -> &[u8] {
+    match bytes.iter().rposition(|&b| b == b':') {
+        Some(pos) => &bytes[pos + 1..],
+        None => bytes,
+    }
+}
+
+pub(crate) fn attr_str(e: &BytesStart<'_>, target: &[u8]) -> Option<String> {
+    for a in e.attributes().flatten() {
+        if local_name(a.key.as_ref()) == target {
+            let raw = String::from_utf8_lossy(a.value.as_ref());
+            return Some(
+                quick_xml::escape::unescape(&raw)
+                    .map(|v| v.into_owned())
+                    .unwrap_or_else(|_| raw.into_owned()),
+            );
+        }
+    }
+    None
+}
+
+fn attr_i32(e: &BytesStart<'_>, target: &[u8]) -> Option<i32> {
+    attr_str(e, target).and_then(|s| s.parse::<i32>().ok())
+}
+
+pub(crate) fn attr_i64(e: &BytesStart<'_>, target: &[u8]) -> Option<i64> {
+    attr_str(e, target).and_then(|s| s.parse::<i64>().ok())
+}
+
+fn attr_bool_val(e: &BytesStart<'_>) -> bool {
+    !matches!(
+        attr_str(e, b"val").as_deref(),
+        Some("0") | Some("false") | Some("off")
+    )
+}
+
+fn parse_rels(xml: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let mut r = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Empty(ref e) | Event::Start(ref e)
+                if local_name(e.name().as_ref()) == b"Relationship" =>
+            {
+                if let (Some(id), Some(target)) = (attr_str(e, b"Id"), attr_str(e, b"Target")) {
+                    out.insert(id, target);
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    out
+}
+
+const CHAR_SPACING_CONTROL_KEY: &str = "__ooxml_char_spacing_control__";
+
+/// Retrieve parsed `word/settings.xml` `<w:characterSpacingControl w:val="..."/>` value if present.
+pub fn character_spacing_control(doc: &Document) -> Option<&str> {
+    doc.font_table
+        .get(CHAR_SPACING_CONTROL_KEY)
+        .map(String::as_str)
+}
+
+fn parse_character_spacing_control(xml: &str) -> Option<String> {
+    let mut r = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Empty(ref e) | Event::Start(ref e)
+                if local_name(e.name().as_ref()) == b"characterSpacingControl" =>
+            {
+                return attr_str(e, b"val");
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    None
+}
+
+fn parse_settings(xml: &str) -> DocSettings {
+    let mut s = DocSettings::default();
+    let mut r = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Empty(ref e) | Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"defaultTabStop" => {
+                    if let Some(v) = attr_i32(e, b"val") {
+                        s.default_tab_stop_twips = v;
+                    }
+                }
+                b"compatSetting" => {
+                    if attr_str(e, b"name").as_deref() == Some("compatibilityMode")
+                        && let Some(v) = attr_i32(e, b"val")
+                    {
+                        s.compat_mode = v;
+                    }
+                }
+                b"doNotExpandShiftReturn" => {
+                    s.do_not_expand_shift_return = attr_bool_val(e);
+                }
+                _ => {}
+            },
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    s
+}
+
+fn parse_theme(xml: &str) -> ThemeFonts {
+    let mut t = ThemeFonts::default();
+    let mut r = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    let mut in_major = false;
+    let mut in_minor = false;
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"majorFont" => in_major = true,
+                b"minorFont" => in_minor = true,
+                _ => {}
+            },
+            Event::End(ref e) => match local_name(e.name().as_ref()) {
+                b"majorFont" => in_major = false,
+                b"minorFont" => in_minor = false,
+                _ => {}
+            },
+            Event::Empty(ref e) => {
+                let qn = e.name();
+                let ln = local_name(qn.as_ref());
+                let tf = attr_str(e, b"typeface").filter(|s| !s.is_empty());
+                if in_major {
+                    if ln == b"latin" && tf.is_some() {
+                        t.major_latin = tf;
+                    } else if (ln == b"ea"
+                        || (ln == b"font" && attr_str(e, b"script").as_deref() == Some("Hans")))
+                        && tf.is_some()
+                    {
+                        t.major_ea = tf;
+                    }
+                } else if in_minor {
+                    if ln == b"latin" && tf.is_some() {
+                        t.minor_latin = tf;
+                    } else if (ln == b"ea"
+                        || (ln == b"font" && attr_str(e, b"script").as_deref() == Some("Hans")))
+                        && tf.is_some()
+                    {
+                        t.minor_ea = tf;
+                    }
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    t
+}
+
+fn parse_font_table(xml: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let mut r = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    let mut cur_font: Option<String> = None;
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) if local_name(e.name().as_ref()) == b"font" => {
+                cur_font = attr_str(e, b"name");
+            }
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"font" => {
+                cur_font = None;
+            }
+            Event::Empty(ref e) if local_name(e.name().as_ref()) == b"altName" => {
+                if let (Some(f), Some(alt)) = (cur_font.clone(), attr_str(e, b"val")) {
+                    map.insert(f, alt);
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    map
+}
+
+fn parse_numbering(xml: &str) -> NumberingDefinitions {
+    let mut nd = NumberingDefinitions::default();
+    let mut r = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    let mut cur_abs: Option<i32> = None;
+    let mut cur_lvl: Option<NumLevel> = None;
+    let mut cur_num: Option<i32> = None;
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"abstractNum" => cur_abs = attr_i32(e, b"abstractNumId"),
+                b"lvl" => {
+                    cur_lvl = Some(NumLevel {
+                        ilvl: attr_i32(e, b"ilvl").unwrap_or(0),
+                        start: 1,
+                        ..NumLevel::default()
+                    });
+                }
+                b"num" => cur_num = attr_i32(e, b"numId"),
+                _ => {}
+            },
+            Event::Empty(ref e) => match local_name(e.name().as_ref()) {
+                b"start" => {
+                    if let Some(ref mut l) = cur_lvl {
+                        l.start = attr_i32(e, b"val").unwrap_or(1);
+                    }
+                }
+                b"numFmt" => {
+                    if let Some(ref mut l) = cur_lvl {
+                        l.num_fmt = attr_str(e, b"val").unwrap_or_default();
+                    }
+                }
+                b"lvlText" => {
+                    if let Some(ref mut l) = cur_lvl {
+                        l.lvl_text = attr_str(e, b"val").unwrap_or_default();
+                    }
+                }
+                b"ind" => {
+                    if let Some(ref mut l) = cur_lvl {
+                        l.indent_left_twips = attr_i32(e, b"left");
+                        l.indent_hanging_twips = attr_i32(e, b"hanging");
+                    }
+                }
+                b"abstractNumId" => {
+                    if let (Some(nid), Some(aid)) = (cur_num, attr_i32(e, b"val")) {
+                        nd.num_to_abstract.insert(nid, aid);
+                    }
+                }
+                _ => {}
+            },
+            Event::End(ref e) => match local_name(e.name().as_ref()) {
+                b"lvl" => {
+                    if let (Some(aid), Some(l)) = (cur_abs, cur_lvl.take()) {
+                        nd.abstract_nums.entry(aid).or_default().insert(l.ilvl, l);
+                    }
+                }
+                b"abstractNum" => cur_abs = None,
+                b"num" => cur_num = None,
+                _ => {}
+            },
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    nd
+}
+
+fn parse_styles(xml: &str) -> StyleSheet {
+    let mut sheet = StyleSheet::default();
+    let mut r = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"docDefaults" => parse_doc_defaults(&mut r, &mut sheet),
+                b"style" => {
+                    let is_def = attr_str(e, b"default").as_deref() == Some("1");
+                    let id = attr_str(e, b"styleId").unwrap_or_default();
+                    let kind = match attr_str(e, b"type").as_deref() {
+                        Some("character") => StyleKind::Character,
+                        Some("table") => StyleKind::Table,
+                        Some("numbering") => StyleKind::Numbering,
+                        _ => StyleKind::Paragraph,
+                    };
+                    if is_def && kind == StyleKind::Paragraph {
+                        sheet.default_para_style_id = Some(id.clone());
+                    }
+                    let def = parse_single_style(&mut r, id, kind);
+                    sheet.styles.insert(def.id.clone(), def);
+                }
+                _ => {}
+            },
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    sheet
+}
+
+fn parse_doc_defaults(r: &mut Reader<&[u8]>, sheet: &mut StyleSheet) {
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"rPr" => sheet.doc_default_rpr = parse_rpr(r),
+                b"pPr" => {
+                    let (ppr, _, _) = parse_ppr(r);
+                    sheet.doc_default_ppr = ppr;
+                }
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"docDefaults" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+}
+
+fn parse_single_style(r: &mut Reader<&[u8]>, id: String, kind: StyleKind) -> StyleDef {
+    let mut def = StyleDef {
+        id,
+        kind,
+        ..StyleDef::default()
+    };
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Empty(ref e) => match local_name(e.name().as_ref()) {
+                b"basedOn" => def.based_on = attr_str(e, b"val"),
+                b"name" => def.name = attr_str(e, b"val"),
+                _ => {}
+            },
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"pPr" => {
+                    let (ppr, rpr, _) = parse_ppr(r);
+                    def.ppr = ppr;
+                    def.rpr.merge_from(&rpr);
+                }
+                b"rPr" => {
+                    let rpr = parse_rpr(r);
+                    def.rpr.merge_from(&rpr);
+                }
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"style" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    def
+}
+
+fn parse_rpr(r: &mut Reader<&[u8]>) -> RunProps {
+    let mut rp = RunProps::default();
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Empty(ref e) | Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"rStyle" => rp.style_id = attr_str(e, b"val"),
+                b"rFonts" => {
+                    if let Some(v) = attr_str(e, b"ascii") {
+                        rp.ascii_font = Some(v);
+                    }
+                    if let Some(v) = attr_str(e, b"eastAsia") {
+                        rp.east_asia_font = Some(v);
+                    }
+                    if let Some(v) = attr_str(e, b"hAnsi") {
+                        rp.hansi_font = Some(v);
+                    }
+                    if let Some(v) = attr_str(e, b"cs") {
+                        rp.cs_font = Some(v);
+                    }
+                    if let Some(v) = attr_str(e, b"asciiTheme") {
+                        rp.ascii_theme = Some(v);
+                    }
+                    if let Some(v) = attr_str(e, b"eastAsiaTheme") {
+                        rp.east_asia_theme = Some(v);
+                    }
+                    if let Some(v) = attr_str(e, b"hAnsiTheme") {
+                        rp.hansi_theme = Some(v);
+                    }
+                    if let Some(v) = attr_str(e, b"hint") {
+                        rp.hint = Some(v);
+                    }
+                }
+                b"sz" => rp.size_half_pt = attr_i32(e, b"val"),
+                b"b" => rp.bold = Some(attr_bool_val(e)),
+                b"i" => rp.italic = Some(attr_bool_val(e)),
+                b"spacing" => rp.spacing_twips = attr_i32(e, b"val"),
+                b"w" => rp.char_scale_pct = attr_i32(e, b"val"),
+                b"kern" => rp.kern_half_pt = attr_i32(e, b"val"),
+                b"position" => rp.position_half_pt = attr_i32(e, b"val"),
+                b"color" => rp.color = attr_str(e, b"val"),
+                b"u" => {
+                    rp.underline =
+                        Some(attr_str(e, b"val").unwrap_or_else(|| "single".to_string()));
+                }
+                b"strike" => rp.strike = Some(attr_bool_val(e)),
+                b"dstrike" => rp.dstrike = Some(attr_bool_val(e)),
+                b"highlight" => rp.highlight = attr_str(e, b"val"),
+                b"shd" => {
+                    if let Some(fill) = attr_str(e, b"fill")
+                        && !fill.eq_ignore_ascii_case("auto")
+                    {
+                        rp.shading_fill = Some(fill);
+                    }
+                }
+                b"vertAlign" => {
+                    rp.vert_align = match attr_str(e, b"val").as_deref() {
+                        Some("superscript") => Some(VertAlign::Superscript),
+                        Some("subscript") => Some(VertAlign::Subscript),
+                        _ => Some(VertAlign::Baseline),
+                    };
+                }
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"rPr" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    rp
+}
+
+fn parse_para_borders(r: &mut Reader<&[u8]>) -> ParaBorders {
+    let mut pb = ParaBorders::default();
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Empty(ref e) | Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"top" => pb.top = Some(parse_border_edge(e)),
+                b"bottom" => pb.bottom = Some(parse_border_edge(e)),
+                b"left" | b"start" => pb.left = Some(parse_border_edge(e)),
+                b"right" | b"end" => pb.right = Some(parse_border_edge(e)),
+                b"between" => pb.between = Some(parse_border_edge(e)),
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"pBdr" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    pb
+}
+
+fn parse_ppr(r: &mut Reader<&[u8]>) -> (ParaProps, RunProps, Option<SectionProps>) {
+    let mut pp = ParaProps::default();
+    let mut rp = RunProps::default();
+    let mut sect: Option<SectionProps> = None;
+    let mut buf = Vec::new();
+    let mut in_num_pr = false;
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"rPr" => rp = parse_rpr(r),
+                b"sectPr" => sect = Some(parse_sect_pr(r)),
+                b"pBdr" => pp.borders = parse_para_borders(r),
+                b"numPr" => in_num_pr = true,
+                _ => apply_ppr_leaf(e, &mut pp, in_num_pr),
+            },
+            Event::Empty(ref e) => apply_ppr_leaf(e, &mut pp, in_num_pr),
+            Event::End(ref e) => match local_name(e.name().as_ref()) {
+                b"numPr" => in_num_pr = false,
+                b"pPr" => break,
+                _ => {}
+            },
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    (pp, rp, sect)
+}
+
+fn apply_ppr_leaf(e: &BytesStart<'_>, pp: &mut ParaProps, in_num_pr: bool) {
+    match local_name(e.name().as_ref()) {
+        b"pStyle" => pp.style_id = attr_str(e, b"val"),
+        b"jc" => {
+            pp.jc = match attr_str(e, b"val").as_deref() {
+                Some("center") => Some(Alignment::Center),
+                Some("right") => Some(Alignment::Right),
+                Some("both") => Some(Alignment::Both),
+                Some("distribute") => Some(Alignment::Distribute),
+                _ => Some(Alignment::Left),
+            };
+        }
+        b"spacing" => {
+            if let Some(v) = attr_i32(e, b"before") {
+                pp.space_before_twips = Some(v);
+            }
+            if let Some(v) = attr_i32(e, b"after") {
+                pp.space_after_twips = Some(v);
+            }
+            if let Some(v) = attr_i32(e, b"beforeLines") {
+                pp.space_before_lines = Some(v);
+            }
+            if let Some(v) = attr_i32(e, b"afterLines") {
+                pp.space_after_lines = Some(v);
+            }
+            if let Some(v) = attr_i32(e, b"line") {
+                pp.line_twips = Some(v);
+            }
+            if let Some(lr) = attr_str(e, b"lineRule") {
+                pp.line_rule = Some(match lr.as_str() {
+                    "exact" => LineSpacingRule::Exact,
+                    "atLeast" => LineSpacingRule::AtLeast,
+                    _ => LineSpacingRule::Auto,
+                });
+            }
+        }
+        b"contextualSpacing" => pp.contextual_spacing = Some(attr_bool_val(e)),
+        b"ind" => {
+            if let Some(v) = attr_i32(e, b"left") {
+                pp.indent_left_twips = Some(v);
+            }
+            if let Some(v) = attr_i32(e, b"right") {
+                pp.indent_right_twips = Some(v);
+            }
+            if let Some(v) = attr_i32(e, b"firstLine") {
+                pp.indent_first_line_twips = Some(v);
+            }
+            if let Some(v) = attr_i32(e, b"hanging") {
+                pp.indent_hanging_twips = Some(v);
+            }
+            if let Some(v) = attr_i32(e, b"firstLineChars") {
+                pp.indent_first_line_chars = Some(v);
+            }
+            if let Some(v) = attr_i32(e, b"leftChars") {
+                pp.indent_left_chars = Some(v);
+            }
+        }
+        b"kinsoku" => pp.kinsoku = Some(attr_bool_val(e)),
+        b"overflowPunct" => pp.overflow_punct = Some(attr_bool_val(e)),
+        b"autoSpaceDE" => pp.auto_space_de = Some(attr_bool_val(e)),
+        b"autoSpaceDN" => pp.auto_space_dn = Some(attr_bool_val(e)),
+        b"snapToGrid" => pp.snap_to_grid = Some(attr_bool_val(e)),
+        b"widowControl" => pp.widow_control = Some(attr_bool_val(e)),
+        b"keepLines" => pp.keep_lines = Some(attr_bool_val(e)),
+        b"keepNext" => pp.keep_next = Some(attr_bool_val(e)),
+        b"pageBreakBefore" => pp.page_break_before = Some(attr_bool_val(e)),
+        b"tab" => {
+            let kind = match attr_str(e, b"val").as_deref() {
+                Some("center") => TabKind::Center,
+                Some("right") => TabKind::Right,
+                Some("decimal") => TabKind::Decimal,
+                Some("clear") => TabKind::Clear,
+                _ => TabKind::Left,
+            };
+            if let Some(pos) = attr_i32(e, b"pos") {
+                pp.tabs.push(TabStop {
+                    kind,
+                    pos_twips: pos,
+                });
+            }
+        }
+        b"numId" if in_num_pr => pp.num_id = attr_i32(e, b"val"),
+        b"ilvl" if in_num_pr => pp.ilvl = attr_i32(e, b"val"),
+        b"outlineLvl" => pp.outline_lvl = attr_i32(e, b"val"),
+        b"shd" => {
+            let val = attr_str(e, b"val");
+            if !matches!(val.as_deref(), Some("nil") | Some("none"))
+                && let Some(fill) = attr_str(e, b"fill")
+                && !fill.eq_ignore_ascii_case("auto")
+                && !fill.eq_ignore_ascii_case("none")
+                && !fill.is_empty()
+            {
+                pp.shading_fill = Some(fill);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn parse_page_borders(r: &mut Reader<&[u8]>, start_e: &BytesStart<'_>) -> PageBorders {
+    let offset_from = match attr_str(start_e, b"offsetFrom").as_deref() {
+        Some("page") => PageBorderOffsetFrom::Page,
+        _ => PageBorderOffsetFrom::Text,
+    };
+    let mut pb = PageBorders {
+        offset_from,
+        ..PageBorders::default()
+    };
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Empty(ref e) | Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"top" => pb.top = Some(parse_border_edge(e)),
+                b"bottom" => pb.bottom = Some(parse_border_edge(e)),
+                b"left" | b"start" => pb.left = Some(parse_border_edge(e)),
+                b"right" | b"end" => pb.right = Some(parse_border_edge(e)),
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"pgBorders" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    pb
+}
+
+fn parse_sect_pr(r: &mut Reader<&[u8]>) -> SectionProps {
+    let mut sp = SectionProps::default();
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) if local_name(e.name().as_ref()) == b"pgBorders" => {
+                sp.page_borders = Some(parse_page_borders(r, e));
+            }
+            Event::Empty(ref e) | Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"pgSz" => {
+                    if let Some(w) = attr_i32(e, b"w") {
+                        sp.width_twips = w;
+                    }
+                    if let Some(h) = attr_i32(e, b"h") {
+                        sp.height_twips = h;
+                    }
+                }
+                b"pgMar" => {
+                    if let Some(v) = attr_i32(e, b"top") {
+                        sp.margin_top = v;
+                    }
+                    if let Some(v) = attr_i32(e, b"bottom") {
+                        sp.margin_bottom = v;
+                    }
+                    if let Some(v) = attr_i32(e, b"left") {
+                        sp.margin_left = v;
+                    }
+                    if let Some(v) = attr_i32(e, b"right") {
+                        sp.margin_right = v;
+                    }
+                    if let Some(v) = attr_i32(e, b"header") {
+                        sp.header_twips = v;
+                    }
+                    if let Some(v) = attr_i32(e, b"footer") {
+                        sp.footer_twips = v;
+                    }
+                }
+                b"cols" => {
+                    if let Some(n) = attr_i32(e, b"num") {
+                        sp.cols_num = n.max(1) as usize;
+                    }
+                    if let Some(s) = attr_i32(e, b"space") {
+                        sp.cols_space_twips = s;
+                    }
+                }
+                b"docGrid" => {
+                    sp.doc_grid_type = attr_str(e, b"type");
+                    sp.doc_grid_line_pitch = attr_i32(e, b"linePitch");
+                    sp.doc_grid_char_space = attr_i32(e, b"charSpace");
+                }
+                b"type" => {
+                    sp.sect_type = match attr_str(e, b"val").as_deref() {
+                        Some("continuous") => SectionBreakType::Continuous,
+                        Some("evenPage") => SectionBreakType::EvenPage,
+                        Some("oddPage") => SectionBreakType::OddPage,
+                        _ => SectionBreakType::NextPage,
+                    };
+                }
+                b"headerReference"
+                    if attr_str(e, b"type").as_deref().unwrap_or("default") == "default" =>
+                {
+                    sp.header_rid = attr_str(e, b"id");
+                }
+                b"footerReference"
+                    if attr_str(e, b"type").as_deref().unwrap_or("default") == "default" =>
+                {
+                    sp.footer_rid = attr_str(e, b"id");
+                }
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"sectPr" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    sp
+}
+
+fn parse_document_sections(xml: &str) -> Vec<Section> {
+    let mut sections = Vec::new();
+    let mut cur_blocks = Vec::new();
+    let mut r = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    let mut final_sect = SectionProps::default();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"p" => {
+                    let (para, opt_sect) = parse_paragraph(&mut r);
+                    cur_blocks.push(Block::Paragraph(para));
+                    if let Some(sp) = opt_sect {
+                        sections.push(Section {
+                            props: sp,
+                            blocks: std::mem::take(&mut cur_blocks),
+                        });
+                    }
+                }
+                b"tbl" => cur_blocks.push(Block::Table(parse_table(&mut r))),
+                b"sectPr" => final_sect = parse_sect_pr(&mut r),
+                b"sdtPr" | b"sdtEndPr" | b"smartTagPr" => {
+                    let tag = local_name(e.name().as_ref()).to_vec();
+                    skip_element(&mut r, &tag);
+                }
+                _ => {}
+            },
+            Event::Empty(ref e) if local_name(e.name().as_ref()) == b"p" => {
+                cur_blocks.push(Block::Paragraph(Paragraph::default()));
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    sections.push(Section {
+        props: final_sect,
+        blocks: cur_blocks,
+    });
+    sections
+}
+
+pub(crate) fn parse_blocks_until(r: &mut Reader<&[u8]>, end_tag: &[u8]) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"p" => blocks.push(Block::Paragraph(parse_paragraph(r).0)),
+                b"tbl" => blocks.push(Block::Table(parse_table(r))),
+                b"sdtPr" | b"sdtEndPr" | b"smartTagPr" => {
+                    let tag = local_name(e.name().as_ref()).to_vec();
+                    skip_element(r, &tag);
+                }
+                _ => {}
+            },
+            Event::Empty(ref e) if local_name(e.name().as_ref()) == b"p" => {
+                blocks.push(Block::Paragraph(Paragraph::default()));
+            }
+            Event::End(ref e) if local_name(e.name().as_ref()) == end_tag => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    blocks
+}
+
+fn parse_blocks_fragment(xml: &str) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut r = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"p" => blocks.push(Block::Paragraph(parse_paragraph(&mut r).0)),
+                b"tbl" => blocks.push(Block::Table(parse_table(&mut r))),
+                b"sdtPr" | b"sdtEndPr" | b"smartTagPr" => {
+                    let tag = local_name(e.name().as_ref()).to_vec();
+                    skip_element(&mut r, &tag);
+                }
+                _ => {}
+            },
+            Event::Empty(ref e) if local_name(e.name().as_ref()) == b"p" => {
+                blocks.push(Block::Paragraph(Paragraph::default()));
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    blocks
+}
+
+fn parse_notes_part(xml: &str, item_tag: &[u8]) -> HashMap<i32, Vec<Paragraph>> {
+    let mut out = HashMap::new();
+    let mut r = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    let mut cur_id: Option<i32> = None;
+    let mut paras: Vec<Paragraph> = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => {
+                let qn = e.name();
+                let ln = local_name(qn.as_ref());
+                if ln == item_tag {
+                    let id = attr_i32(e, b"id").unwrap_or(-1);
+                    cur_id = if id > 0 { Some(id) } else { None };
+                    paras.clear();
+                } else if ln == b"p" && cur_id.is_some() {
+                    paras.push(parse_paragraph(&mut r).0);
+                }
+            }
+            Event::End(ref e) if local_name(e.name().as_ref()) == item_tag => {
+                if let Some(id) = cur_id.take() {
+                    out.insert(id, std::mem::take(&mut paras));
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    out
+}
+
+fn parse_comments(xml: &str) -> HashMap<i32, Comment> {
+    let mut out = HashMap::new();
+    let mut r = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    let mut cur: Option<Comment> = None;
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"comment" => {
+                    let id = attr_i32(e, b"id").unwrap_or(0);
+                    cur = Some(Comment {
+                        id,
+                        author: attr_str(e, b"author").unwrap_or_default(),
+                        initials: attr_str(e, b"initials").unwrap_or_default(),
+                        date: attr_str(e, b"date").unwrap_or_default(),
+                        paragraphs: Vec::new(),
+                    });
+                }
+                b"p" => {
+                    if let Some(ref mut c) = cur {
+                        c.paragraphs.push(parse_paragraph(&mut r).0);
+                    }
+                }
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"comment" => {
+                if let Some(c) = cur.take() {
+                    out.insert(c.id, c);
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    out
+}
+
+fn decode_general_ref(e: &quick_xml::events::BytesRef<'_>) -> String {
+    if let Ok(Some(ch)) = e.resolve_char_ref() {
+        return ch.to_string();
+    }
+    let name = e
+        .decode()
+        .unwrap_or_else(|_| String::from_utf8_lossy(e.as_ref()));
+    if let Some(resolved) = quick_xml::escape::resolve_xml_entity(&name) {
+        return resolved.to_string();
+    }
+    match name.as_ref() {
+        "nbsp" => "\u{00A0}".to_string(),
+        _ => format!("&{name};"),
+    }
+}
+
+fn parse_core_props(xml: &str) -> CoreProperties {
+    let mut cp = CoreProperties::default();
+    let mut r = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    let mut active: Option<Vec<u8>> = None;
+    let mut acc = String::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => {
+                let qn = e.name();
+                let ln = local_name(qn.as_ref());
+                if matches!(
+                    ln,
+                    b"title" | b"creator" | b"subject" | b"created" | b"modified"
+                ) {
+                    active = Some(ln.to_vec());
+                    acc.clear();
+                }
+            }
+            Event::Text(ref t) if active.is_some() => {
+                if let Ok(s) = t.xml_content() {
+                    acc.push_str(&s);
+                }
+            }
+            Event::GeneralRef(ref g) if active.is_some() => {
+                acc.push_str(&decode_general_ref(g));
+            }
+            Event::End(ref e) => {
+                let qn = e.name();
+                let ln = local_name(qn.as_ref());
+                if let Some(ref cur) = active
+                    && cur.as_slice() == ln
+                {
+                    let val = std::mem::take(&mut acc).trim().to_string();
+                    if !val.is_empty() {
+                        match ln {
+                            b"title" => cp.title = Some(val),
+                            b"creator" => cp.creator = Some(val),
+                            b"subject" => cp.subject = Some(val),
+                            b"created" => cp.created = Some(val),
+                            b"modified" => cp.modified = Some(val),
+                            _ => {}
+                        }
+                    }
+                    active = None;
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    cp
+}
+
+struct ActiveField {
+    instr: String,
+    cached: String,
+    in_result: bool,
+    rpr: Option<RunProps>,
+}
+
+enum RunToken {
+    Run(Run),
+    FldBegin(RunProps),
+    FldInstr(String),
+    FldSeparate,
+    FldEnd,
+}
+
+fn push_run_tokens(
+    tokens: Vec<RunToken>,
+    field_stack: &mut Vec<ActiveField>,
+    items: &mut Vec<ParaItem>,
+) {
+    for tok in tokens {
+        match tok {
+            RunToken::FldBegin(rpr) => {
+                field_stack.push(ActiveField {
+                    instr: String::new(),
+                    cached: String::new(),
+                    in_result: false,
+                    rpr: Some(rpr),
+                });
+            }
+            RunToken::FldInstr(s) => {
+                if let Some(top) = field_stack.last_mut()
+                    && !top.in_result
+                {
+                    top.instr.push_str(&s);
+                }
+            }
+            RunToken::FldSeparate => {
+                if let Some(top) = field_stack.last_mut() {
+                    top.in_result = true;
+                }
+            }
+            RunToken::FldEnd => {
+                if let Some(done) = field_stack.pop() {
+                    let instr = done.instr.trim().to_string();
+                    if let Some(parent) = field_stack.last_mut() {
+                        if !parent.in_result {
+                            parent.instr.push_str(&done.cached);
+                        } else {
+                            parent.cached.push_str(&done.cached);
+                        }
+                    } else if !instr.is_empty() {
+                        items.push(ParaItem::Run(Run {
+                            rpr: done.rpr.unwrap_or_default(),
+                            content: RunContent::Field {
+                                instruction: instr,
+                                cached_text: done.cached,
+                            },
+                        }));
+                    } else if !done.cached.is_empty() {
+                        items.push(ParaItem::Run(Run {
+                            rpr: done.rpr.unwrap_or_default(),
+                            content: RunContent::Text(done.cached),
+                        }));
+                    }
+                }
+            }
+            RunToken::Run(run) => {
+                if let Some(top) = field_stack.last_mut() {
+                    if top.in_result
+                        && let RunContent::Text(ref t) = run.content
+                    {
+                        if top.cached.is_empty() {
+                            top.rpr = Some(run.rpr.clone());
+                        }
+                        top.cached.push_str(t);
+                    }
+                } else {
+                    items.push(ParaItem::Run(run));
+                }
+            }
+        }
+    }
+}
+
+fn parse_fld_simple(r: &mut Reader<&[u8]>, instr: String) -> Run {
+    let mut cached = String::new();
+    let mut first_rpr: Option<RunProps> = None;
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"r" => {
+                    for tok in parse_run_tokens(r) {
+                        if let RunToken::Run(run) = tok {
+                            if first_rpr.is_none() {
+                                first_rpr = Some(run.rpr);
+                            }
+                            if let RunContent::Text(t) = run.content {
+                                cached.push_str(&t);
+                            }
+                        }
+                    }
+                }
+                b"sdtPr" | b"sdtEndPr" | b"smartTagPr" => {
+                    let tag = local_name(e.name().as_ref()).to_vec();
+                    skip_element(r, &tag);
+                }
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"fldSimple" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    Run {
+        rpr: first_rpr.unwrap_or_default(),
+        content: RunContent::Field {
+            instruction: instr.trim().to_string(),
+            cached_text: cached,
+        },
+    }
+}
+
+fn parse_revision_element(
+    r: &mut Reader<&[u8]>,
+    end_tag: &[u8],
+    kind: RevisionKind,
+    author: String,
+    date: String,
+) -> Vec<Run> {
+    let mut out = Vec::new();
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"r" => {
+                    for tok in parse_run_tokens(r) {
+                        if let RunToken::Run(run) = tok {
+                            match run.content {
+                                RunContent::Text(t) if !t.is_empty() => {
+                                    out.push(Run {
+                                        rpr: run.rpr,
+                                        content: RunContent::Revision {
+                                            kind,
+                                            author: author.clone(),
+                                            date: date.clone(),
+                                            text: t,
+                                        },
+                                    });
+                                }
+                                other => {
+                                    if kind == RevisionKind::Insert {
+                                        out.push(Run {
+                                            rpr: run.rpr,
+                                            content: other,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                b"sdtPr" | b"sdtEndPr" | b"smartTagPr" => {
+                    let tag = local_name(e.name().as_ref()).to_vec();
+                    skip_element(r, &tag);
+                }
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == end_tag => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    out
+}
+
+fn parse_ruby(r: &mut Reader<&[u8]>, field_stack: &mut Vec<ActiveField>, p: &mut Paragraph) {
+    let mut hps_half_pt: Option<i32> = None;
+    let mut hps_raise_half_pt: Option<i32> = None;
+    let mut hps_base_half_pt: Option<i32> = None;
+    let mut align = String::from("center");
+    let mut ruby_text = String::new();
+    let mut rt_font: Option<String> = None;
+    let mut rt_size_half_pt: Option<i32> = None;
+    let mut rt_color: Option<String> = None;
+    let mut base_item_start = p.items.len();
+    let mut base_item_end = p.items.len();
+    let mut base_text = String::new();
+
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"rubyPr" => {
+                    let mut pbuf = Vec::new();
+                    while let Ok(pev) = r.read_event_into(&mut pbuf) {
+                        match pev {
+                            Event::Empty(ref pe) | Event::Start(ref pe) => {
+                                match local_name(pe.name().as_ref()) {
+                                    b"rubyAlign" => {
+                                        if let Some(v) = attr_str(pe, b"val") {
+                                            align = v;
+                                        }
+                                    }
+                                    b"hps" => hps_half_pt = attr_i32(pe, b"val"),
+                                    b"hpsRaise" => hps_raise_half_pt = attr_i32(pe, b"val"),
+                                    b"hpsBaseText" => hps_base_half_pt = attr_i32(pe, b"val"),
+                                    _ => {}
+                                }
+                            }
+                            Event::End(ref pe) if local_name(pe.name().as_ref()) == b"rubyPr" => {
+                                break;
+                            }
+                            Event::Eof => break,
+                            _ => {}
+                        }
+                        pbuf.clear();
+                    }
+                }
+                b"rt" => {
+                    let mut rbuf = Vec::new();
+                    while let Ok(rev) = r.read_event_into(&mut rbuf) {
+                        match rev {
+                            Event::Start(ref re) => match local_name(re.name().as_ref()) {
+                                b"r" => {
+                                    for tok in parse_run_tokens(r) {
+                                        if let RunToken::Run(run) = tok {
+                                            if rt_font.is_none() {
+                                                rt_font = run
+                                                    .rpr
+                                                    .ascii_font
+                                                    .clone()
+                                                    .or_else(|| run.rpr.east_asia_font.clone())
+                                                    .or_else(|| run.rpr.hansi_font.clone());
+                                            }
+                                            if rt_size_half_pt.is_none() {
+                                                rt_size_half_pt = run.rpr.size_half_pt;
+                                            }
+                                            if rt_color.is_none() {
+                                                rt_color = run.rpr.color.clone();
+                                            }
+                                            if let RunContent::Text(t) = run.content {
+                                                ruby_text.push_str(&t);
+                                            }
+                                        }
+                                    }
+                                }
+                                b"sdtPr" | b"sdtEndPr" | b"smartTagPr" => {
+                                    let tag = local_name(re.name().as_ref()).to_vec();
+                                    skip_element(r, &tag);
+                                }
+                                _ => {}
+                            },
+                            Event::End(ref re) if local_name(re.name().as_ref()) == b"rt" => break,
+                            Event::Eof => break,
+                            _ => {}
+                        }
+                        rbuf.clear();
+                    }
+                }
+                b"rubyBase" => {
+                    base_item_start = p.items.len();
+                    let mut bbuf = Vec::new();
+                    while let Ok(bev) = r.read_event_into(&mut bbuf) {
+                        match bev {
+                            Event::Start(ref be) => match local_name(be.name().as_ref()) {
+                                b"r" => {
+                                    let tokens = parse_run_tokens(r);
+                                    for tok in &tokens {
+                                        if let RunToken::Run(Run {
+                                            content: RunContent::Text(t),
+                                            ..
+                                        }) = tok
+                                        {
+                                            base_text.push_str(t);
+                                        }
+                                    }
+                                    push_run_tokens(tokens, field_stack, &mut p.items);
+                                }
+                                b"sdtPr" | b"sdtEndPr" | b"smartTagPr" => {
+                                    let tag = local_name(be.name().as_ref()).to_vec();
+                                    skip_element(r, &tag);
+                                }
+                                _ => {}
+                            },
+                            Event::End(ref be) if local_name(be.name().as_ref()) == b"rubyBase" => {
+                                break;
+                            }
+                            Event::Eof => break,
+                            _ => {}
+                        }
+                        bbuf.clear();
+                    }
+                    base_item_end = p.items.len();
+                }
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"ruby" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    if !ruby_text.is_empty() && base_item_end > base_item_start {
+        let hps = hps_half_pt.or(rt_size_half_pt).unwrap_or(12);
+        let raise = hps_raise_half_pt.or(hps_base_half_pt).unwrap_or(20);
+        p.rubies.push(RubyAnnotation {
+            base_item_start,
+            base_item_end,
+            base_text,
+            ruby_text,
+            rt_font,
+            hps_half_pt: hps,
+            hps_raise_half_pt: raise,
+            hps_base_half_pt,
+            align,
+            rt_color,
+        });
+    }
+}
+
+fn skip_element(r: &mut Reader<&[u8]>, end_tag: &[u8]) {
+    let mut depth = 1usize;
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) if local_name(e.name().as_ref()) == end_tag => depth += 1,
+            Event::End(ref e) if local_name(e.name().as_ref()) == end_tag => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+}
+
+fn parse_paragraph(r: &mut Reader<&[u8]>) -> (Paragraph, Option<SectionProps>) {
+    let mut p = Paragraph::default();
+    let mut sect: Option<SectionProps> = None;
+    let mut field_stack: Vec<ActiveField> = Vec::new();
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"pPr" => {
+                    let (pp, rp, sp) = parse_ppr(r);
+                    p.ppr = pp;
+                    p.rpr_default = rp;
+                    if sp.is_some() {
+                        sect = sp;
+                    }
+                }
+                b"r" => {
+                    let tokens = parse_run_tokens(r);
+                    push_run_tokens(tokens, &mut field_stack, &mut p.items);
+                }
+                b"fldSimple" => {
+                    let instr = attr_str(e, b"instr").unwrap_or_default();
+                    let run = parse_fld_simple(r, instr);
+                    p.items.push(ParaItem::Run(run));
+                }
+                b"ins" => {
+                    let author = attr_str(e, b"author").unwrap_or_default();
+                    let date = attr_str(e, b"date").unwrap_or_default();
+                    for run in parse_revision_element(r, b"ins", RevisionKind::Insert, author, date)
+                    {
+                        p.items.push(ParaItem::Run(run));
+                    }
+                }
+                b"del" => {
+                    let author = attr_str(e, b"author").unwrap_or_default();
+                    let date = attr_str(e, b"date").unwrap_or_default();
+                    for run in parse_revision_element(r, b"del", RevisionKind::Delete, author, date)
+                    {
+                        p.items.push(ParaItem::Run(run));
+                    }
+                }
+                b"bookmarkStart" => {
+                    if let Some(name) = attr_str(e, b"name")
+                        && !name.is_empty()
+                    {
+                        p.bookmarks.push(name.clone());
+                        p.items.push(ParaItem::Run(Run {
+                            rpr: RunProps::default(),
+                            content: RunContent::BookmarkStart(name),
+                        }));
+                    }
+                }
+                b"commentRangeStart" => {
+                    if let Some(id) = attr_i32(e, b"id") {
+                        p.items.push(ParaItem::Run(Run {
+                            rpr: RunProps::default(),
+                            content: RunContent::CommentRangeStart(id),
+                        }));
+                    }
+                }
+                b"commentRangeEnd" => {
+                    if let Some(id) = attr_i32(e, b"id") {
+                        p.items.push(ParaItem::Run(Run {
+                            rpr: RunProps::default(),
+                            content: RunContent::CommentRangeEnd(id),
+                        }));
+                    }
+                }
+                b"oMathPara" => {
+                    if let Some(node) = parse_omath_container(r, b"oMathPara") {
+                        p.math_display = Some(node);
+                    }
+                }
+                b"oMath" => {
+                    let node = parse_omml_children(r, b"oMath");
+                    p.items.push(ParaItem::Math(node));
+                }
+                b"ruby" => {
+                    parse_ruby(r, &mut field_stack, &mut p);
+                }
+                b"hyperlink" | b"sdt" | b"sdtContent" | b"smartTag" => {
+                    // Traverse inline container children transparently into the paragraph.
+                }
+                b"sdtPr" | b"sdtEndPr" | b"smartTagPr" => {
+                    let tag = local_name(e.name().as_ref()).to_vec();
+                    skip_element(r, &tag);
+                }
+                _ => {}
+            },
+            Event::Empty(ref e) => match local_name(e.name().as_ref()) {
+                b"fldSimple" => {
+                    if let Some(instr) = attr_str(e, b"instr") {
+                        p.items.push(ParaItem::Run(Run {
+                            rpr: RunProps::default(),
+                            content: RunContent::Field {
+                                instruction: instr.trim().to_string(),
+                                cached_text: String::new(),
+                            },
+                        }));
+                    }
+                }
+                b"bookmarkStart" => {
+                    if let Some(name) = attr_str(e, b"name")
+                        && !name.is_empty()
+                    {
+                        p.bookmarks.push(name.clone());
+                        p.items.push(ParaItem::Run(Run {
+                            rpr: RunProps::default(),
+                            content: RunContent::BookmarkStart(name),
+                        }));
+                    }
+                }
+                b"commentRangeStart" => {
+                    if let Some(id) = attr_i32(e, b"id") {
+                        p.items.push(ParaItem::Run(Run {
+                            rpr: RunProps::default(),
+                            content: RunContent::CommentRangeStart(id),
+                        }));
+                    }
+                }
+                b"commentRangeEnd" => {
+                    if let Some(id) = attr_i32(e, b"id") {
+                        p.items.push(ParaItem::Run(Run {
+                            rpr: RunProps::default(),
+                            content: RunContent::CommentRangeEnd(id),
+                        }));
+                    }
+                }
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"p" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    (p, sect)
+}
+
+fn parse_run_tokens(r: &mut Reader<&[u8]>) -> Vec<RunToken> {
+    let mut rpr = RunProps::default();
+    let mut out = Vec::new();
+    let mut buf = Vec::new();
+    let mut in_text = false;
+    let mut preserve_space = false;
+    let mut in_instr = false;
+    let mut text_acc = String::new();
+    let mut alt_choice_produced = false;
+
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"rPr" => rpr = parse_rpr(r),
+                b"t" | b"delText" => {
+                    in_text = true;
+                    preserve_space = attr_str(e, b"space").as_deref() == Some("preserve");
+                    text_acc.clear();
+                }
+                b"instrText" => {
+                    in_instr = true;
+                    text_acc.clear();
+                }
+                b"fldChar" => match attr_str(e, b"fldCharType").as_deref() {
+                    Some("begin") => out.push(RunToken::FldBegin(rpr.clone())),
+                    Some("separate") => out.push(RunToken::FldSeparate),
+                    Some("end") => out.push(RunToken::FldEnd),
+                    _ => {}
+                },
+                b"AlternateContent" => {
+                    alt_choice_produced = false;
+                }
+                b"Fallback" if alt_choice_produced => {
+                    skip_element(r, b"Fallback");
+                }
+                b"drawing" => {
+                    if let Some(parsed) = parse_drawing_element(r) {
+                        alt_choice_produced = true;
+                        let content = match parsed {
+                            ParsedDrawing::Simple(d) => RunContent::Drawing(d),
+                            ParsedDrawing::Rich(s) => RunContent::Shape(Box::new(s)),
+                        };
+                        out.push(RunToken::Run(Run {
+                            rpr: rpr.clone(),
+                            content,
+                        }));
+                    }
+                }
+                b"pict" => {
+                    let shapes = parse_vml_pict(r);
+                    if !shapes.is_empty() {
+                        alt_choice_produced = true;
+                    }
+                    for sh in shapes {
+                        out.push(RunToken::Run(Run {
+                            rpr: rpr.clone(),
+                            content: RunContent::Shape(Box::new(sh)),
+                        }));
+                    }
+                }
+                _ => {}
+            },
+            Event::Empty(ref e) => match local_name(e.name().as_ref()) {
+                b"tab" => out.push(RunToken::Run(Run {
+                    rpr: rpr.clone(),
+                    content: RunContent::Tab,
+                })),
+                b"br" => {
+                    let kind = match attr_str(e, b"type").as_deref() {
+                        Some("page") => BreakKind::Page,
+                        Some("column") => BreakKind::Column,
+                        _ => BreakKind::Line,
+                    };
+                    out.push(RunToken::Run(Run {
+                        rpr: rpr.clone(),
+                        content: RunContent::Break(kind),
+                    }));
+                }
+                b"footnoteReference" => {
+                    if let Some(id) = attr_i32(e, b"id") {
+                        out.push(RunToken::Run(Run {
+                            rpr: rpr.clone(),
+                            content: RunContent::FootnoteRef(id),
+                        }));
+                    }
+                }
+                b"endnoteReference" => {
+                    if let Some(id) = attr_i32(e, b"id") {
+                        out.push(RunToken::Run(Run {
+                            rpr: rpr.clone(),
+                            content: RunContent::EndnoteRef(id),
+                        }));
+                    }
+                }
+                b"commentReference" => {
+                    if let Some(id) = attr_i32(e, b"id") {
+                        out.push(RunToken::Run(Run {
+                            rpr: rpr.clone(),
+                            content: RunContent::CommentRef(id),
+                        }));
+                    }
+                }
+                b"fldChar" => match attr_str(e, b"fldCharType").as_deref() {
+                    Some("begin") => out.push(RunToken::FldBegin(rpr.clone())),
+                    Some("separate") => out.push(RunToken::FldSeparate),
+                    Some("end") => out.push(RunToken::FldEnd),
+                    _ => {}
+                },
+                _ => {}
+            },
+            Event::Text(ref t) if in_text || in_instr => {
+                if let Ok(s) = t.xml_content() {
+                    text_acc.push_str(&s);
+                }
+            }
+            Event::GeneralRef(ref g) if in_text || in_instr => {
+                text_acc.push_str(&decode_general_ref(g));
+            }
+            Event::End(ref e) => match local_name(e.name().as_ref()) {
+                b"t" | b"delText" => {
+                    in_text = false;
+                    let raw = std::mem::take(&mut text_acc);
+                    // ECMA-376 §17.3.3.31: trim leading/trailing XML whitespace unless xml:space="preserve".
+                    let text = if preserve_space {
+                        raw
+                    } else {
+                        raw.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\r' | '\n'))
+                            .to_string()
+                    };
+                    preserve_space = false;
+                    if !text.is_empty() {
+                        out.push(RunToken::Run(Run {
+                            rpr: rpr.clone(),
+                            content: RunContent::Text(text),
+                        }));
+                    }
+                }
+                b"instrText" => {
+                    in_instr = false;
+                    out.push(RunToken::FldInstr(std::mem::take(&mut text_acc)));
+                }
+                b"AlternateContent" => {
+                    alt_choice_produced = false;
+                }
+                b"r" => break,
+                _ => {}
+            },
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    out
+}
+
+fn parse_border_edge(e: &BytesStart<'_>) -> BorderEdge {
+    let spec = parse_border_spec(e);
+    let space_pt = attr_i32(e, b"space")
+        .map(|s| f64::from(s.max(0)))
+        .unwrap_or(0.0);
+    BorderEdge {
+        style: spec.style,
+        width_pt: spec.width_pt,
+        space_pt,
+        color: spec.color,
+        explicit: spec.explicit,
+    }
+}
+
+fn parse_border_spec(e: &BytesStart<'_>) -> BorderSpec {
+    let val = attr_str(e, b"val").unwrap_or_else(|| "single".to_string());
+    let style = match val.as_str() {
+        "none" | "nil" => BorderStyle::None,
+        "double" | "triple" | "thinThickSmallGap" | "thickThinSmallGap" => BorderStyle::Double,
+        "dashed" | "dashSmallGap" | "dotDash" | "dotDotDash" | "dashDotStroked" => {
+            BorderStyle::Dashed
+        }
+        "dotted" => BorderStyle::Dotted,
+        "thick" => BorderStyle::Thick,
+        _ => BorderStyle::Single,
+    };
+    let width_pt = if style == BorderStyle::None {
+        0.0
+    } else {
+        attr_i32(e, b"sz")
+            .map(|sz| (f64::from(sz) / 8.0).max(0.25))
+            .unwrap_or(0.5)
+    };
+    let color = attr_str(e, b"color").filter(|c| !c.eq_ignore_ascii_case("auto"));
+    BorderSpec {
+        style,
+        width_pt,
+        color,
+        explicit: true,
+    }
+}
+
+fn parse_table_width(e: &BytesStart<'_>) -> TableWidth {
+    let w = attr_i32(e, b"w").unwrap_or(0);
+    match attr_str(e, b"type").as_deref() {
+        Some("dxa") => TableWidth::Dxa(w),
+        Some("pct") => TableWidth::Pct(w),
+        _ => TableWidth::Auto,
+    }
+}
+
+fn parse_table(r: &mut Reader<&[u8]>) -> Table {
+    let mut tbl = Table {
+        cell_mar_left: 108,
+        cell_mar_right: 108,
+        border_pt: 0.5,
+        ..Table::default()
+    };
+    let mut buf = Vec::new();
+    let mut in_cell_mar = false;
+    let mut in_tbl_borders = false;
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"tblCellMar" => in_cell_mar = true,
+                b"tblBorders" => in_tbl_borders = true,
+                b"tr" => tbl.rows.push(parse_table_row(r)),
+                b"top" if in_tbl_borders => tbl.borders.top = Some(parse_border_spec(e)),
+                b"bottom" if in_tbl_borders => tbl.borders.bottom = Some(parse_border_spec(e)),
+                b"left" | b"start" if in_tbl_borders => {
+                    tbl.borders.left = Some(parse_border_spec(e));
+                }
+                b"right" | b"end" if in_tbl_borders => {
+                    tbl.borders.right = Some(parse_border_spec(e));
+                }
+                b"insideH" if in_tbl_borders => tbl.borders.inside_h = Some(parse_border_spec(e)),
+                b"insideV" if in_tbl_borders => tbl.borders.inside_v = Some(parse_border_spec(e)),
+                _ => {}
+            },
+            Event::Empty(ref e) => match local_name(e.name().as_ref()) {
+                b"tblW" => tbl.width = parse_table_width(e),
+                b"tblLayout" => tbl.fixed_layout = attr_str(e, b"type").as_deref() == Some("fixed"),
+                b"gridCol" => {
+                    if let Some(w) = attr_i32(e, b"w") {
+                        tbl.grid_cols_twips.push(w);
+                    }
+                }
+                b"shd" if !in_cell_mar && !in_tbl_borders => {
+                    if let Some(fill) = attr_str(e, b"fill")
+                        && !fill.eq_ignore_ascii_case("auto")
+                    {
+                        tbl.shading_fill = Some(fill);
+                    }
+                }
+                b"top" if in_cell_mar => tbl.cell_mar_top = attr_i32(e, b"w").unwrap_or(0),
+                b"bottom" if in_cell_mar => tbl.cell_mar_bottom = attr_i32(e, b"w").unwrap_or(0),
+                b"left" if in_cell_mar => tbl.cell_mar_left = attr_i32(e, b"w").unwrap_or(108),
+                b"right" if in_cell_mar => tbl.cell_mar_right = attr_i32(e, b"w").unwrap_or(108),
+                b"top" if in_tbl_borders => tbl.borders.top = Some(parse_border_spec(e)),
+                b"bottom" if in_tbl_borders => tbl.borders.bottom = Some(parse_border_spec(e)),
+                b"left" | b"start" if in_tbl_borders => {
+                    tbl.borders.left = Some(parse_border_spec(e));
+                }
+                b"right" | b"end" if in_tbl_borders => {
+                    tbl.borders.right = Some(parse_border_spec(e));
+                }
+                b"insideH" if in_tbl_borders => tbl.borders.inside_h = Some(parse_border_spec(e)),
+                b"insideV" if in_tbl_borders => tbl.borders.inside_v = Some(parse_border_spec(e)),
+                _ => {}
+            },
+            Event::End(ref e) => match local_name(e.name().as_ref()) {
+                b"tblCellMar" => in_cell_mar = false,
+                b"tblBorders" => in_tbl_borders = false,
+                b"tbl" => break,
+                _ => {}
+            },
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    tbl
+}
+
+fn parse_table_row(r: &mut Reader<&[u8]>) -> TableRow {
+    let mut row = TableRow::default();
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) if local_name(e.name().as_ref()) == b"tc" => {
+                row.cells.push(parse_table_cell(r));
+            }
+            Event::Empty(ref e) => match local_name(e.name().as_ref()) {
+                b"trHeight" => {
+                    row.height_twips = attr_i32(e, b"val");
+                    row.height_rule = match attr_str(e, b"hRule").as_deref() {
+                        Some("exact") => LineSpacingRule::Exact,
+                        Some("atLeast") => LineSpacingRule::AtLeast,
+                        Some("auto") => LineSpacingRule::Auto,
+                        _ if row.height_twips.is_some_and(|v| v > 0) => LineSpacingRule::AtLeast,
+                        _ => LineSpacingRule::Auto,
+                    };
+                }
+                b"cantSplit" => row.cant_split = true,
+                b"tblHeader" => row.is_header = true,
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"tr" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    row
+}
+
+fn parse_table_cell(r: &mut Reader<&[u8]>) -> TableCell {
+    let mut cell = TableCell {
+        grid_span: 1,
+        ..TableCell::default()
+    };
+    let mut buf = Vec::new();
+    let mut in_tc_borders = false;
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"tcBorders" => in_tc_borders = true,
+                b"p" => cell.blocks.push(Block::Paragraph(parse_paragraph(r).0)),
+                b"tbl" => cell.blocks.push(Block::Table(parse_table(r))),
+                b"sdtPr" | b"sdtEndPr" | b"smartTagPr" => {
+                    let tag = local_name(e.name().as_ref()).to_vec();
+                    skip_element(r, &tag);
+                }
+                b"top" if in_tc_borders => cell.borders.top = Some(parse_border_spec(e)),
+                b"bottom" if in_tc_borders => cell.borders.bottom = Some(parse_border_spec(e)),
+                b"left" | b"start" if in_tc_borders => {
+                    cell.borders.left = Some(parse_border_spec(e));
+                }
+                b"right" | b"end" if in_tc_borders => {
+                    cell.borders.right = Some(parse_border_spec(e));
+                }
+                b"tl2br" if in_tc_borders => cell.borders.tl2br = Some(parse_border_spec(e)),
+                b"tr2bl" if in_tc_borders => cell.borders.tr2bl = Some(parse_border_spec(e)),
+                _ => {}
+            },
+            Event::Empty(ref e) => match local_name(e.name().as_ref()) {
+                b"p" => cell.blocks.push(Block::Paragraph(Paragraph::default())),
+                b"tcW" => cell.width = parse_table_width(e),
+                b"gridSpan" => cell.grid_span = attr_i32(e, b"val").unwrap_or(1).max(1) as usize,
+                b"vMerge" => {
+                    cell.vmerge = match attr_str(e, b"val").as_deref() {
+                        Some("restart") => VMerge::Restart,
+                        _ => VMerge::Continue,
+                    };
+                }
+                b"shd" if !in_tc_borders => {
+                    if let Some(fill) = attr_str(e, b"fill")
+                        && !fill.eq_ignore_ascii_case("auto")
+                    {
+                        cell.shading_fill = Some(fill);
+                    }
+                }
+                b"top" if in_tc_borders => cell.borders.top = Some(parse_border_spec(e)),
+                b"bottom" if in_tc_borders => cell.borders.bottom = Some(parse_border_spec(e)),
+                b"left" | b"start" if in_tc_borders => {
+                    cell.borders.left = Some(parse_border_spec(e));
+                }
+                b"right" | b"end" if in_tc_borders => {
+                    cell.borders.right = Some(parse_border_spec(e));
+                }
+                b"tl2br" if in_tc_borders => cell.borders.tl2br = Some(parse_border_spec(e)),
+                b"tr2bl" if in_tc_borders => cell.borders.tr2bl = Some(parse_border_spec(e)),
+                _ => {}
+            },
+            Event::End(ref e) => match local_name(e.name().as_ref()) {
+                b"tcBorders" => in_tc_borders = false,
+                b"tc" => break,
+                _ => {}
+            },
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    cell
+}
+
+fn parse_omath_container(r: &mut Reader<&[u8]>, end_tag: &[u8]) -> Option<OmmlNode> {
+    let mut out = None;
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) if local_name(e.name().as_ref()) == b"oMath" => {
+                out = Some(parse_omml_children(r, b"oMath"));
+            }
+            Event::End(ref e) if local_name(e.name().as_ref()) == end_tag => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    out
+}
+
+fn parse_omml_children(r: &mut Reader<&[u8]>, end_tag: &[u8]) -> OmmlNode {
+    let mut nodes = Vec::new();
+    let mut buf = Vec::new();
+    let mut in_mt = false;
+    let mut acc = String::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"t" => {
+                    in_mt = true;
+                    acc.clear();
+                }
+                b"f" => nodes.push(parse_omml_frac(r)),
+                b"rad" => nodes.push(parse_omml_rad(r)),
+                b"sSup" => nodes.push(parse_omml_sup(r)),
+                b"sSub" => nodes.push(parse_omml_sub(r)),
+                b"nary" => nodes.push(parse_omml_nary(r)),
+                b"d" => nodes.push(parse_omml_delim(r)),
+                b"m" => nodes.push(parse_omml_matrix(r)),
+                b"eqArr" => nodes.push(parse_omml_eq_arr(r)),
+                _ => {}
+            },
+            Event::Text(ref t) if in_mt => {
+                if let Ok(s) = t.xml_content() {
+                    acc.push_str(&s);
+                }
+            }
+            Event::GeneralRef(ref g) if in_mt => {
+                acc.push_str(&decode_general_ref(g));
+            }
+            Event::End(ref e) => {
+                let qn = e.name();
+                let ln = local_name(qn.as_ref());
+                if ln == b"t" {
+                    in_mt = false;
+                    if !acc.is_empty() {
+                        nodes.push(OmmlNode::Run(std::mem::take(&mut acc)));
+                    }
+                } else if ln == end_tag {
+                    break;
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    if nodes.len() == 1 {
+        nodes.remove(0)
+    } else {
+        OmmlNode::Row(nodes)
+    }
+}
+
+fn parse_omml_frac(r: &mut Reader<&[u8]>) -> OmmlNode {
+    let mut num = OmmlNode::Row(Vec::new());
+    let mut den = OmmlNode::Row(Vec::new());
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"num" => num = parse_omml_children(r, b"num"),
+                b"den" => den = parse_omml_children(r, b"den"),
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"f" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    OmmlNode::Frac {
+        num: Box::new(num),
+        den: Box::new(den),
+    }
+}
+
+fn parse_omml_rad(r: &mut Reader<&[u8]>) -> OmmlNode {
+    let mut deg = None;
+    let mut base = OmmlNode::Row(Vec::new());
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"deg" => deg = Some(Box::new(parse_omml_children(r, b"deg"))),
+                b"e" => base = parse_omml_children(r, b"e"),
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"rad" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    OmmlNode::Rad {
+        deg,
+        base: Box::new(base),
+    }
+}
+
+fn parse_omml_sup(r: &mut Reader<&[u8]>) -> OmmlNode {
+    let mut base = OmmlNode::Row(Vec::new());
+    let mut sup = OmmlNode::Row(Vec::new());
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"e" => base = parse_omml_children(r, b"e"),
+                b"sup" => sup = parse_omml_children(r, b"sup"),
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"sSup" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    OmmlNode::Sup {
+        base: Box::new(base),
+        sup: Box::new(sup),
+    }
+}
+
+fn parse_omml_sub(r: &mut Reader<&[u8]>) -> OmmlNode {
+    let mut base = OmmlNode::Row(Vec::new());
+    let mut sub = OmmlNode::Row(Vec::new());
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"e" => base = parse_omml_children(r, b"e"),
+                b"sub" => sub = parse_omml_children(r, b"sub"),
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"sSub" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    OmmlNode::Sub {
+        base: Box::new(base),
+        sub: Box::new(sub),
+    }
+}
+
+fn parse_omml_nary(r: &mut Reader<&[u8]>) -> OmmlNode {
+    let mut op = "∫".to_string();
+    let mut sub = None;
+    let mut sup = None;
+    let mut base = OmmlNode::Row(Vec::new());
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Empty(ref e) if local_name(e.name().as_ref()) == b"chr" => {
+                if let Some(v) = attr_str(e, b"val") {
+                    op = v;
+                }
+            }
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"sub" => sub = Some(Box::new(parse_omml_children(r, b"sub"))),
+                b"sup" => sup = Some(Box::new(parse_omml_children(r, b"sup"))),
+                b"e" => base = parse_omml_children(r, b"e"),
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"nary" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    OmmlNode::Nary {
+        op,
+        sub,
+        sup,
+        base: Box::new(base),
+    }
+}
+
+fn parse_omml_delim(r: &mut Reader<&[u8]>) -> OmmlNode {
+    let mut beg = "(".to_string();
+    let mut end = ")".to_string();
+    let mut inner = OmmlNode::Row(Vec::new());
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Empty(ref e) => match local_name(e.name().as_ref()) {
+                b"begChr" => beg = attr_str(e, b"val").unwrap_or_else(|| "(".to_string()),
+                b"endChr" => end = attr_str(e, b"val").unwrap_or_else(|| ")".to_string()),
+                _ => {}
+            },
+            Event::Start(ref e) if local_name(e.name().as_ref()) == b"e" => {
+                inner = parse_omml_children(r, b"e");
+            }
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"d" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    OmmlNode::Delim {
+        beg,
+        end,
+        inner: Box::new(inner),
+    }
+}
+
+fn parse_math_col_align(val: &str) -> MathColAlign {
+    match val {
+        "left" => MathColAlign::Left,
+        "right" => MathColAlign::Right,
+        _ => MathColAlign::Center,
+    }
+}
+
+fn parse_omml_matrix(r: &mut Reader<&[u8]>) -> OmmlNode {
+    let mut rows = Vec::new();
+    let mut cur_row = Vec::new();
+    let mut col_aligns = Vec::new();
+    let mut in_mc_pr = false;
+    let mut cur_mc_count: usize = 1;
+    let mut cur_mc_align = MathColAlign::Center;
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"mcPr" => {
+                    in_mc_pr = true;
+                    cur_mc_count = 1;
+                    cur_mc_align = MathColAlign::Center;
+                }
+                b"count" if in_mc_pr => {
+                    if let Some(v) = attr_str(e, b"val").and_then(|s| s.parse::<usize>().ok()) {
+                        cur_mc_count = v.clamp(1, 64);
+                    }
+                }
+                b"mcJc" if in_mc_pr => {
+                    if let Some(v) = attr_str(e, b"val") {
+                        cur_mc_align = parse_math_col_align(&v);
+                    }
+                }
+                b"mr" => cur_row.clear(),
+                b"e" => cur_row.push(parse_omml_children(r, b"e")),
+                _ => {}
+            },
+            Event::Empty(ref e) if in_mc_pr => match local_name(e.name().as_ref()) {
+                b"count" => {
+                    if let Some(v) = attr_str(e, b"val").and_then(|s| s.parse::<usize>().ok()) {
+                        cur_mc_count = v.clamp(1, 64);
+                    }
+                }
+                b"mcJc" => {
+                    if let Some(v) = attr_str(e, b"val") {
+                        cur_mc_align = parse_math_col_align(&v);
+                    }
+                }
+                _ => {}
+            },
+            Event::End(ref e) => match local_name(e.name().as_ref()) {
+                b"mcPr" => {
+                    in_mc_pr = false;
+                    for _ in 0..cur_mc_count {
+                        col_aligns.push(cur_mc_align);
+                    }
+                }
+                b"mr" => rows.push(std::mem::take(&mut cur_row)),
+                b"m" => break,
+                _ => {}
+            },
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    OmmlNode::Matrix { rows, col_aligns }
+}
+
+fn parse_omml_eq_arr(r: &mut Reader<&[u8]>) -> OmmlNode {
+    let mut rows = Vec::new();
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) if local_name(e.name().as_ref()) == b"e" => {
+                rows.push(vec![parse_omml_children(r, b"e")]);
+            }
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"eqArr" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    OmmlNode::Matrix {
+        rows,
+        col_aligns: vec![MathColAlign::Left],
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    fn build_docx_zip(parts: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut cursor);
+            let opts = SimpleFileOptions::default();
+            for (name, data) in parts {
+                zw.start_file(*name, opts).expect("start file");
+                zw.write_all(data).expect("write data");
+            }
+            zw.finish().expect("finish zip");
+        }
+        cursor.into_inner()
+    }
+
+    #[test]
+    fn parse_fields_bookmarks_and_core_props() {
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:bookmarkStart w:id="0" w:name="sec_intro"/>
+      <w:r><w:t>Introduction</w:t></w:r>
+      <w:bookmarkEnd w:id="0"/>
+    </w:p>
+    <w:p>
+      <w:fldSimple w:instr=" TITLE "><w:r><w:t>CachedTitle</w:t></w:r></w:fldSimple>
+      <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+      <w:r><w:instrText> SEQ Figure </w:instrText></w:r>
+      <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+      <w:r><w:t>1</w:t></w:r>
+      <w:r><w:fldChar w:fldCharType="end"/></w:r>
+    </w:p>
+  </w:body>
+</w:document>"#;
+
+        let core_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
+                   xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <dc:title>Quarterly Report</dc:title>
+  <dc:creator>Alice Zhang</dc:creator>
+</cp:coreProperties>"#;
+
+        let bytes = build_docx_zip(&[
+            ("word/document.xml", doc_xml.as_bytes()),
+            ("docProps/core.xml", core_xml.as_bytes()),
+        ]);
+        let doc = parse_docx_bytes(&bytes).expect("parse docx");
+        assert_eq!(doc.core_props.title.as_deref(), Some("Quarterly Report"));
+        assert_eq!(doc.core_props.creator.as_deref(), Some("Alice Zhang"));
+
+        let blocks = &doc.sections[0].blocks;
+        assert_eq!(blocks.len(), 2);
+        let Block::Paragraph(p0) = &blocks[0] else {
+            panic!("expected paragraph");
+        };
+        assert_eq!(p0.bookmarks, vec!["sec_intro".to_string()]);
+
+        let Block::Paragraph(p1) = &blocks[1] else {
+            panic!("expected paragraph");
+        };
+        let fields: Vec<(&str, &str)> = p1
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                ParaItem::Run(Run {
+                    content:
+                        RunContent::Field {
+                            instruction,
+                            cached_text,
+                        },
+                    ..
+                }) => Some((instruction.as_str(), cached_text.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(fields, vec![("TITLE", "CachedTitle"), ("SEQ Figure", "1")]);
+    }
+
+    #[test]
+    fn parse_vml_pict_drawingml_textbox_and_wrap_tight_polygon() {
+        let doc_xml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:v="urn:schemas-microsoft-com:vml"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+            xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+            xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"
+            xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+  <w:body>
+    <w:p>
+      <w:r>
+        <w:pict>
+          <v:roundrect style="position:absolute;margin-left:10pt;margin-top:20pt;width:120pt;height:60pt"
+                       fillcolor="#FFEB3B" strokecolor="#1565C0" strokeweight="1.5pt">
+            <v:textbox>
+              <w:txbxContent>
+                <w:p><w:r><w:t>VML TextBox</w:t></w:r></w:p>
+              </w:txbxContent>
+            </v:textbox>
+          </v:roundrect>
+        </w:pict>
+      </w:r>
+      <w:r>
+        <w:drawing>
+          <wp:anchor distT="0" distB="0" distL="0" distR="0" behindDoc="0">
+            <wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH>
+            <wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>
+            <wp:extent cx="1270000" cy="1270000"/>
+            <wp:wrapTight wrapText="bothSides">
+              <wp:wrapPolygon edited="0">
+                <wp:start x="10800" y="0"/>
+                <wp:lineTo x="21600" y="10800"/>
+                <wp:lineTo x="10800" y="21600"/>
+                <wp:lineTo x="0" y="10800"/>
+              </wp:wrapPolygon>
+            </wp:wrapTight>
+            <a:graphic><a:graphicData>
+              <pic:pic><pic:blipFill><a:blip r:embed="rIdImg1"/></pic:blipFill></pic:pic>
+            </a:graphicData></a:graphic>
+          </wp:anchor>
+        </w:drawing>
+      </w:r>
+      <w:r>
+        <w:drawing>
+          <wp:inline>
+            <wp:extent cx="1905000" cy="635000"/>
+            <a:graphic><a:graphicData>
+              <wps:wsp>
+                <wps:spPr>
+                  <a:prstGeom prst="rect"/>
+                  <a:solidFill><a:srgbClr val="E8F5E9"/></a:solidFill>
+                  <a:ln w="12700"><a:solidFill><a:srgbClr val="2E7D32"/></a:solidFill></a:ln>
+                </wps:spPr>
+                <wps:txbx><w:txbxContent><w:p><w:r><w:t>DML Box</w:t></w:r></w:p></w:txbxContent></wps:txbx>
+              </wps:wsp>
+            </a:graphicData></a:graphic>
+          </wp:inline>
+        </w:drawing>
+      </w:r>
+    </w:p>
+  </w:body>
+</w:document>"##;
+
+        let bytes = build_docx_zip(&[("word/document.xml", doc_xml.as_bytes())]);
+        let doc = parse_docx_bytes(&bytes).expect("parse docx");
+        let Block::Paragraph(p) = &doc.sections[0].blocks[0] else {
+            panic!("expected para");
+        };
+        let shapes: Vec<&DocxShape> = p
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                ParaItem::Run(Run {
+                    content: RunContent::Shape(s),
+                    ..
+                }) => Some(s.as_ref()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shapes.len(), 3);
+
+        // 1. VML roundrect + textbox
+        assert_eq!(shapes[0].kind, ShapeKind::RoundRect);
+        assert!(!shapes[0].inline);
+        assert!((shapes[0].width_pt - 120.0).abs() < 0.01);
+        assert!((shapes[0].height_pt - 60.0).abs() < 0.01);
+        assert_eq!(shapes[0].fill_color.as_deref(), Some("#FFEB3B"));
+        assert_eq!(shapes[0].textbox_blocks.len(), 1);
+
+        // 2. DrawingML image with wrapTight polygon
+        assert_eq!(shapes[1].wrap, WrapMode::Tight);
+        assert_eq!(shapes[1].wrap_polygon.len(), 4);
+        assert_eq!(shapes[1].rid.as_deref(), Some("rIdImg1"));
+
+        // 3. DrawingML inline textbox
+        assert!(shapes[2].inline);
+        assert_eq!(shapes[2].fill_color.as_deref(), Some("E8F5E9"));
+        assert_eq!(shapes[2].stroke_color.as_deref(), Some("2E7D32"));
+        assert_eq!(shapes[2].textbox_blocks.len(), 1);
+    }
+
+    #[test]
+    fn parse_nested_table_diagonal_borders_endnotes_revisions_comments() {
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:tbl>
+      <w:tblPr>
+        <w:tblBorders>
+          <w:top w:val="single" w:sz="4" w:color="000000"/>
+          <w:insideH w:val="dashed" w:sz="6" w:color="336699"/>
+        </w:tblBorders>
+      </w:tblPr>
+      <w:tr>
+        <w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>
+        <w:tc>
+          <w:tcPr>
+            <w:shd w:val="clear" w:fill="FFF2CC"/>
+            <w:tcBorders>
+              <w:tl2br w:val="single" w:sz="8" w:color="C00000"/>
+              <w:tr2bl w:val="double" w:sz="6" w:color="1F4E79"/>
+            </w:tcBorders>
+          </w:tcPr>
+          <w:p><w:r><w:t>DiagHeader</w:t></w:r></w:p>
+          <w:tbl>
+            <w:tr><w:tc><w:p><w:r><w:t>InnerCell</w:t></w:r></w:p></w:tc></w:tr>
+          </w:tbl>
+        </w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:p>
+      <w:commentRangeStart w:id="7"/>
+      <w:r><w:t>Base </w:t></w:r>
+      <w:ins w:author="Bob" w:date="2026-01-02"><w:r><w:t>Added</w:t></w:r></w:ins>
+      <w:del w:author="Bob" w:date="2026-01-02"><w:r><w:delText>Removed</w:delText></w:r></w:del>
+      <w:commentRangeEnd w:id="7"/>
+      <w:r><w:endnoteReference w:id="1"/></w:r>
+    </w:p>
+  </w:body>
+</w:document>"#;
+
+        let endnotes_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:endnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:endnote w:id="1"><w:p><w:r><w:t>Endnote reference body.</w:t></w:r></w:p></w:endnote>
+</w:endnotes>"#;
+
+        let comments_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:comment w:id="7" w:author="Reviewer" w:initials="RV" w:date="2026-01-03T10:00:00Z">
+    <w:p><w:r><w:t>Please verify numbers.</w:t></w:r></w:p>
+  </w:comment>
+</w:comments>"#;
+
+        let bytes = build_docx_zip(&[
+            ("word/document.xml", doc_xml.as_bytes()),
+            ("word/endnotes.xml", endnotes_xml.as_bytes()),
+            ("word/comments.xml", comments_xml.as_bytes()),
+        ]);
+        let doc = parse_docx_bytes(&bytes).expect("parse docx");
+        assert!(doc.endnotes.contains_key(&1));
+        assert_eq!(doc.comments[&7].author, "Reviewer");
+
+        let Block::Table(tbl) = &doc.sections[0].blocks[0] else {
+            panic!("expected table");
+        };
+        assert!(tbl.rows[0].is_header);
+        assert!(tbl.rows[0].cant_split);
+        let c0 = &tbl.rows[0].cells[0];
+        assert_eq!(c0.shading_fill.as_deref(), Some("FFF2CC"));
+        assert!(c0.borders.tl2br.is_some());
+        assert!(c0.borders.tr2bl.is_some());
+        assert!(matches!(c0.blocks[1], Block::Table(_)));
+
+        let Block::Paragraph(p1) = &doc.sections[0].blocks[1] else {
+            panic!("expected paragraph");
+        };
+        assert!(p1.items.iter().any(|i| matches!(
+            i,
+            ParaItem::Run(Run {
+                content: RunContent::Revision {
+                    kind: RevisionKind::Insert,
+                    text,
+                    ..
+                },
+                ..
+            }) if text == "Added"
+        )));
+        assert!(p1.items.iter().any(|i| matches!(
+            i,
+            ParaItem::Run(Run {
+                content: RunContent::Revision {
+                    kind: RevisionKind::Delete,
+                    text,
+                    ..
+                },
+                ..
+            }) if text == "Removed"
+        )));
+        assert!(p1.items.iter().any(|i| matches!(
+            i,
+            ParaItem::Run(Run {
+                content: RunContent::EndnoteRef(1),
+                ..
+            })
+        )));
+    }
+
+    #[test]
+    fn parse_general_ref_entities_in_docx_text_and_core_props() {
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>R&amp;D &lt;2026&gt; &quot;OK&quot; &apos;s &#x2022; &#169;</w:t></w:r></w:p>
+  </w:body>
+</w:document>"#;
+        let core_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
+                   xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <dc:title>Q1 &amp; Q2 Report</dc:title>
+</cp:coreProperties>"#;
+        let bytes = build_docx_zip(&[
+            ("word/document.xml", doc_xml.as_bytes()),
+            ("docProps/core.xml", core_xml.as_bytes()),
+        ]);
+        let doc = parse_docx_bytes(&bytes).expect("parse docx entities");
+        assert_eq!(doc.core_props.title.as_deref(), Some("Q1 & Q2 Report"));
+        let Block::Paragraph(p) = &doc.sections[0].blocks[0] else {
+            panic!("expected paragraph");
+        };
+        let txt: String = p
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                ParaItem::Run(Run {
+                    content: RunContent::Text(s),
+                    ..
+                }) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(txt, "R&D <2026> \"OK\" 's \u{2022} \u{00A9}");
+    }
+
+    #[test]
+    fn parse_character_spacing_control_and_xml_space_trimming() {
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:r><w:t> Trimmed </w:t></w:r>
+      <w:r><w:t xml:space="preserve"> Kept </w:t></w:r>
+    </w:p>
+  </w:body>
+</w:document>"#;
+        let settings_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:characterSpacingControl w:val="compressPunctuation"/>
+</w:settings>"#;
+        let bytes = build_docx_zip(&[
+            ("word/document.xml", doc_xml.as_bytes()),
+            ("word/settings.xml", settings_xml.as_bytes()),
+        ]);
+        let doc = parse_docx_bytes(&bytes).expect("parse docx settings");
+        assert_eq!(character_spacing_control(&doc), Some("compressPunctuation"));
+        let Block::Paragraph(p) = &doc.sections[0].blocks[0] else {
+            panic!("expected paragraph");
+        };
+        let parts: Vec<&str> = p
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                ParaItem::Run(Run {
+                    content: RunContent::Text(s),
+                    ..
+                }) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(parts, vec!["Trimmed", " Kept "]);
+    }
+
+    #[test]
+    fn parse_hyperlink_sdt_smarttag_pbdr_shd_pgborders_and_ruby() {
+        let styles_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:styleId="CalloutBox">
+    <w:pPr>
+      <w:pBdr>
+        <w:left w:val="single" w:sz="24" w:space="8" w:color="4F81BD"/>
+      </w:pBdr>
+      <w:shd w:val="clear" w:color="auto" w:fill="EAF2FA"/>
+    </w:pPr>
+  </w:style>
+</w:styles>"#;
+
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p>
+      <w:pPr>
+        <w:pStyle w:val="CalloutBox"/>
+        <w:pBdr>
+          <w:bottom w:val="single" w:sz="24" w:space="6" w:color="FF0000"/>
+        </w:pBdr>
+      </w:pPr>
+      <w:r><w:t xml:space="preserve">Visit </w:t></w:r>
+      <w:hyperlink r:id="rId1">
+        <w:r>
+          <w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr>
+          <w:t>https://example.com</w:t>
+        </w:r>
+      </w:hyperlink>
+      <w:sdt>
+        <w:sdtPr><w:alias w:val="FieldAlias"/><w:rPr><w:b/></w:rPr></w:sdtPr>
+        <w:sdtContent>
+          <w:r><w:t xml:space="preserve"> SDTText</w:t></w:r>
+        </w:sdtContent>
+      </w:sdt>
+      <w:smartTag w:element="date">
+        <w:smartTagPr><w:attr w:name="k" w:val="v"/></w:smartTagPr>
+        <w:r><w:t xml:space="preserve"> 2026</w:t></w:r>
+      </w:smartTag>
+    </w:p>
+    <w:sdt>
+      <w:sdtPr><w:alias w:val="BlockControl"/></w:sdtPr>
+      <w:sdtContent>
+        <w:p>
+          <w:r><w:t>前缀</w:t></w:r>
+          <w:ruby>
+            <w:rubyPr>
+              <w:rubyAlign w:val="distributeSpace"/>
+              <w:hps w:val="12"/>
+              <w:hpsRaise w:val="22"/>
+              <w:hpsBaseText w:val="24"/>
+            </w:rubyPr>
+            <w:rt><w:r><w:rPr><w:rFonts w:ascii="Arial"/><w:sz w:val="12"/></w:rPr><w:t>hé tóng</w:t></w:r></w:rt>
+            <w:rubyBase><w:r><w:rPr><w:rFonts w:eastAsia="宋体"/><w:sz w:val="24"/></w:rPr><w:t>合同</w:t></w:r></w:rubyBase>
+          </w:ruby>
+          <w:r><w:t>后缀</w:t></w:r>
+        </w:p>
+      </w:sdtContent>
+    </w:sdt>
+    <w:tbl>
+      <w:tr>
+        <w:trPr><w:trHeight w:val="720"/></w:trPr>
+        <w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:sectPr>
+      <w:pgSz w:w="11906" w:h="16838"/>
+      <w:pgBorders w:offsetFrom="page">
+        <w:top w:val="double" w:sz="12" w:space="24" w:color="1F497D"/>
+        <w:left w:val="double" w:sz="12" w:space="24" w:color="1F497D"/>
+        <w:bottom w:val="double" w:sz="12" w:space="24" w:color="1F497D"/>
+        <w:right w:val="double" w:sz="12" w:space="24" w:color="1F497D"/>
+      </w:pgBorders>
+    </w:sectPr>
+  </w:body>
+</w:document>"#;
+
+        let bytes = build_docx_zip(&[
+            ("word/styles.xml", styles_xml.as_bytes()),
+            ("word/document.xml", doc_xml.as_bytes()),
+        ]);
+        let doc = parse_docx_bytes(&bytes).expect("parse docx");
+        let sec = &doc.sections[0];
+
+        // 1. Page borders parsed with offsetFrom="page", double style, space=24, sz=12 (1.5pt)
+        let pg_bdr = sec
+            .props
+            .page_borders
+            .as_ref()
+            .expect("expected page_borders");
+        assert_eq!(pg_bdr.offset_from, PageBorderOffsetFrom::Page);
+        let top = pg_bdr.top.as_ref().expect("top page border");
+        assert_eq!(top.style, BorderStyle::Double);
+        assert!((top.width_pt - 1.5).abs() < 1e-6);
+        assert!((top.space_pt - 24.0).abs() < 1e-6);
+        assert_eq!(top.color.as_deref(), Some("1F497D"));
+
+        // 2. Paragraph 0: hyperlink + sdt + smartTag runs preserved, style-inherited pBdr + shd merged
+        let Block::Paragraph(p0) = &sec.blocks[0] else {
+            panic!("expected paragraph 0");
+        };
+        let resolved_p0 = resolve_paragraph_props(&doc, &p0.ppr);
+        assert_eq!(resolved_p0.shading_fill.as_deref(), Some("EAF2FA"));
+        let left_b = resolved_p0.borders.left.as_ref().expect("inherited left");
+        assert!((left_b.width_pt - 3.0).abs() < 1e-6);
+        assert!((left_b.space_pt - 8.0).abs() < 1e-6);
+        assert_eq!(left_b.color.as_deref(), Some("4F81BD"));
+        let bot_b = resolved_p0.borders.bottom.as_ref().expect("direct bottom");
+        assert!((bot_b.width_pt - 3.0).abs() < 1e-6);
+        assert!((bot_b.space_pt - 6.0).abs() < 1e-6);
+        assert_eq!(bot_b.color.as_deref(), Some("FF0000"));
+
+        let texts0: Vec<&str> = p0
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                ParaItem::Run(Run {
+                    content: RunContent::Text(s),
+                    ..
+                }) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            texts0,
+            vec!["Visit ", "https://example.com", " SDTText", " 2026"]
+        );
+        // Hyperlink run preserved its color & underline
+        let ParaItem::Run(link_run) = &p0.items[1] else {
+            panic!("expected hyperlink run");
+        };
+        assert_eq!(link_run.rpr.color.as_deref(), Some("0563C1"));
+        assert_eq!(link_run.rpr.underline.as_deref(), Some("single"));
+
+        // 3. Block-level SDT paragraph + Ruby annotation (base in flow, rt in rubies)
+        let Block::Paragraph(p1) = &sec.blocks[1] else {
+            panic!("expected paragraph 1 inside block SDT");
+        };
+        let texts1: String = p1
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                ParaItem::Run(Run {
+                    content: RunContent::Text(s),
+                    ..
+                }) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts1, "前缀合同后缀");
+        assert_eq!(p1.rubies.len(), 1);
+        assert_eq!(p1.rubies[0].base_text, "合同");
+        assert_eq!(p1.rubies[0].ruby_text, "hé tóng");
+        assert_eq!(p1.rubies[0].hps_half_pt, 12);
+        assert_eq!(p1.rubies[0].hps_raise_half_pt, 22);
+        assert_eq!(p1.rubies[0].rt_font.as_deref(), Some("Arial"));
+
+        // 4. trHeight without hRule defaults to AtLeast when val > 0
+        let Block::Table(tbl) = &sec.blocks[2] else {
+            panic!("expected table");
+        };
+        assert_eq!(tbl.rows[0].height_twips, Some(720));
+        assert_eq!(tbl.rows[0].height_rule, LineSpacingRule::AtLeast);
+    }
+}

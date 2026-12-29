@@ -1,0 +1,89 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/model",
+  "crates/font",
+  "crates/shaping",
+  "crates/layout",
+  "crates/pagination",
+  "crates/table",
+  "crates/drawing",
+  "crates/math",
+  "crates/chart",
+  "crates/docx",
+  "crates/pptx",
+  "crates/xlsx",
+  "crates/legacy",
+  "crates/render",
+  "crates/wasm",
+  "crates/cli",
+  "crates/testing",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+description = "Pure-Rust, zero-AGPL Office document layout and rendering engine (DOCX, PPTX, XLSX, legacy Office, SVG/PNG/PDF & WebAssembly)"
+keywords = ["office", "docx", "pptx", "xlsx", "ooxml"]
+categories = ["rendering", "parsing", "text-processing", "wasm"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+
+[workspace.dependencies]
+# Core parsing, layout, shaping, rendering, and crypto dependencies (Zero-AGPL)
+aes = "0.8"
+base64 = "0.22"
+cbc = { version = "0.1", features = ["alloc"] }
+chardetng = "0.1"
+chrono = { version = "0.4", features = ["serde"] }
+csv = "1"
+ecb = "0.1"
+encoding_rs = "0.8"
+flate2 = "1"
+fontdb = "0.24"
+image = { version = "0.25", default-features = false, features = ["jpeg", "gif", "png", "bmp", "webp", "tiff"] }
+pdf-writer = "0.14"
+quick-xml = "0.38"
+rayon = "1.10"
+resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+rustybuzz = "0.20"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+sha2 = { version = "0.10", features = ["oid"] }
+thiserror = "2"
+tiny-skia = "0.11"
+ttf-parser = "0.25"
+unicode-bidi = "0.3"
+unicode-linebreak = "0.1"
+unicode-segmentation = "1"
+wasm-bindgen = "0.2"
+zip = { version = "4.6", default-features = false, features = ["deflate"] }
+
+# Internal workspace crates
+oxdoc-model = { path = "crates/model" }
+oxdoc-font = { path = "crates/font" }
+oxdoc-shaping = { path = "crates/shaping" }
+oxdoc-layout = { path = "crates/layout" }
+oxdoc-pagination = { path = "crates/pagination" }
+oxdoc-table = { path = "crates/table" }
+oxdoc-drawing = { path = "crates/drawing" }
+oxdoc-math = { path = "crates/math" }
+oxdoc-chart = { path = "crates/chart" }
+oxdoc-docx = { path = "crates/docx" }
+oxdoc-pptx = { path = "crates/pptx" }
+oxdoc-xlsx = { path = "crates/xlsx" }
+oxdoc-legacy = { path = "crates/legacy" }
+oxdoc-render = { path = "crates/render" }

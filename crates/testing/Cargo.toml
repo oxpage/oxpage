@@ -1,0 +1,23 @@
+[package]
+name = "oxdoc-testing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dev-dependencies]
+oxdoc-model.workspace = true
+oxdoc-docx.workspace = true
+oxdoc-pptx.workspace = true
+oxdoc-xlsx.workspace = true
+oxdoc-font.workspace = true
+oxdoc-drawing.workspace = true
+oxdoc-layout.workspace = true
+oxdoc-pagination.workspace = true
+oxdoc-render.workspace = true
+
+[lints]
+workspace = true

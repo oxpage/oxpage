@@ -1,0 +1,18 @@
+[package]
+name = "oxdoc-docx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+oxdoc-model.workspace = true
+quick-xml.workspace = true
+zip.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

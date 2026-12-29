@@ -1,0 +1,10 @@
+/target
+Cargo.lock
+*.png
+*.svg
+*.pdf
+.DS_Store
+.idea/
+.vscode/
+pkg/
+dist/
