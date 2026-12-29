@@ -2,12 +2,16 @@
 
 Pure-Rust, zero-AGPL Office document layout & rendering engine compiled to **WebAssembly** — render **DOCX, PPTX, XLSX, CSV/TSV, and legacy Office** files directly inside the browser or Node.js to **SVG, PNG, and vector PDF** with zero backend server.
 
-## Install / Build Locally
+- Live Playground & Docs: https://ooxdoc.github.io/oxdoc/
+- Source Repository: https://github.com/ooxdoc/oxdoc
+- License: `MIT OR Apache-2.0` (Zero AGPL)
+
+## Install
 
 ```bash
-# Build Rust -> WASM bindings and TypeScript dist/
-pnpm --dir packages/wasm install
-pnpm --dir packages/wasm build
+npm install @oxdoc/wasm
+# or
+pnpm add @oxdoc/wasm
 ```
 
 ## Quick Start
@@ -34,4 +38,12 @@ const pdfBytes = doc.exportPdf();
 
 // Free WASM memory when done
 doc.dispose();
+```
+
+## Build Locally from Source
+
+```bash
+pnpm --dir packages/wasm install
+pnpm --dir packages/wasm build
+pnpm --dir packages/wasm test
 ```

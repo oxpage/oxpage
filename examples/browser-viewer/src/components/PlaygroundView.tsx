@@ -1,6 +1,5 @@
 import { useRef, type ChangeEvent } from "react";
 import {
-  ArrowRight,
   ChevronLeft,
   ChevronRight,
   Code2,
@@ -24,7 +23,6 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   SHOWCASE_CATALOG,
-  getOrderedCatalog,
   getSnippetForFile,
   type SampleKind,
 } from "@/data/catalog";
@@ -64,7 +62,6 @@ export interface PlaygroundViewProps {
   isFullscreen: boolean;
   onToggleFullscreen: (el: HTMLElement | null) => void;
   onSelectFormat: (kind: SampleKind) => void;
-  onSelectSample: (sampleId: string) => void;
   onOpenLocalFile: (file: File) => void;
   onLoadFonts: (files: FileList) => void;
   onExportPng: () => void;
@@ -98,7 +95,6 @@ export function PlaygroundView({
   isFullscreen,
   onToggleFullscreen,
   onSelectFormat,
-  onSelectSample,
   onOpenLocalFile,
   onLoadFonts,
   onExportPng,
@@ -111,7 +107,6 @@ export function PlaygroundView({
   const fontInputRef = useRef<HTMLInputElement>(null);
 
   const activeEntry = SHOWCASE_CATALOG.find((item) => item.id === activeSampleId);
-  const orderedUniqueSamples = getOrderedCatalog(lang).filter((item) => item.initialPage === 0);
 
   const hasDoc = pageCount > 0 && !loadingMessage && !errorMessage;
   const isViewport = docKind === "xlsx" && sheetMode === "viewport";
@@ -319,7 +314,7 @@ export function PlaygroundView({
 
           {/* Tab A: Live WASM Canvas */}
           {activeTab === "preview" ? (
-            <div className="relative flex h-[clamp(540px,calc(100vh-250px),740px)] min-h-[500px] bg-[#f4f6fa]">
+            <div className="relative flex h-[clamp(620px,calc(100vh-215px),880px)] min-h-[580px] bg-[#f4f6fa]">
               {showThumbRail && (
                 <ScrollArea className="hidden w-[180px] shrink-0 border-r border-border bg-white lg:block">
                   <div className="flex flex-col gap-2.5 p-3">
@@ -348,7 +343,7 @@ export function PlaygroundView({
                 </ScrollArea>
               )}
 
-              <div className="relative flex min-w-0 flex-1 flex-col items-center overflow-auto px-7 pt-7 pb-20">
+              <div className="relative flex min-w-0 flex-1 flex-col items-center overflow-auto px-7 pt-7 pb-24">
                 {loadingMessage || errorMessage ? (
                   <div
                     className={cn(
@@ -360,7 +355,7 @@ export function PlaygroundView({
                   </div>
                 ) : (
                   <div
-                    className="stage-svg-host max-w-full origin-top overflow-hidden rounded-lg border border-slate-900/8 bg-white shadow-xl shadow-slate-900/10"
+                    className="stage-svg-host shrink-0 max-w-full origin-top rounded-lg border border-slate-900/8 bg-white shadow-xl shadow-slate-900/10"
                     style={{ transform: `scale(${zoom})` }}
                     dangerouslySetInnerHTML={{ __html: svgHtml }}
                   />
@@ -419,7 +414,7 @@ export function PlaygroundView({
               )}
             </div>
           ) : (
-            <div className="min-h-[500px] bg-[#fafbfd] p-7">
+            <div className="min-h-[580px] bg-[#fafbfd] p-7">
               <CodeCard
                 tabs={getSnippetForFile(activeFilename || `oxdoc-launch-deck-${lang}.pptx`, lang)}
                 lang={lang}
@@ -427,61 +422,6 @@ export function PlaygroundView({
               />
             </div>
           )}
-        </div>
-
-        {/* All 7 Generated Templates 1-Click Strip */}
-        <div className="mt-7">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-[15px] font-semibold tracking-tight text-foreground">{c.stripTitle}</h2>
-              <p className="mt-0.5 text-xs text-slate-500">{c.stripSubtitle}</p>
-            </div>
-            <Button variant="ghost" size="sm" onClick={onGoShowcase}>
-              <span>{c.stripViewAll}</span>
-              <ArrowRight />
-            </Button>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-            {orderedUniqueSamples.map((item) => {
-              const info = item[lang];
-              const isSelected = activeSampleId === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    onChangeTab("preview");
-                    onSelectSample(item.id);
-                  }}
-                  className={cn(
-                    "group flex cursor-pointer flex-col rounded-xl border bg-white p-3 text-left transition-all hover:-translate-y-0.5 hover:shadow-md hover:shadow-slate-900/5",
-                    isSelected
-                      ? "border-primary bg-[#fafcff] ring-2 ring-primary/14"
-                      : "border-border hover:border-slate-300",
-                  )}
-                >
-                  <div className="aspect-[16/10] w-full overflow-hidden rounded-lg border border-border bg-secondary">
-                    <img
-                      src={item.thumb}
-                      alt={info.title}
-                      loading="lazy"
-                      className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]"
-                    />
-                  </div>
-                  <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px]">
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-primary">
-                      <span className={cn("size-1.5 rounded-full", DOT_COLORS[item.kind])} />
-                      {info.catLabel}
-                    </span>
-                    <span className="font-mono text-slate-400">{item.pagesLabel[lang]}</span>
-                  </div>
-                  <div className="mt-1 line-clamp-1 text-[13px] font-semibold text-foreground">{info.title}</div>
-                  <div className="mt-0.5 truncate font-mono text-[11px] text-slate-400">{item.file}</div>
-                </button>
-              );
-            })}
-          </div>
         </div>
       </div>
     </section>

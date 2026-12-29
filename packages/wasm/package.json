@@ -3,8 +3,24 @@
   "version": "0.1.0",
   "description": "Pure-Rust, zero-AGPL Office document layout & rendering engine for WebAssembly (DOCX, PPTX, XLSX, CSV, legacy Office -> SVG/PNG/PDF)",
   "license": "MIT OR Apache-2.0",
+  "homepage": "https://ooxdoc.github.io/oxdoc/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ooxdoc/oxdoc.git",
+    "directory": "packages/wasm"
+  },
+  "bugs": {
+    "url": "https://github.com/ooxdoc/oxdoc/issues"
+  },
   "type": "module",
   "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",

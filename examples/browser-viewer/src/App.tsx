@@ -372,7 +372,6 @@ export function App() {
               isFullscreen={isFullscreen}
               onToggleFullscreen={handleToggleFullscreen}
               onSelectFormat={(kind: SampleKind) => void loadCatalogSample(getPrimarySampleIdForKind(kind, lang))}
-              onSelectSample={(id) => void loadCatalogSample(id)}
               onOpenLocalFile={(f) => void handleOpenLocalFile(f)}
               onLoadFonts={(fs) => void handleLoadFonts(fs)}
               onExportPng={handleExportPng}

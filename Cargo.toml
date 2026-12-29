@@ -27,6 +27,7 @@ edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/ooxdoc/oxdoc"
+homepage = "https://ooxdoc.github.io/oxdoc/"
 keywords = ["office", "docx", "pptx", "xlsx", "ooxml"]
 categories = ["rendering", "parsing", "text-processing", "wasm"]
 
@@ -74,21 +75,21 @@ wasm-bindgen = "0.2"
 zip = { version = "4.6", default-features = false, features = ["deflate"] }
 
 # Internal workspace crates
-oxdoc = { path = "crates/oxdoc" }
-oxdoc-model = { path = "crates/model" }
-oxdoc-font = { path = "crates/font" }
-oxdoc-shaping = { path = "crates/shaping" }
-oxdoc-layout = { path = "crates/layout" }
-oxdoc-pagination = { path = "crates/pagination" }
-oxdoc-table = { path = "crates/table" }
-oxdoc-drawing = { path = "crates/drawing" }
-oxdoc-math = { path = "crates/math" }
-oxdoc-chart = { path = "crates/chart" }
-oxdoc-docx = { path = "crates/docx" }
-oxdoc-pptx = { path = "crates/pptx" }
-oxdoc-xlsx = { path = "crates/xlsx" }
-oxdoc-legacy = { path = "crates/legacy" }
-oxdoc-render = { path = "crates/render" }
+oxdoc = { version = "0.1.0", path = "crates/oxdoc" }
+oxdoc-model = { version = "0.1.0", path = "crates/model" }
+oxdoc-font = { version = "0.1.0", path = "crates/font" }
+oxdoc-shaping = { version = "0.1.0", path = "crates/shaping" }
+oxdoc-layout = { version = "0.1.0", path = "crates/layout" }
+oxdoc-pagination = { version = "0.1.0", path = "crates/pagination" }
+oxdoc-table = { version = "0.1.0", path = "crates/table" }
+oxdoc-drawing = { version = "0.1.0", path = "crates/drawing" }
+oxdoc-math = { version = "0.1.0", path = "crates/math" }
+oxdoc-chart = { version = "0.1.0", path = "crates/chart" }
+oxdoc-docx = { version = "0.1.0", path = "crates/docx" }
+oxdoc-pptx = { version = "0.1.0", path = "crates/pptx" }
+oxdoc-xlsx = { version = "0.1.0", path = "crates/xlsx" }
+oxdoc-legacy = { version = "0.1.0", path = "crates/legacy" }
+oxdoc-render = { version = "0.1.0", path = "crates/render" }
 
 [profile.wasm-release]
 inherits = "release"
