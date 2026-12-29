@@ -61,9 +61,36 @@ cargo build --release -p oxdoc-cli
 
 ```bash
 # Render DOCX / PPTX / XLSX to PNG, SVG, or vector PDF
-cargo run --release -p oxdoc-cli -- render input.pptx --out ./out --format png --dpi 150
-cargo run --release -p oxdoc-cli -- render report.docx --out ./out --format pdf
-cargo run --release -p oxdoc-cli -- render budget.xlsx --out ./out --format svg
+cargo run --release -p oxdoc-cli -- render-png input.docx ./out --dpi 150
+cargo run --release -p oxdoc-cli -- render-svg input.docx ./out
+
+# Run the minimal Rust embedding example
+cargo run -p oxdoc-cli --example render_csv
+```
+
+### Browser & WebAssembly (`@oxdoc/wasm`)
+
+```bash
+# 1. Build the release WASM binary + TypeScript SDK
+pnpm --dir packages/wasm install
+pnpm --dir packages/wasm build
+pnpm --dir packages/wasm test
+
+# 2. Launch the zero-backend interactive browser viewer
+node examples/browser-viewer/server.mjs
+# Open http://127.0.0.1:4173
+```
+
+```ts
+import { createOxDoc } from "@oxdoc/wasm";
+
+const oxdoc = await createOxDoc();
+const doc = await oxdoc.openFile(file);
+
+container.innerHTML = doc.renderPageSvg(0);
+const pngBytes = doc.renderPagePng(0, 150);
+const pdfBytes = doc.exportPdf();
+doc.dispose();
 ```
 
 ---

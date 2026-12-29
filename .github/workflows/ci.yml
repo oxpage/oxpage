@@ -24,3 +24,27 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Run tests
         run: cargo test --workspace
+
+  wasm:
+    name: Build & Test @oxdoc/wasm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install wasm-bindgen-cli
+        run: cargo install --locked wasm-bindgen-cli --version 0.2.131
+      - name: Build WASM and TypeScript package
+        run: |
+          pnpm --dir packages/wasm install
+          pnpm --dir packages/wasm build
+      - name: Run @oxdoc/wasm end-to-end tests
+        run: pnpm --dir packages/wasm test

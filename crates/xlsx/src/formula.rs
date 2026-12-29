@@ -8,6 +8,7 @@ use crate::model::{
 };
 use crate::numfmt::{excel_serial_to_ymd, format_cell_value, format_number, ymd_to_excel_serial};
 use std::collections::{HashMap, HashSet};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Runtime formula evaluation value.
@@ -1082,10 +1083,13 @@ struct EvalContext<'a> {
 
 impl<'a> EvalContext<'a> {
     fn new(wb: &'a Workbook, recalc_all: bool) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
         let seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(0x9E37_79B9_7F4A_7C15);
+        #[cfg(target_arch = "wasm32")]
+        let seed: u64 = 0x9E37_79B9_7F4A_7C15;
         Self {
             wb,
             recalc_all,
@@ -7234,10 +7238,13 @@ fn days_in_month(y: i32, m: u32) -> u32 {
 }
 
 fn current_utc_serial(date1904: bool, include_time: bool) -> f64 {
+    #[cfg(not(target_arch = "wasm32"))]
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
+    #[cfg(target_arch = "wasm32")]
+    let secs: u64 = 1_767_225_600; // 2026-01-01T00:00:00Z fallback in wasm32 without SystemTime
     let days_since_1970 = (secs / 86_400) as i64;
     let time_frac = if include_time {
         ((secs % 86_400) as f64) / 86_400.0

@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::fmt;
 use std::io::{ErrorKind, Read};
+#[cfg(target_arch = "wasm32")]
+use std::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
 
 /// Minimum uncompressed entry size (1 MiB) before the ZIP-bomb compression ratio check applies.
@@ -187,6 +190,7 @@ impl Error for LimitError {}
 /// Cooperative wall-clock timeout guard for long-running parse, layout, and render loops.
 #[derive(Debug, Clone, Copy)]
 pub struct RenderDeadline {
+    #[cfg(not(target_arch = "wasm32"))]
     started: Instant,
     timeout: Duration,
 }
@@ -200,6 +204,7 @@ impl RenderDeadline {
     /// Create a new deadline starting now with an explicit timeout in milliseconds.
     pub fn from_timeout_ms(timeout_ms: u64) -> Self {
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
             started: Instant::now(),
             timeout: Duration::from_millis(timeout_ms),
         }
@@ -207,19 +212,34 @@ impl RenderDeadline {
 
     /// Elapsed milliseconds since this deadline was created.
     pub fn elapsed_ms(&self) -> u64 {
-        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = self.timeout;
+            0
+        }
     }
 
     /// Check whether the deadline has been exceeded.
     pub fn check(&self) -> Result<(), LimitError> {
-        let elapsed = self.started.elapsed();
-        if elapsed >= self.timeout {
-            let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
-            let limit_ms = u64::try_from(self.timeout.as_millis()).unwrap_or(u64::MAX);
-            return Err(LimitError::TimeoutExceeded {
-                elapsed_ms,
-                limit_ms,
-            });
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let elapsed = self.started.elapsed();
+            if elapsed >= self.timeout {
+                let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+                let limit_ms = u64::try_from(self.timeout.as_millis()).unwrap_or(u64::MAX);
+                return Err(LimitError::TimeoutExceeded {
+                    elapsed_ms,
+                    limit_ms,
+                });
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = self.timeout;
         }
         Ok(())
     }

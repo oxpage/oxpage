@@ -1,0 +1,49 @@
+{
+  "name": "@oxdoc/wasm",
+  "version": "0.1.0",
+  "description": "Pure-Rust, zero-AGPL Office document layout & rendering engine for WebAssembly (DOCX, PPTX, XLSX, CSV, legacy Office -> SVG/PNG/PDF)",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./pkg/oxdoc_wasm.js": {
+      "types": "./pkg/oxdoc_wasm.d.ts",
+      "import": "./pkg/oxdoc_wasm.js"
+    },
+    "./pkg/oxdoc_wasm_bg.wasm": "./pkg/oxdoc_wasm_bg.wasm"
+  },
+  "files": [
+    "dist",
+    "pkg",
+    "README.md"
+  ],
+  "scripts": {
+    "build:wasm": "bash ../../scripts/build-wasm.sh",
+    "build:ts": "tsc -p tsconfig.json",
+    "build": "pnpm run build:wasm && pnpm run build:ts",
+    "check-types": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  },
+  "keywords": [
+    "office",
+    "docx",
+    "pptx",
+    "xlsx",
+    "ooxml",
+    "wasm",
+    "webassembly",
+    "rust",
+    "pdf",
+    "svg"
+  ]
+}

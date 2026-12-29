@@ -16,9 +16,11 @@ oxdoc-model.workspace = true
 oxdoc-docx.workspace = true
 oxdoc-pptx.workspace = true
 oxdoc-xlsx.workspace = true
+oxdoc-legacy.workspace = true
 oxdoc-font.workspace = true
 oxdoc-pagination.workspace = true
 oxdoc-render.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 wasm-bindgen.workspace = true
 
