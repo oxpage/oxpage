@@ -22,9 +22,14 @@
   <img src="https://img.shields.io/badge/AGPL-zero-0f172a.svg" alt="Zero AGPL" />
 </p>
 
-**oxpage** is a pure-Rust, memory-safe, zero-AGPL Office document layout and rendering engine. Parse, shape, paginate, evaluate formulas, and render **DOCX, PPTX, XLSX, CSV/TSV, and legacy Office (`.doc`, `.xls`, `.ppt`)** to **SVG, PNG (`tiny-skia`), and pure-Rust vector PDF 1.7** — natively on servers/desktops or **100% client-side in WebAssembly**.
+**oxpage** is a pure-Rust, memory-safe, zero-AGPL Office document layout and rendering engine. Parse, shape, paginate, evaluate formulas, and render **Office & spreadsheet documents** to **SVG, PNG (`tiny-skia`), and pure-Rust vector PDF 1.7** — natively on servers/desktops or **100% client-side in WebAssembly**.
 
-No LibreOffice. No headless Chrome. No external daemon processes.
+No LibreOffice. No headless Chrome. No external daemon processes. **Live Browser Playground & Docs:** [https://oxpage.github.io/](https://oxpage.github.io/)
+
+> **Supported Inputs → Outputs at a Glance**
+> - **Production Input**: `.docx` · `.pptx` · `.xlsx` · `.xlsm` · `.csv` · `.tsv` (UTF-8 / GBK auto-detect) · Encrypted OOXML (Standard / Agile password)
+> - **Preview Input**: `.wps` · `.et` · `.dps` (OOXML & OLE2 container auto-routing) · Legacy Binary Office (`.doc` · `.xls` · `.ppt`)
+> - **Unified Output**: **SVG** (embedded media) · **PNG** (`tiny-skia`, 36–300 DPI) · **Vector PDF 1.7** (`pdf-writer`) · **XLSX Virtual Viewport**
 
 ---
 
@@ -134,15 +139,27 @@ Measured on Linux x86_64 with `bash scripts/bench.sh` (`target/release/oxpage`, 
 
 ## Format & Feature Support Matrix
 
-| Format | Status | Highlights |
+### Input Formats
+
+| Format | Extensions | Status | Engine Capabilities |
+| --- | --- | :---: | --- |
+| **WordprocessingML** | `.docx` | ✅ Production | Styles inheritance, East Asian kinsoku & auto-spacing, `rustybuzz` OpenType shaping, BiDi, headers/footers, footnotes/endnotes, cross-page tables, DrawingML + VML, OMML math, dynamic fields (`PAGE`/`NUMPAGES`/`TOC`/`DATE`) |
+| **PresentationML** | `.pptx` | ✅ Production | Master/Layout/Slide inheritance, all 187 ECMA-376 `a:prstGeom` shapes, linear-RGB color transforms, gradients/patterns, `tableStyles.xml`, `a:normAutofit`, shadow/glow/reflection effects, EMF/WMF/SVG vectors |
+| **SpreadsheetML** | `.xlsx`, `.xlsm` | ✅ Production | 1M-row columnar SoA grid, 120+ formula functions & dynamic array spill, accounting/date/CJK numFmts, conditional formatting (data bars/color scales/icons), PivotTable cache views, print pagination & virtual viewport |
+| **Native Charts** | `c:chartSpace` | ✅ Shared | Column, bar, line, area, pie/doughnut, scatter, radar, combo dual-axis, data labels & legends shared across DOCX/PPTX/XLSX |
+| **Delimited Data** | `.csv`, `.tsv` | ✅ Production | Automatic UTF-8 / GBK encoding detection via `chardetng` + streaming columnar loader |
+| **Encrypted OOXML** | `.docx`, `.pptx`, `.xlsx` | ✅ Production | Pure-Rust MS-OFFCRYPTO Standard & Agile AES/SHA decryption (`from_bytes_with_password`) |
+| **WPS Containers** | `.wps`, `.et`, `.dps` | 🚧 Preview | Automatic magic-byte container routing (OOXML ZIP or OLE2/CFBF fallback) |
+| **Legacy Binary Office** | `.doc`, `.xls`, `.ppt` | 🚧 Preview | Pure-Rust CFBF/OLE2 binary decoders (WW8 / BIFF8 / PPT97-2003) |
+
+### Output Backends & Boundaries
+
+| Output / Scope | Status | Details |
 | --- | :---: | --- |
-| **DOCX** (`.docx`) | ✅ Production | OOXML styles, East Asian kinsoku & auto-spacing, `rustybuzz` OpenType shaping, BiDi, headers/footers, footnotes/endnotes, cross-page tables, DrawingML + VML, OMML math, dynamic fields (`PAGE`/`NUMPAGES`/`TOC`/`DATE`) |
-| **PPTX** (`.pptx`) | ✅ Production | Master/Layout/Slide inheritance, all 187 ECMA-376 `a:prstGeom` shapes, linear-RGB color transforms, gradients/patterns, `tableStyles.xml`, `a:normAutofit`, shadow/glow/reflection effects, EMF/WMF/SVG vectors |
-| **XLSX** (`.xlsx`) | ✅ Production | 1M-row columnar SoA grid, 120+ formula functions, dynamic array spill, accounting/date/CJK numFmts, conditional formatting (data bars/color scales/icons), PivotTable cache views, print pagination & virtual viewport |
-| **Charts** (`c:chartSpace`) | ✅ Shared | Column, bar, line, area, pie/doughnut, scatter, radar, combo dual-axis, data labels & legends across DOCX/PPTX/XLSX |
-| **CSV / TSV** | ✅ Production | Automatic UTF-8/GBK encoding detection via `chardetng` + streaming grid loader |
-| **Legacy Office** (`.doc`/`.xls`/`.ppt`) | 🚧 Preview | Pure-Rust CFBF/OLE2 container parser (WW8 / BIFF8 / PPT97-2003) + Standard/Agile OOXML decryption |
-| **Real-time Editing** | 📋 Out of Scope | `oxpage` focuses strictly on high-fidelity parsing, layout, rendering, and conversion |
+| **Standalone SVG** | ✅ Production | Vector page/slide SVG with embedded base64 images + sub-ms spreadsheet virtual viewport |
+| **PNG Raster** | ✅ Production | Pure-Rust `tiny-skia` software rasterizer (configurable `36–300 DPI`) |
+| **Vector PDF 1.7** | ✅ Production | Pure-Rust `pdf-writer` sharing the exact same `ScenePage` layout tree as SVG/PNG |
+| **Not Supported / Out of Scope** | — | PDF/OFD input parsing, VBA macro execution (`.xlsm` renders sheets/formulas without executing macros), and real-time collaborative editing |
 
 ---
 

@@ -1,5 +1,6 @@
 import { useRef, type ChangeEvent } from "react";
 import {
+  ArrowUpRight,
   ChevronLeft,
   ChevronRight,
   Code2,
@@ -67,6 +68,7 @@ export interface PlaygroundViewProps {
   onExportPng: () => void;
   onExportPdf: () => void;
   onGoShowcase: () => void;
+  onGoFormatsDoc: () => void;
 }
 
 export function PlaygroundView({
@@ -100,6 +102,7 @@ export function PlaygroundView({
   onExportPng,
   onExportPdf,
   onGoShowcase,
+  onGoFormatsDoc,
 }: PlaygroundViewProps) {
   const c = UI_COPY[lang];
   const frameRef = useRef<HTMLDivElement>(null);
@@ -171,7 +174,7 @@ export function PlaygroundView({
                 ref={fileInputRef}
                 type="file"
                 className="hidden"
-                accept=".docx,.pptx,.xlsx,.csv,.tsv,.doc,.xls,.ppt,.wps,.et,.dps"
+                accept=".docx,.pptx,.xlsx,.xlsm,.csv,.tsv,.doc,.xls,.ppt,.wps,.et,.dps"
                 onChange={handleFileChange}
               />
 
@@ -180,6 +183,47 @@ export function PlaygroundView({
                 <span>{c.exportPdf}</span>
               </Button>
             </div>
+          </div>
+
+          {/* Crisp Supported Formats Strip */}
+          <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-[#fafbfd] px-3.5 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-semibold text-slate-700">{c.fmtProduction}:</span>
+                {[".docx", ".pptx", ".xlsx", ".xlsm", ".csv", ".tsv"].map((ext) => (
+                  <Badge key={ext} variant="default" className="px-2 py-0 font-mono text-[11px]">
+                    {ext}
+                  </Badge>
+                ))}
+              </div>
+              <Separator orientation="vertical" className="hidden h-3.5 sm:block" />
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-semibold text-slate-500">{c.fmtPreview}:</span>
+                {[".wps", ".et", ".dps", ".doc", ".xls", ".ppt"].map((ext) => (
+                  <Badge key={ext} variant="outline" className="px-2 py-0 font-mono text-[11px]">
+                    {ext}
+                  </Badge>
+                ))}
+              </div>
+              <Separator orientation="vertical" className="hidden h-3.5 lg:block" />
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-semibold text-emerald-700">{c.fmtOutput}:</span>
+                {["SVG", "PNG", "Vector PDF 1.7"].map((out) => (
+                  <Badge key={out} variant="success" className="px-2 py-0 text-[11px]">
+                    {out}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onGoFormatsDoc}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-primary hover:underline"
+            >
+              <span>{c.fmtMatrixLink}</span>
+              <ArrowUpRight className="size-3.5" />
+            </button>
           </div>
         </div>
 

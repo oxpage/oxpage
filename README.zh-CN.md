@@ -22,7 +22,12 @@
   <img src="https://img.shields.io/badge/AGPL-zero-0f172a.svg" alt="零 AGPL" />
 </p>
 
-**oxpage** 是一个纯 Rust、内存安全、零 AGPL 依赖的跨平台 Office 文档排版与渲染引擎。无需安装 LibreOffice、无需无头浏览器，单二进制或浏览器 WebAssembly 即可直接解析、塑形、分页、计算公式并将 **DOCX、PPTX、XLSX、CSV/TSV 及旧版 Office（`.doc`/`.xls`/`.ppt`）** 高保真渲染为 **SVG、PNG（`tiny-skia`）与纯 Rust 矢量 PDF 1.7**。
+**oxpage** 是一个纯 Rust、内存安全、零 AGPL 依赖的跨平台 Office 文档排版与渲染引擎。无需安装 LibreOffice、无需无头浏览器，单二进制或浏览器 WebAssembly 即可将主流办公文档高保真渲染为 **SVG、PNG（`tiny-skia`）与纯 Rust 矢量 PDF 1.7**。**在线演示与文档：** [https://oxpage.github.io/?lang=zh](https://oxpage.github.io/?lang=zh)
+
+> **支持格式一览（输入 → 输出）**
+> - **生产可用输入**：`.docx` · `.pptx` · `.xlsx` · `.xlsm` · `.csv` · `.tsv`（自动识别 UTF-8 / GBK）· 密码加密 OOXML（Standard / Agile）
+> - **预览兼容输入**：`.wps` · `.et` · `.dps`（自动识别 OOXML / OLE2 容器）· 旧版二进制 Office（`.doc` · `.xls` · `.ppt`）
+> - **统一输出后端**：**SVG**（内嵌图片矢量预览）· **PNG**（`tiny-skia`，36–300 DPI）· **矢量 PDF 1.7**（`pdf-writer`）· **XLSX 虚拟视口**
 
 ---
 
@@ -132,15 +137,27 @@ pnpm --dir examples/browser-viewer dev
 
 ## 格式与能力支持矩阵
 
-| 格式 | 状态 | 核心能力 |
+### 支持的输入格式
+
+| 格式类别 | 扩展名 | 支持状态 | 核心能力 |
+| --- | --- | :---: | --- |
+| **Word 文档** | `.docx` | ✅ 生产可用 | 完整样式继承、中日韩禁则与自动间距、`rustybuzz` OpenType 塑形、BiDi、页眉页脚、脚注尾注、跨页嵌套表格、DrawingML + VML、OMML 数学公式、动态域求值 |
+| **PPT 演示文稿** | `.pptx` | ✅ 生产可用 | 母版/版式/幻灯片继承、全量 187 种 ECMA-376 预设图形、Linear-RGB 色彩管线、渐变与图案填充、`tableStyles.xml`、`a:normAutofit`、阴影/发光/倒影滤镜、EMF/WMF/SVG 矢量图 |
+| **Excel 电子表格** | `.xlsx`, `.xlsm` | ✅ 生产可用 | 百万行级列式 SoA 网格、120+ 内置公式函数与动态数组溢出、会计/本地化日期/中文大写格式、条件格式（数据条/色阶/图标集）、透视表缓存、打印分页与虚拟视口 |
+| **原生图表** | `c:chartSpace` | ✅ 三端共享 | 柱状、条形、折线、面积、饼图/圆环、散点、雷达、双轴组合图、数据标签与图例 |
+| **纯文本数据表** | `.csv`, `.tsv` | ✅ 生产可用 | `chardetng` 自动识别 UTF-8 / GBK 编码并流式装载进表格引擎 |
+| **加密 OOXML** | `.docx`, `.pptx`, `.xlsx` | ✅ 生产可用 | 纯 Rust MS-OFFCRYPTO Standard / Agile AES 加密文档解密（`from_bytes_with_password`） |
+| **WPS 容器格式** | `.wps`, `.et`, `.dps` | 🚧 预览阶段 | 自动按魔数识别 OOXML ZIP 封装或 OLE2/CFBF 容器并路由至对应排版内核 |
+| **旧版二进制 Office** | `.doc`, `.xls`, `.ppt` | 🚧 预览阶段 | 纯 Rust CFBF/OLE2 二进制解码器（WW8 / BIFF8 / PPT97-2003） |
+
+### 输出后端与能力边界
+
+| 输出 / 边界 | 状态 | 说明 |
 | --- | :---: | --- |
-| **DOCX** (`.docx`) | ✅ 生产可用 | 完整样式继承、中日韩禁则与自动间距、`rustybuzz` OpenType 塑形、BiDi、页眉页脚、脚注尾注、跨页嵌套表格、DrawingML + VML、OMML 数学公式、动态域求值 |
-| **PPTX** (`.pptx`) | ✅ 生产可用 | 母版/版式/幻灯片继承、全量 187 种 ECMA-376 预设图形、Linear-RGB 色彩管线、渐变与图案填充、`tableStyles.xml`、`a:normAutofit`、阴影/发光/倒影滤镜、EMF/WMF/SVG 矢量图 |
-| **XLSX** (`.xlsx`) | ✅ 生产可用 | 百万行级列式 SoA 网格、120+ 内置公式函数与动态数组溢出、会计/本地化日期/中文大写格式、条件格式（数据条/色阶/图标集）、透视表缓存、打印分页与虚拟视口 |
-| **图表** (`c:chartSpace`) | ✅ 三端共享 | 柱状、条形、折线、面积、饼图/圆环、散点、雷达、双轴组合图、数据标签与图例 |
-| **CSV / TSV** | ✅ 生产可用 | `chardetng` 自动识别 UTF-8 / GBK 编码并流式装载 |
-| **旧版二进制 Office** (`.doc`/`.xls`/`.ppt`) | 🚧 预览阶段 | 纯 Rust CFBF/OLE2 解码器（WW8 / BIFF8 / PPT97-2003）+ OOXML Standard/Agile 加密解密 |
-| **在线协同编辑** | 📋 不在范围 | `oxpage` 专注高保真文档解析、排版、渲染与格式转换 |
+| **矢量 SVG** | ✅ 生产可用 | 单页/幻灯片独立矢量 SVG（自动内嵌图片）+ 表格虚拟滚动视口 SVG |
+| **高清 PNG** | ✅ 生产可用 | 纯 Rust `tiny-skia` 软件光栅化（支持 `36–300 DPI`） |
+| **矢量 PDF 1.7** | ✅ 生产可用 | 纯 Rust `pdf-writer` 导出，与 SVG/PNG 共享同一布局树，页码严格一致 |
+| **不支持 / 非目标** | — | 不解析 PDF/OFD 作为输入；不执行 `.xlsm` 中的 VBA 宏（仅渲染表格与公式）；不含在线协同编辑 |
 
 ---
 

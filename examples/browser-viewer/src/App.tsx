@@ -377,6 +377,7 @@ export function App() {
               onExportPng={handleExportPng}
               onExportPdf={handleExportPdf}
               onGoShowcase={() => navigate("showcase")}
+              onGoFormatsDoc={() => navigate("docs", "formats")}
             />
           )}
 
