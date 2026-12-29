@@ -3,11 +3,14 @@ import { createOxDoc } from "./wasm/dist/index.js";
 const docInput = document.getElementById("doc-input");
 const fontInput = document.getElementById("font-input");
 const fontLabel = document.getElementById("font-label");
-const statusText = document.getElementById("status-text");
-const dropzone = document.getElementById("dropzone");
+const docNameEl = document.getElementById("doc-name");
+const speedPill = document.getElementById("speed-pill");
+const loadingState = document.getElementById("loading-state");
 const stage = document.getElementById("stage");
-const sheetBar = document.getElementById("sheet-bar");
-const sheetTabs = document.getElementById("sheet-tabs");
+const floatingDock = document.getElementById("floating-dock");
+const dropOverlay = document.getElementById("drop-overlay");
+const sheetStrip = document.getElementById("sheet-strip");
+const modeStrip = document.getElementById("mode-strip");
 const btnModePrint = document.getElementById("btn-mode-print");
 const btnModeViewport = document.getElementById("btn-mode-viewport");
 const btnPrev = document.getElementById("btn-prev");
@@ -18,6 +21,7 @@ const btnExportPng = document.getElementById("btn-export-png");
 const btnExportPdf = document.getElementById("btn-export-pdf");
 const pageIndicator = document.getElementById("page-indicator");
 const zoomIndicator = document.getElementById("zoom-indicator");
+const langBtn = document.getElementById("btn-lang");
 
 let engine = null;
 let activeDoc = null;
@@ -28,17 +32,18 @@ let currentPage = 0;
 let currentSheet = 0;
 let sheetMode = "print"; // "print" | "viewport"
 let zoom = 1.0;
+let dragDepth = 0;
 
 const SAMPLES_BY_LANG = {
   en: {
-    docx: "oxdoc-whitepaper-en.docx",
     pptx: "oxdoc-launch-deck-en.pptx",
     xlsx: "oxdoc-benchmark-en.xlsx",
+    docx: "oxdoc-whitepaper-en.docx",
   },
   zh: {
-    docx: "oxdoc-whitepaper-zh.docx",
     pptx: "oxdoc-launch-deck-zh.pptx",
     xlsx: "oxdoc-benchmark-zh.xlsx",
+    docx: "oxdoc-whitepaper-zh.docx",
   },
 };
 
@@ -52,56 +57,61 @@ function downloadBlob(bytes, filename, mime) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-function updateSamplePills() {
-  for (const btn of document.querySelectorAll("button[data-sample]")) {
-    const isCurrent = btn.getAttribute("data-sample") === activeSample;
-    btn.classList.toggle("active-pill", isCurrent);
+function syncNavState() {
+  for (const btn of document.querySelectorAll(".seg-btn[data-sample]")) {
+    btn.classList.toggle("active", btn.getAttribute("data-sample") === activeSample);
   }
-  for (const btn of document.querySelectorAll("button[data-sample-kind]")) {
+  for (const btn of document.querySelectorAll(".seg-btn[data-sample-kind]")) {
     const kind = btn.getAttribute("data-sample-kind");
-    const target = SAMPLES_BY_LANG[sampleLang]?.[kind];
-    btn.classList.toggle("active-pill", target === activeSample);
+    btn.classList.toggle("active", SAMPLES_BY_LANG[sampleLang]?.[kind] === activeSample);
   }
-  const langBtn = document.getElementById("btn-lang");
   if (langBtn) {
-    langBtn.textContent = sampleLang === "en" ? "Samples: EN" : "样例: 中文";
+    langBtn.textContent = sampleLang === "en" ? "EN" : "中文";
   }
 }
 
-function renderSheetBar() {
+function syncSheetControls() {
   if (!activeDoc || activeDoc.kind !== "xlsx") {
-    sheetBar.classList.add("hidden");
+    sheetStrip.classList.add("hidden");
+    modeStrip.classList.add("hidden");
     return;
   }
-  sheetBar.classList.remove("hidden");
-  sheetTabs.innerHTML = "";
-  activeDoc.sheetNames.forEach((name, idx) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.textContent = name;
-    if (idx === currentSheet && sheetMode === "viewport") {
-      btn.classList.add("active-pill");
-    }
-    btn.addEventListener("click", () => {
-      currentSheet = idx;
-      sheetMode = "viewport";
-      renderCurrentView();
+  modeStrip.classList.remove("hidden");
+  btnModePrint.classList.toggle("active", sheetMode === "print");
+  btnModeViewport.classList.toggle("active", sheetMode === "viewport");
+
+  if (activeDoc.sheetNames.length > 1) {
+    sheetStrip.classList.remove("hidden");
+    sheetStrip.innerHTML = "";
+    activeDoc.sheetNames.forEach((name, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "mini-pill" + (idx === currentSheet && sheetMode === "viewport" ? " active" : "");
+      btn.textContent = name;
+      btn.addEventListener("click", () => {
+        currentSheet = idx;
+        sheetMode = "viewport";
+        renderCurrentView();
+      });
+      sheetStrip.appendChild(btn);
     });
-    sheetTabs.appendChild(btn);
-  });
-  btnModePrint.classList.toggle("active-pill", sheetMode === "print");
-  btnModeViewport.classList.toggle("active-pill", sheetMode === "viewport");
+  } else {
+    sheetStrip.classList.add("hidden");
+  }
 }
 
-function updateControls() {
+function syncDockControls() {
   const hasDoc = Boolean(activeDoc && activeDoc.pageCount > 0);
   const pagingEnabled = hasDoc && !(activeDoc.kind === "xlsx" && sheetMode === "viewport");
+
+  floatingDock.classList.toggle("hidden", !hasDoc);
   btnPrev.disabled = !pagingEnabled || currentPage <= 0;
   btnNext.disabled = !pagingEnabled || currentPage >= activeDoc.pageCount - 1;
   btnZoomOut.disabled = !hasDoc || zoom <= 0.5;
-  btnZoomIn.disabled = !hasDoc || zoom >= 2.5;
+  btnZoomIn.disabled = !hasDoc || zoom >= 2.2;
   btnExportPng.disabled = !hasDoc;
   btnExportPdf.disabled = !hasDoc;
+
   pageIndicator.textContent = pagingEnabled
     ? `${currentPage + 1} / ${activeDoc.pageCount}`
     : hasDoc
@@ -118,8 +128,8 @@ function renderCurrentView(openMs = null) {
       ? activeDoc.renderSheetViewportSvg(currentSheet, {
           scrollX: 0,
           scrollY: 0,
-          widthPt: 880,
-          heightPt: 460,
+          widthPt: 920,
+          heightPt: 520,
         })
       : activeDoc.renderPageSvg(currentPage);
   const renderMs = (performance.now() - t0).toFixed(1);
@@ -127,22 +137,21 @@ function renderCurrentView(openMs = null) {
   stage.innerHTML = svg;
   stage.style.transform = `scale(${zoom})`;
   stage.classList.remove("hidden");
-  dropzone.classList.add("hidden");
-  renderSheetBar();
-  updateControls();
-  updateSamplePills();
+  loadingState.classList.add("hidden");
 
-  const openInfo = openMs !== null ? ` · Parse + Layout ${openMs} ms` : "";
-  const modeInfo =
-    activeDoc.kind === "xlsx" && sheetMode === "viewport"
-      ? `Sheet "${activeDoc.sheetNames[currentSheet] ?? currentSheet + 1}" (Viewport)`
-      : `Page ${currentPage + 1} / ${activeDoc.pageCount}`;
-  statusText.textContent = `${activeFilename} (${activeDoc.kind.toUpperCase()}) · ${modeInfo}${openInfo} · SVG ${renderMs} ms`;
+  docNameEl.textContent = activeFilename;
+  speedPill.textContent =
+    openMs !== null ? `${openMs} ms parse · ${renderMs} ms SVG` : `${renderMs} ms SVG`;
+  speedPill.classList.remove("hidden");
+
+  syncNavState();
+  syncSheetControls();
+  syncDockControls();
 }
 
 async function openBytes(filename, bytes, sampleId = "") {
   if (!engine) return;
-  statusText.textContent = `Parsing and laying out ${filename}...`;
+  docNameEl.textContent = `Rendering ${filename}...`;
   try {
     if (activeDoc) {
       activeDoc.dispose();
@@ -159,15 +168,15 @@ async function openBytes(filename, bytes, sampleId = "") {
     zoom = 1.0;
     renderCurrentView(openMs);
   } catch (err) {
-    statusText.textContent = `Failed to open ${filename}: ${err instanceof Error ? err.message : String(err)}`;
+    docNameEl.textContent = `Error: ${err instanceof Error ? err.message : String(err)}`;
+    speedPill.classList.add("hidden");
   }
 }
 
 async function loadSample(sampleName) {
-  statusText.textContent = `Fetching sample ${sampleName}...`;
   const res = await fetch(`./samples/${sampleName}`);
   if (!res.ok) {
-    statusText.textContent = `Could not load sample ${sampleName} (HTTP ${res.status})`;
+    docNameEl.textContent = `Could not fetch ${sampleName} (HTTP ${res.status})`;
     return;
   }
   const bytes = new Uint8Array(await res.arrayBuffer());
@@ -175,20 +184,20 @@ async function loadSample(sampleName) {
 }
 
 async function boot() {
-  const t0 = performance.now();
   engine = await createOxDoc();
-  const ms = (performance.now() - t0).toFixed(1);
-  statusText.textContent = `oxdoc WASM engine ready (${ms} ms) · Pick a sample or drop any Office file`;
+  syncNavState();
+  // Auto-load the launch deck immediately for a zero-click first impression
+  await loadSample(SAMPLES_BY_LANG[sampleLang].pptx);
 }
 
-for (const btn of document.querySelectorAll("button[data-sample]")) {
+for (const btn of document.querySelectorAll(".seg-btn[data-sample]")) {
   btn.addEventListener("click", () => {
     const name = btn.getAttribute("data-sample");
     if (name) void loadSample(name);
   });
 }
 
-for (const btn of document.querySelectorAll("button[data-sample-kind]")) {
+for (const btn of document.querySelectorAll(".seg-btn[data-sample-kind]")) {
   btn.addEventListener("click", () => {
     const kind = btn.getAttribute("data-sample-kind");
     const name = SAMPLES_BY_LANG[sampleLang]?.[kind];
@@ -196,15 +205,14 @@ for (const btn of document.querySelectorAll("button[data-sample-kind]")) {
   });
 }
 
-document.getElementById("btn-lang")?.addEventListener("click", () => {
+langBtn?.addEventListener("click", () => {
   const prevKind = Object.entries(SAMPLES_BY_LANG[sampleLang]).find(([, v]) => v === activeSample)?.[0];
   sampleLang = sampleLang === "en" ? "zh" : "en";
-  updateSamplePills();
+  syncNavState();
   if (prevKind) {
     void loadSample(SAMPLES_BY_LANG[sampleLang][prevKind]);
   }
 });
-updateSamplePills();
 
 docInput.addEventListener("change", async () => {
   const file = docInput.files?.[0];
@@ -220,16 +228,14 @@ fontInput.addEventListener("change", async () => {
     count = await engine.loadFont(file);
   }
   fontLabel.textContent = `Fonts (${count})`;
-  statusText.textContent = `Loaded ${count} font face(s) into WebAssembly — reopen document to apply`;
   fontInput.value = "";
 });
-
-document.getElementById("hero-open-btn").addEventListener("click", () => docInput.click());
 
 btnModePrint.addEventListener("click", () => {
   sheetMode = "print";
   renderCurrentView();
 });
+
 btnModeViewport.addEventListener("click", () => {
   sheetMode = "viewport";
   renderCurrentView();
@@ -241,18 +247,21 @@ btnPrev.addEventListener("click", () => {
     renderCurrentView();
   }
 });
+
 btnNext.addEventListener("click", () => {
   if (activeDoc && currentPage + 1 < activeDoc.pageCount) {
     currentPage += 1;
     renderCurrentView();
   }
 });
+
 btnZoomOut.addEventListener("click", () => {
   zoom = Math.max(0.5, Number((zoom - 0.15).toFixed(2)));
   renderCurrentView();
 });
+
 btnZoomIn.addEventListener("click", () => {
-  zoom = Math.min(2.5, Number((zoom + 0.15).toFixed(2)));
+  zoom = Math.min(2.2, Number((zoom + 0.15).toFixed(2)));
   renderCurrentView();
 });
 
@@ -268,19 +277,33 @@ btnExportPdf.addEventListener("click", () => {
   downloadBlob(pdf, `${activeFilename}.pdf`, "application/pdf");
 });
 
-for (const ev of ["dragenter", "dragover"]) {
-  window.addEventListener(ev, (e) => {
-    e.preventDefault();
-    dropzone.classList.add("dragover");
-  });
-}
-for (const ev of ["dragleave", "drop"]) {
-  window.addEventListener(ev, (e) => {
-    e.preventDefault();
-    dropzone.classList.remove("dragover");
-  });
-}
+window.addEventListener("keydown", (e) => {
+  if (!activeDoc || sheetMode === "viewport") return;
+  if (e.key === "ArrowRight" && currentPage + 1 < activeDoc.pageCount) {
+    currentPage += 1;
+    renderCurrentView();
+  } else if (e.key === "ArrowLeft" && currentPage > 0) {
+    currentPage -= 1;
+    renderCurrentView();
+  }
+});
+
+window.addEventListener("dragenter", (e) => {
+  e.preventDefault();
+  dragDepth += 1;
+  dropOverlay.classList.remove("hidden");
+});
+window.addEventListener("dragover", (e) => {
+  e.preventDefault();
+});
+window.addEventListener("dragleave", () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) dropOverlay.classList.add("hidden");
+});
 window.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  dropOverlay.classList.add("hidden");
   const file = e.dataTransfer?.files?.[0];
   if (!file) return;
   await openBytes(file.name, new Uint8Array(await file.arrayBuffer()));
