@@ -1,9 +1,13 @@
+import { isZhCnPathname } from "@/lib/assets";
+
 export type Lang = "en" | "zh";
 
 export function detectInitialLang(): Lang {
   if (typeof window === "undefined") return "en";
+  if (isZhCnPathname(window.location.pathname)) return "zh";
   const q = new URLSearchParams(window.location.search).get("lang");
-  if (q === "zh" || q === "en") return q;
+  if (q === "zh" || q === "zh-CN" || q === "zh-cn") return "zh";
+  if (q === "en" || q === "en-US") return "en";
   try {
     const saved = localStorage.getItem("oxpage_lang");
     if (saved === "zh" || saved === "en") return saved;
@@ -15,7 +19,11 @@ export function detectInitialLang(): Lang {
 
 export const UI_COPY = {
   en: {
-    pageTitle: "oxpage — Pure-Rust Office Rendering Playground, Showcase & Docs",
+    pageTitle: "oxpage — Pure-Rust Office Document Rendering Engine (DOCX, PPTX, XLSX → SVG, PNG, PDF)",
+    pageDescription:
+      "Zero-AGPL, pure-Rust Office document layout & rendering engine in WebAssembly. Preview DOCX, PPTX, XLSX, XLSM, CSV, TSV, WPS & legacy Office and export vector PDF directly in the browser.",
+    showcaseTitle: "oxpage Showcase — Live Rendered DOCX, PPTX, XLSX & CSV Templates",
+    docsTitle: "oxpage Developer Docs — Rust, CLI, WebAssembly SDK & Supported Formats",
     brandTag: "Pure Rust · WASM",
     playground: "Playground",
     showcase: "Showcase",
@@ -49,7 +57,7 @@ export const UI_COPY = {
     stripTitle: "Generated Templates — 1-Click Online Preview",
     stripSubtitle: "All 7 generated DOCX / PPTX / XLSX / CSV templates ready for instant client-side preview.",
     stripViewAll: "All Showcase Cards",
-    scBadge: "Zero-Backend WebAssembly Sandbox · All 7 Generated Templates",
+    scBadge: "Zero-Backend WebAssembly Sandbox · Live Rendered Templates",
     scTitle: "oxpage Interactive Showcase",
     scSub:
       "Every thumbnail is rendered directly by oxpage. Launch any template in the live WebAssembly Playground or download the original OOXML/CSV file.",
@@ -75,7 +83,11 @@ export const UI_COPY = {
     dropSub: "DOCX · PPTX · XLSX · CSV · DOC · XLS · PPT — 100% client-side WebAssembly",
   },
   zh: {
-    pageTitle: "oxpage — 纯 Rust Office 渲染引擎在线演示、案例与文档",
+    pageTitle: "oxpage — 纯 Rust 跨平台 Office 文档渲染引擎（DOCX / PPTX / XLSX → SVG / PNG / 矢量 PDF）",
+    pageDescription:
+      "纯 Rust、零 AGPL 开源 Office 文档排版与渲染引擎：无需 LibreOffice，支持服务端原生及 100% 浏览器 WebAssembly 离线预览 DOCX、PPTX、XLSX、XLSM、CSV、WPS 及旧版 Office，并导出 SVG、PNG 与矢量 PDF 1.7。",
+    showcaseTitle: "oxpage 案例展示 — 双语 DOCX / PPTX / XLSX / CSV 在线预览模板",
+    docsTitle: "oxpage 开发文档 — Rust / CLI / 浏览器 WASM SDK 与支持格式清单",
     brandTag: "纯 Rust · WASM",
     playground: "在线演示",
     showcase: "案例展示",
@@ -109,7 +121,7 @@ export const UI_COPY = {
     stripTitle: "已生成的双语样例文件 — 一键切换在线预览",
     stripSubtitle: "全部 7 个自动生成的 DOCX / PPTX / XLSX / CSV 模板，均支持浏览器零后端实时预览。",
     stripViewAll: "查看全部案例",
-    scBadge: "零后端浏览器 WebAssembly 沙箱 · 覆盖全部 7 个生成模板",
+    scBadge: "零后端浏览器 WebAssembly 沙箱 · 实时渲染演示模板",
     scTitle: "oxpage 交互案例展示",
     scSub:
       "每张缩略图均由 oxpage 引擎实时渲染生成，点击「在线预览」即刻在浏览器内交互查看并检阅代码，或直接下载源模板文件。",

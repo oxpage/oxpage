@@ -2,8 +2,9 @@ import { useState } from "react";
 import { Download, Play } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { getOrderedCatalog, type SampleKind } from "@/data/catalog";
+import { getLocalizedCatalog, type SampleKind } from "@/data/catalog";
 import { UI_COPY, type Lang } from "@/data/i18n";
+import { assetUrl } from "@/lib/assets";
 import { cn } from "@/lib/utils";
 
 const DOT_COLORS: Record<SampleKind, string> = {
@@ -13,7 +14,7 @@ const DOT_COLORS: Record<SampleKind, string> = {
   csv: "bg-indigo-500",
 };
 
-type ShowcaseFilter = "all" | SampleKind | "zh" | "en";
+type ShowcaseFilter = "all" | SampleKind;
 
 interface ShowcaseViewProps {
   lang: Lang;
@@ -23,26 +24,17 @@ interface ShowcaseViewProps {
 export function ShowcaseView({ lang, onOpenSample }: ShowcaseViewProps) {
   const [filter, setFilter] = useState<ShowcaseFilter>("all");
   const c = UI_COPY[lang];
-  const ordered = getOrderedCatalog(lang);
+  const localized = getLocalizedCatalog(lang);
 
   const formatCats: { id: ShowcaseFilter; label: string; count: number }[] = [
-    { id: "all", label: c.allCat, count: ordered.length },
-    { id: "pptx", label: c.catPptx, count: ordered.filter((i) => i.kind === "pptx").length },
-    { id: "xlsx", label: c.catXlsx, count: ordered.filter((i) => i.kind === "xlsx").length },
-    { id: "docx", label: c.catDocx, count: ordered.filter((i) => i.kind === "docx").length },
-    { id: "csv", label: c.catCsv, count: ordered.filter((i) => i.kind === "csv").length },
+    { id: "all", label: c.allCat, count: localized.length },
+    { id: "pptx", label: c.catPptx, count: localized.filter((i) => i.kind === "pptx").length },
+    { id: "xlsx", label: c.catXlsx, count: localized.filter((i) => i.kind === "xlsx").length },
+    { id: "docx", label: c.catDocx, count: localized.filter((i) => i.kind === "docx").length },
+    { id: "csv", label: c.catCsv, count: localized.filter((i) => i.kind === "csv").length },
   ];
 
-  const editionCats: { id: ShowcaseFilter; label: string; count: number }[] = [
-    { id: "zh", label: c.catZh, count: ordered.filter((i) => i.edition === "zh" || i.edition === "all").length },
-    { id: "en", label: c.catEn, count: ordered.filter((i) => i.edition === "en" || i.edition === "all").length },
-  ];
-
-  const visibleItems = ordered.filter((item) => {
-    if (filter === "all") return true;
-    if (filter === "zh" || filter === "en") return item.edition === filter || item.edition === "all";
-    return item.kind === filter;
-  });
+  const visibleItems = localized.filter((item) => filter === "all" || item.kind === filter);
 
   return (
     <section>
@@ -55,11 +47,13 @@ export function ShowcaseView({ lang, onOpenSample }: ShowcaseViewProps) {
           <h1 className="mt-4 text-[36px] font-bold tracking-tight text-foreground">{c.scTitle}</h1>
           <p className="mx-auto mt-3 max-w-[640px] text-[14.5px] leading-7 text-slate-500">{c.scSub}</p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs">
-            {[".docx", ".pptx", ".xlsx / .xlsm", ".csv / .tsv", ".wps / .et / .dps", ".doc / .xls / .ppt"].map((f) => (
-              <Badge key={f} variant="outline" className="bg-white/90 font-mono text-[11px]">
-                {f}
-              </Badge>
-            ))}
+            {[".docx", ".pptx", ".xlsx / .xlsm", ".csv / .tsv", ".wps / .et / .dps", ".doc / .xls / .ppt"].map(
+              (f) => (
+                <Badge key={f} variant="outline" className="bg-white/90 font-mono text-[11px]">
+                  {f}
+                </Badge>
+              ),
+            )}
             <span className="px-1 text-slate-400">→</span>
             <Badge variant="success" className="text-[11px]">
               SVG · PNG · Vector PDF 1.7
@@ -76,32 +70,12 @@ export function ShowcaseView({ lang, onOpenSample }: ShowcaseViewProps) {
           <span className="pointer-events-none absolute -bottom-[8px] -right-[6px] select-none font-mono text-sm leading-none text-slate-300">+</span>
 
           <div className="grid grid-cols-1 md:grid-cols-[236px_minmax(0,1fr)]">
-            {/* Left Category Rail */}
+            {/* Left Category Rail (Format Filter Only; Language Automatically Follows EN / 中文) */}
             <aside className="flex flex-row gap-1 overflow-x-auto border-b border-border p-4 md:flex-col md:border-r md:border-b-0">
               <div className="mb-1 hidden px-2.5 text-[11px] font-bold tracking-wider uppercase text-slate-400 md:block">
                 {c.catGroupFormat}
               </div>
               {formatCats.map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setFilter(cat.id)}
-                  className={cn(
-                    "flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors",
-                    filter === cat.id
-                      ? "bg-[#eef2f8] font-semibold text-foreground"
-                      : "text-slate-600 hover:bg-secondary hover:text-foreground",
-                  )}
-                >
-                  <span>{cat.label}</span>
-                  <span className="font-mono text-[11px] opacity-60">{cat.count}</span>
-                </button>
-              ))}
-
-              <div className="mt-4 mb-1 hidden px-2.5 text-[11px] font-bold tracking-wider uppercase text-slate-400 md:block">
-                {c.catGroupEdition}
-              </div>
-              {editionCats.map((cat) => (
                 <button
                   key={cat.id}
                   type="button"
@@ -137,7 +111,7 @@ export function ShowcaseView({ lang, onOpenSample }: ShowcaseViewProps) {
                       className="aspect-[16/10] w-full cursor-pointer overflow-hidden rounded-xl border border-border bg-secondary text-left"
                     >
                       <img
-                        src={item.thumb}
+                        src={assetUrl(item.thumb)}
                         alt={info.title}
                         loading="lazy"
                         className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.025]"
@@ -159,7 +133,7 @@ export function ShowcaseView({ lang, onOpenSample }: ShowcaseViewProps) {
                       <code className="truncate font-mono text-[11.5px] text-slate-400">{item.file}</code>
                       <div className="flex shrink-0 items-center gap-1.5">
                         <Button variant="ghost" size="sm" asChild>
-                          <a href={`./samples/${item.file}`} download={item.file}>
+                          <a href={assetUrl(`samples/${item.file}`)} download={item.file}>
                             <Download />
                             <span>{c.btnDownload}</span>
                           </a>

@@ -11,6 +11,7 @@ import {
   type SampleKind,
 } from "@/data/catalog";
 import { UI_COPY, detectInitialLang, type Lang } from "@/data/i18n";
+import { assetUrl, buildLocalizedUrl, syncDocumentSeo } from "@/lib/assets";
 
 function downloadBlob(bytes: Uint8Array, filename: string, mime: string) {
   const blob = new Blob([bytes as unknown as BlobPart], { type: mime });
@@ -146,7 +147,7 @@ export function App() {
   const loadCatalogSample = useCallback(
     async (sampleId: string) => {
       const entry = SHOWCASE_CATALOG.find((item) => item.id === sampleId) ?? SHOWCASE_CATALOG[0];
-      const res = await fetch(`./samples/${entry.file}`);
+      const res = await fetch(assetUrl(`samples/${entry.file}`));
       if (!res.ok) return;
       const bytes = new Uint8Array(await res.arrayBuffer());
       await openBytes(entry.file, bytes, entry.id, entry.initialPage);
@@ -154,11 +155,22 @@ export function App() {
     [openBytes],
   );
 
-  // Sync <html lang> and document.title
+  // Sync <html lang>, <title>, <meta description>, OG tags, and canonical URL for EN / zh-CN SEO
   useEffect(() => {
-    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
-    document.title = UI_COPY[lang].pageTitle;
-  }, [lang]);
+    const copy = UI_COPY[lang];
+    const title =
+      activeView === "showcase"
+        ? copy.showcaseTitle
+        : activeView === "docs"
+          ? copy.docsTitle
+          : copy.pageTitle;
+    syncDocumentSeo({
+      lang,
+      title,
+      description: copy.pageDescription,
+      hash: window.location.hash,
+    });
+  }, [lang, activeView, docSlug]);
 
   // Boot WASM engine once
   useEffect(() => {
@@ -270,11 +282,17 @@ export function App() {
     } catch {
       // ignore restricted storage
     }
+    const targetHash = activeView === "docs" ? `#docs/${docSlug}` : `#${activeView}`;
+    try {
+      history.replaceState(null, "", buildLocalizedUrl(nextLang, targetHash));
+    } catch {
+      // ignore history errors on file:// origins
+    }
     const currentEntry = SHOWCASE_CATALOG.find((item) => item.id === activeSampleId);
     if (currentEntry && currentEntry.kind !== "csv") {
       const pairedId =
-        currentEntry.initialPage === 2 && nextLang === "zh"
-          ? "pptx-chart-zh"
+        currentEntry.initialPage === 2
+          ? `pptx-chart-${nextLang}`
           : getPrimarySampleIdForKind(currentEntry.kind, nextLang);
       void loadCatalogSample(pairedId);
     }

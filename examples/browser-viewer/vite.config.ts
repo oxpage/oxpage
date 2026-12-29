@@ -9,6 +9,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");
 const samplesDir = path.resolve(repoRoot, "examples/samples");
 const assetsDir = path.resolve(repoRoot, "assets");
+const SITE_ORIGIN = "https://oxpage.github.io";
 
 const MIME: Record<string, string> = {
   ".svg": "image/svg+xml",
@@ -19,6 +20,33 @@ const MIME: Record<string, string> = {
   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   ".csv": "text/csv; charset=utf-8",
 };
+
+function buildSitemapXml(): string {
+  const lastmod = new Date().toISOString().slice(0, 10);
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>${SITE_ORIGIN}/</loc>
+    <lastmod>${lastmod}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="${SITE_ORIGIN}/" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="${SITE_ORIGIN}/zh-CN/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="${SITE_ORIGIN}/" />
+  </url>
+  <url>
+    <loc>${SITE_ORIGIN}/zh-CN/</loc>
+    <lastmod>${lastmod}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="${SITE_ORIGIN}/zh-CN/" />
+    <xhtml:link rel="alternate" hreflang="en" href="${SITE_ORIGIN}/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="${SITE_ORIGIN}/" />
+  </url>
+</urlset>
+`;
+}
 
 function oxpageStaticAssetsPlugin(): Plugin {
   return {
@@ -74,6 +102,11 @@ function oxpageStaticAssetsPlugin(): Plugin {
         copyFileSync(indexHtml, path.join(outDir, "404.html"));
       }
       writeFileSync(path.join(outDir, ".nojekyll"), "");
+      writeFileSync(
+        path.join(outDir, "robots.txt"),
+        `User-agent: *\nAllow: /\n\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n`,
+      );
+      writeFileSync(path.join(outDir, "sitemap.xml"), buildSitemapXml());
     },
   };
 }
@@ -100,5 +133,11 @@ export default defineConfig({
     target: "es2022",
     outDir: "dist",
     emptyOutDir: true,
+    rollupOptions: {
+      input: {
+        main: path.resolve(__dirname, "index.html"),
+        zhCN: path.resolve(__dirname, "zh-CN/index.html"),
+      },
+    },
   },
 });

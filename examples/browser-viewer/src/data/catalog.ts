@@ -157,6 +157,25 @@ export const SHOWCASE_CATALOG: ShowcaseItem[] = [
     },
   },
   {
+    id: "pptx-chart-en",
+    kind: "pptx",
+    edition: "en",
+    file: "oxpage-launch-deck-en.pptx",
+    initialPage: 2,
+    thumb: "./oxpage-assets/preview-pptx-chart-en.png",
+    pagesLabel: { en: "Slide 3 · Native Chart", zh: "第 3 页 · 原生图表" },
+    en: {
+      catLabel: "PPTX · Native Chart",
+      title: "Native OOXML Clustered Column Chart",
+      desc: "Jumps straight to Slide 3 to inspect pure-Rust OOXML chart auto-scaling, axis ticks, gridlines, legend positioning, and multi-series bars.",
+    },
+    zh: {
+      catLabel: "PPTX · 原生图表",
+      title: "原生 OOXML 柱状图（英文版第 3 页）",
+      desc: "直达第 3 页检阅原生 OOXML 柱状图坐标轴自动刻度、网格线与图例渲染。",
+    },
+  },
+  {
     id: "csv",
     kind: "csv",
     edition: "all",
@@ -177,11 +196,8 @@ export const SHOWCASE_CATALOG: ShowcaseItem[] = [
   },
 ];
 
-export function getOrderedCatalog(lang: Lang): ShowcaseItem[] {
-  return [...SHOWCASE_CATALOG].sort((a, b) => {
-    const score = (item: ShowcaseItem) => (item.edition === lang ? 0 : item.edition === "all" ? 2 : 1);
-    return score(a) - score(b);
-  });
+export function getLocalizedCatalog(lang: Lang): ShowcaseItem[] {
+  return SHOWCASE_CATALOG.filter((item) => item.edition === lang || item.edition === "all");
 }
 
 export function getPrimarySampleIdForKind(kind: SampleKind, lang: Lang): string {

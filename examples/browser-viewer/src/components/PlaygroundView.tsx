@@ -28,6 +28,7 @@ import {
   type SampleKind,
 } from "@/data/catalog";
 import { UI_COPY, type Lang } from "@/data/i18n";
+import { assetUrl } from "@/lib/assets";
 import { cn } from "@/lib/utils";
 
 const DOT_COLORS: Record<SampleKind, string> = {
@@ -159,7 +160,7 @@ export function PlaygroundView({
             <div className="flex flex-wrap items-center gap-2">
               {activeEntry && (
                 <Button variant="outline" asChild>
-                  <a href={`./samples/${activeEntry.file}`} download={activeEntry.file}>
+                  <a href={assetUrl(`samples/${activeEntry.file}`)} download={activeEntry.file}>
                     <Download />
                     <span>{c.downloadSample}</span>
                   </a>
