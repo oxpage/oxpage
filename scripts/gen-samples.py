@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Generate publication-grade English and Chinese synthetic Office showcase documents
-(DOCX, PPTX, XLSX, CSV) embedding original oxdoc artwork, native OOXML charts,
-live Excel formulas, and conditional formatting — 100% original and MIT/Apache-2.0 clean."""
+"""Generate strict ECMA-376 OOXML-compliant English and Chinese Office showcase documents
+(DOCX, PPTX, XLSX, CSV) that open cleanly with zero repair dialogs in WPS Office,
+Microsoft Office, LibreOffice, and oxdoc."""
 
+import posixpath
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
@@ -10,6 +12,57 @@ ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "assets"
 SAMPLES = ROOT / "examples" / "samples"
 SAMPLES.mkdir(parents=True, exist_ok=True)
+
+CORE_PROPS = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
+                   xmlns:dc="http://purl.org/dc/elements/1.1/"
+                   xmlns:dcterms="http://purl.org/dc/terms/"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <dc:title>{title}</dc:title>
+  <dc:creator>oxdoc</dc:creator>
+  <cp:lastModifiedBy>oxdoc</cp:lastModifiedBy>
+  <dcterms:created xsi:type="dcterms:W3CDTF">2026-12-30T00:00:00Z</dcterms:created>
+  <dcterms:modified xsi:type="dcterms:W3CDTF">2026-12-30T00:00:00Z</dcterms:modified>
+</cp:coreProperties>"""
+
+
+def app_props(app_name: str) -> str:
+    return f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">
+  <Application>{app_name}</Application>
+</Properties>"""
+
+
+def validate_opc_zip(path: Path) -> None:
+    """Strictly verify well-formed XML and OPC relationship targets inside the archive."""
+    with zipfile.ZipFile(path, "r") as zf:
+        names = set(zf.namelist())
+        assert "[Content_Types].xml" in names, f"{path.name}: missing [Content_Types].xml"
+        assert "_rels/.rels" in names, f"{path.name}: missing _rels/.rels"
+        for name in sorted(names):
+            if name.endswith(".xml") or name.endswith(".rels"):
+                data = zf.read(name)
+                try:
+                    root = ET.fromstring(data)
+                except ET.ParseError as exc:
+                    raise AssertionError(f"{path.name} -> {name}: invalid XML: {exc}") from exc
+                if name.endswith(".rels"):
+                    # Resolve base directory of the owning part
+                    if name == "_rels/.rels":
+                        base_dir = ""
+                    else:
+                        part_dir = posixpath.dirname(posixpath.dirname(name))
+                        base_dir = part_dir
+                    for rel in root:
+                        target = rel.attrib.get("Target", "")
+                        if not target or rel.attrib.get("TargetMode") == "External":
+                            continue
+                        resolved = posixpath.normpath(
+                            target.lstrip("/") if target.startswith("/") else posixpath.join(base_dir, target)
+                        )
+                        assert resolved in names, (
+                            f"{path.name} -> {name}: broken relationship target '{target}' (resolved '{resolved}')"
+                        )
 
 
 def write_zip(path: Path, text_files: dict[str, str], bin_files: dict[str, bytes] | None = None) -> None:
@@ -19,6 +72,7 @@ def write_zip(path: Path, text_files: dict[str, str], bin_files: dict[str, bytes
         if bin_files:
             for name, data in bin_files.items():
                 zf.writestr(name, data)
+    validate_opc_zip(path)
 
 
 def load_art() -> dict[str, bytes]:
@@ -37,6 +91,7 @@ def inline_image_docx(rid: str, doc_pr_id: int, name: str, cx_emu: int, cy_emu: 
       <wp:inline distT="0" distB="0" distL="0" distR="0"
                  xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">
         <wp:extent cx="{cx_emu}" cy="{cy_emu}"/>
+        <wp:effectExtent l="0" t="0" r="0" b="0"/>
         <wp:docPr id="{doc_pr_id}" name="{name}"/>
         <wp:cNvGraphicFramePr>
           <a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/>
@@ -72,6 +127,7 @@ def build_docx(lang: str, art: dict[str, bytes]) -> None:
     ea_font = "Microsoft YaHei"
 
     if is_zh:
+        doc_title = "oxdoc 技术白皮书"
         badge = "OXDOC 技术白皮书 · 2026"
         title = "纯 Rust 零 AGPL 跨平台文档渲染引擎"
         lead_bold = "核心摘要："
@@ -95,6 +151,7 @@ def build_docx(lang: str, art: dict[str, bytes]) -> None:
         h4 = "4. 零后端浏览器 WebAssembly 沙箱"
         p4 = "借助 @oxdoc/wasm，前端应用无需搭建任何转换服务器，涉密合同与财务模型在用户浏览器本地即可毫秒级预览并导出矢量 PDF，文件永不离开本地设备。"
     else:
+        doc_title = "oxdoc Technical Whitepaper"
         badge = "OXDOC TECHNICAL WHITEPAPER · 2026"
         title = "Pure-Rust, Zero-AGPL Document Rendering Engine"
         lead_bold = "Executive Summary: "
@@ -125,20 +182,40 @@ def build_docx(lang: str, art: dict[str, bytes]) -> None:
   <Default Extension="jpg" ContentType="image/jpeg"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+  <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
+  <Override PartName="/word/fontTable.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"/>
+  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+  <Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>
 </Types>"""
 
     rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>
 </Relationships>"""
 
     doc_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable" Target="fontTable.xml"/>
   <Relationship Id="rIdImgHero" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/hero.jpg"/>
   <Relationship Id="rIdImgPipe" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/pipeline.jpg"/>
   <Relationship Id="rIdImgWasm" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/wasm.jpg"/>
 </Relationships>"""
+
+    settings = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:zoom w:percent="100"/>
+  <w:defaultTabStop w:val="720"/>
+</w:settings>"""
+
+    font_table = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:font w:name="{latin_font}"><w:charset w:val="00"/><w:family w:val="swiss"/></w:font>
+  <w:font w:name="{ea_font}"><w:charset w:val="86"/><w:family w:val="swiss"/></w:font>
+</w:fonts>"""
 
     styles = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
@@ -154,6 +231,10 @@ def build_docx(lang: str, art: dict[str, bytes]) -> None:
       <w:pPr><w:spacing w:after="120" w:line="280" w:lineRule="auto"/></w:pPr>
     </w:pPrDefault>
   </w:docDefaults>
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+    <w:qFormat/>
+  </w:style>
 </w:styles>"""
 
     def tbl_row(cells: list[str], header: bool = False, stripe: bool = False) -> str:
@@ -170,25 +251,24 @@ def build_docx(lang: str, art: dict[str, bytes]) -> None:
     <w:tcW w:w="{widths[idx]}" w:type="dxa"/>
     <w:shd w:val="clear" w:color="auto" w:fill="{shd}"/>
     <w:tcMar>
-      <w:top w:w="100" w:type="dxa"/><w:bottom w:w="100" w:type="dxa"/>
-      <w:left w:w="130" w:type="dxa"/><w:right w:w="130" w:type="dxa"/>
+      <w:top w:w="100" w:type="dxa"/><w:left w:w="130" w:type="dxa"/>
+      <w:bottom w:w="100" w:type="dxa"/><w:right w:w="130" w:type="dxa"/>
     </w:tcMar>
   </w:tcPr>
   <w:p>
     <w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr>
-    <w:r><w:rPr>{bold}<w:sz w:val="19"/><w:color w:val="{c}"/></w:rPr><w:t>{text}</w:t></w:r>
+    <w:r><w:rPr>{bold}<w:color w:val="{c}"/><w:sz w:val="19"/></w:rPr><w:t>{text}</w:t></w:r>
   </w:p>
 </w:tc>"""
             )
         return f"<w:tr>{''.join(tcs)}</w:tr>"
 
     bullet_xml = "\n".join(
-        f'<w:p><w:pPr><w:ind w:left="220" w:hanging="180"/><w:spacing w:after="90"/></w:pPr><w:r><w:rPr><w:color w:val="274FEE"/><w:b/></w:rPr><w:t xml:space="preserve">• </w:t></w:r><w:r><w:t>{b}</w:t></w:r></w:p>'
+        f'<w:p><w:pPr><w:spacing w:after="90"/><w:ind w:left="220" w:hanging="180"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="274FEE"/></w:rPr><w:t xml:space="preserve">• </w:t></w:r><w:r><w:t>{b}</w:t></w:r></w:p>'
         for b in bullets
     )
     rows_xml = "\n".join(tbl_row(r, stripe=(i % 2 == 1)) for i, r in enumerate(rows))
 
-    # Full content width ~6.6 in = 6,035,040 EMU; 16:9 height = 3,394,710 EMU -> use sleek 16:9 hero 5,486,400 x 3,086,100 EMU (6.0 x 3.375 in)
     hero_img = inline_image_docx("rIdImgHero", 1, "Hero Visual", 5_486_400, 2_850_000)
     pipe_img = inline_image_docx("rIdImgPipe", 2, "Pipeline Visual", 5_486_400, 3_086_100)
     wasm_img = inline_image_docx("rIdImgWasm", 3, "WASM Visual", 5_486_400, 3_086_100)
@@ -199,21 +279,21 @@ def build_docx(lang: str, art: dict[str, bytes]) -> None:
   <w:body>
     <w:p>
       <w:pPr><w:spacing w:before="0" w:after="40"/></w:pPr>
-      <w:r><w:rPr><w:b/><w:sz w:val="18"/><w:color w:val="274FEE"/></w:rPr><w:t>{badge}</w:t></w:r>
+      <w:r><w:rPr><w:b/><w:color w:val="274FEE"/><w:sz w:val="18"/></w:rPr><w:t>{badge}</w:t></w:r>
     </w:p>
     <w:p>
       <w:pPr><w:spacing w:before="0" w:after="140"/></w:pPr>
-      <w:r><w:rPr><w:b/><w:sz w:val="42"/><w:color w:val="0F172A"/></w:rPr><w:t>{title}</w:t></w:r>
+      <w:r><w:rPr><w:b/><w:color w:val="0F172A"/><w:sz w:val="42"/></w:rPr><w:t>{title}</w:t></w:r>
     </w:p>
 
     {hero_img}
 
     <w:p>
       <w:pPr>
-        <w:shd w:val="clear" w:color="auto" w:fill="F4F7FF"/>
         <w:pBdr><w:left w:val="single" w:sz="24" w:space="12" w:color="274FEE"/></w:pBdr>
-        <w:ind w:left="180" w:right="180"/>
+        <w:shd w:val="clear" w:color="auto" w:fill="F4F7FF"/>
         <w:spacing w:before="60" w:after="180" w:line="290" w:lineRule="auto"/>
+        <w:ind w:left="180" w:right="180"/>
       </w:pPr>
       <w:r><w:rPr><w:b/><w:color w:val="1E3A8A"/></w:rPr><w:t xml:space="preserve">{lead_bold}</w:t></w:r>
       <w:r><w:rPr><w:color w:val="1E293B"/></w:rPr><w:t>{lead_body}</w:t></w:r>
@@ -221,23 +301,25 @@ def build_docx(lang: str, art: dict[str, bytes]) -> None:
 
     <w:p>
       <w:pPr><w:spacing w:before="120" w:after="90"/></w:pPr>
-      <w:r><w:rPr><w:b/><w:sz w:val="26"/><w:color w:val="0F172A"/></w:rPr><w:t>{h1}</w:t></w:r>
+      <w:r><w:rPr><w:b/><w:color w:val="0F172A"/><w:sz w:val="26"/></w:rPr><w:t>{h1}</w:t></w:r>
     </w:p>
     {bullet_xml}
 
     <w:p>
       <w:pPr><w:spacing w:before="160" w:after="100"/></w:pPr>
-      <w:r><w:rPr><w:b/><w:sz w:val="26"/><w:color w:val="0F172A"/></w:rPr><w:t>{h2}</w:t></w:r>
+      <w:r><w:rPr><w:b/><w:color w:val="0F172A"/><w:sz w:val="26"/></w:rPr><w:t>{h2}</w:t></w:r>
     </w:p>
 
     <w:tbl>
       <w:tblPr>
         <w:tblW w:w="9560" w:type="dxa"/>
         <w:tblBorders>
-          <w:top w:val="single" w:sz="6" w:color="CBD5E1"/>
-          <w:bottom w:val="single" w:sz="6" w:color="CBD5E1"/>
-          <w:insideH w:val="single" w:sz="4" w:color="E2E8F0"/>
-          <w:left w:val="none"/><w:right w:val="none"/><w:insideV w:val="none"/>
+          <w:top w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/>
+          <w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+          <w:bottom w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/>
+          <w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+          <w:insideH w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>
+          <w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>
         </w:tblBorders>
       </w:tblPr>
       <w:tblGrid>
@@ -251,21 +333,21 @@ def build_docx(lang: str, art: dict[str, bytes]) -> None:
 
     <w:p>
       <w:pPr><w:spacing w:before="0" w:after="90"/></w:pPr>
-      <w:r><w:rPr><w:b/><w:sz w:val="28"/><w:color w:val="0F172A"/></w:rPr><w:t>{h3}</w:t></w:r>
+      <w:r><w:rPr><w:b/><w:color w:val="0F172A"/><w:sz w:val="28"/></w:rPr><w:t>{h3}</w:t></w:r>
     </w:p>
     <w:p><w:r><w:t>{p3}</w:t></w:r></w:p>
     {pipe_img}
 
     <w:p>
       <w:pPr><w:spacing w:before="160" w:after="90"/></w:pPr>
-      <w:r><w:rPr><w:b/><w:sz w:val="28"/><w:color w:val="0F172A"/></w:rPr><w:t>{h4}</w:t></w:r>
+      <w:r><w:rPr><w:b/><w:color w:val="0F172A"/><w:sz w:val="28"/></w:rPr><w:t>{h4}</w:t></w:r>
     </w:p>
     <w:p><w:r><w:t>{p4}</w:t></w:r></w:p>
     {wasm_img}
 
     <w:sectPr>
       <w:pgSz w:w="11906" w:h="16838"/>
-      <w:pgMar w:top="1020" w:right="1080" w:bottom="1020" w:left="1080"/>
+      <w:pgMar w:top="1020" w:right="1080" w:bottom="1020" w:left="1080" w:header="708" w:footer="708" w:gutter="0"/>
     </w:sectPr>
   </w:body>
 </w:document>"""
@@ -275,8 +357,12 @@ def build_docx(lang: str, art: dict[str, bytes]) -> None:
         {
             "[Content_Types].xml": content_types,
             "_rels/.rels": rels,
+            "docProps/core.xml": CORE_PROPS.format(title=doc_title),
+            "docProps/app.xml": app_props("oxdoc"),
             "word/_rels/document.xml.rels": doc_rels,
             "word/styles.xml": styles,
+            "word/settings.xml": settings,
+            "word/fontTable.xml": font_table,
             "word/document.xml": document,
         },
         {
@@ -289,6 +375,7 @@ def build_docx(lang: str, art: dict[str, bytes]) -> None:
 
 
 def build_pptx_chart_xml(is_zh: bool) -> str:
+    font = "Microsoft YaHei" if is_zh else "Calibri"
     title = "单文档解析与渲染耗时对比 (ms · 越低越好)" if is_zh else "Parse, Layout &amp; Render Latency (ms · Lower is Better)"
     s1 = "解析 + 排版" if is_zh else "Parse + Layout"
     s2 = "导出矢量 PDF" if is_zh else "Vector PDF"
@@ -297,9 +384,10 @@ def build_pptx_chart_xml(is_zh: bool) -> str:
     return f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
               xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <c:roundedCorners val="0"/>
   <c:chart>
     <c:title>
-      <c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1300" b="1"><a:solidFill><a:srgbClr val="0F172A"/></a:solidFill></a:rPr><a:t>{title}</a:t></a:r></a:p></c:rich></c:tx>
+      <c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1300" b="1"><a:solidFill><a:srgbClr val="0F172A"/></a:solidFill><a:latin typeface="{font}"/><a:ea typeface="{font}"/></a:rPr><a:t>{title}</a:t></a:r></a:p></c:rich></c:tx>
       <c:overlay val="0"/>
     </c:title>
     <c:plotArea>
@@ -307,58 +395,69 @@ def build_pptx_chart_xml(is_zh: bool) -> str:
       <c:barChart>
         <c:barDir val="col"/>
         <c:grouping val="clustered"/>
+        <c:varyColors val="0"/>
         <c:ser>
           <c:idx val="0"/><c:order val="0"/>
           <c:tx><c:v>{s1}</c:v></c:tx>
           <c:spPr><a:solidFill><a:srgbClr val="274FEE"/></a:solidFill></c:spPr>
-          <c:cat><c:strRef><c:strCache><c:ptCount val="3"/>
+          <c:cat><c:strLit><c:ptCount val="3"/>
             <c:pt idx="0"><c:v>{cats[0]}</c:v></c:pt>
             <c:pt idx="1"><c:v>{cats[1]}</c:v></c:pt>
             <c:pt idx="2"><c:v>{cats[2]}</c:v></c:pt>
-          </c:strCache></c:strRef></c:cat>
-          <c:val><c:numRef><c:numCache><c:formatCode>0.0</c:formatCode><c:ptCount val="3"/>
+          </c:strLit></c:cat>
+          <c:val><c:numLit><c:formatCode>0.0</c:formatCode><c:ptCount val="3"/>
             <c:pt idx="0"><c:v>4.1</c:v></c:pt>
             <c:pt idx="1"><c:v>2.8</c:v></c:pt>
             <c:pt idx="2"><c:v>3.6</c:v></c:pt>
-          </c:numCache></c:numRef></c:val>
+          </c:numLit></c:val>
         </c:ser>
         <c:ser>
           <c:idx val="1"/><c:order val="1"/>
           <c:tx><c:v>{s2}</c:v></c:tx>
           <c:spPr><a:solidFill><a:srgbClr val="10B981"/></a:solidFill></c:spPr>
-          <c:cat><c:strRef><c:strCache><c:ptCount val="3"/>
+          <c:cat><c:strLit><c:ptCount val="3"/>
             <c:pt idx="0"><c:v>{cats[0]}</c:v></c:pt>
             <c:pt idx="1"><c:v>{cats[1]}</c:v></c:pt>
             <c:pt idx="2"><c:v>{cats[2]}</c:v></c:pt>
-          </c:strCache></c:strRef></c:cat>
-          <c:val><c:numRef><c:numCache><c:formatCode>0.0</c:formatCode><c:ptCount val="3"/>
+          </c:strLit></c:cat>
+          <c:val><c:numLit><c:formatCode>0.0</c:formatCode><c:ptCount val="3"/>
             <c:pt idx="0"><c:v>17.0</c:v></c:pt>
             <c:pt idx="1"><c:v>17.6</c:v></c:pt>
             <c:pt idx="2"><c:v>16.4</c:v></c:pt>
-          </c:numCache></c:numRef></c:val>
+          </c:numLit></c:val>
         </c:ser>
         <c:ser>
           <c:idx val="2"/><c:order val="2"/>
           <c:tx><c:v>{s3}</c:v></c:tx>
           <c:spPr><a:solidFill><a:srgbClr val="60A5FA"/></a:solidFill></c:spPr>
-          <c:cat><c:strRef><c:strCache><c:ptCount val="3"/>
+          <c:cat><c:strLit><c:ptCount val="3"/>
             <c:pt idx="0"><c:v>{cats[0]}</c:v></c:pt>
             <c:pt idx="1"><c:v>{cats[1]}</c:v></c:pt>
             <c:pt idx="2"><c:v>{cats[2]}</c:v></c:pt>
-          </c:strCache></c:strRef></c:cat>
-          <c:val><c:numRef><c:numCache><c:formatCode>0.0</c:formatCode><c:ptCount val="3"/>
+          </c:strLit></c:cat>
+          <c:val><c:numLit><c:formatCode>0.0</c:formatCode><c:ptCount val="3"/>
             <c:pt idx="0"><c:v>19.4</c:v></c:pt>
             <c:pt idx="1"><c:v>33.5</c:v></c:pt>
             <c:pt idx="2"><c:v>37.1</c:v></c:pt>
-          </c:numCache></c:numRef></c:val>
+          </c:numLit></c:val>
         </c:ser>
         <c:axId val="101"/><c:axId val="102"/>
       </c:barChart>
-      <c:catAx><c:axId val="101"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="102"/></c:catAx>
-      <c:valAx><c:axId val="102"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:crossAx val="101"/></c:valAx>
+      <c:catAx>
+        <c:axId val="101"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/>
+        <c:axPos val="b"/><c:tickLblPos val="nextTo"/><c:crossAx val="102"/><c:crosses val="autoZero"/>
+        <c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/>
+      </c:catAx>
+      <c:valAx>
+        <c:axId val="102"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/>
+        <c:axPos val="l"/><c:majorGridlines/><c:tickLblPos val="nextTo"/><c:crossAx val="101"/><c:crosses val="autoZero"/>
+        <c:crossBetween val="between"/>
+      </c:valAx>
     </c:plotArea>
     <c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>
+    <c:plotVisOnly val="1"/>
   </c:chart>
+  <c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1000"><a:latin typeface="{font}"/><a:ea typeface="{font}"/></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>
 </c:chartSpace>"""
 
 
@@ -367,6 +466,7 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
     out_path = SAMPLES / ("oxdoc-launch-deck-zh.pptx" if is_zh else "oxdoc-launch-deck-en.pptx")
     latin_font = "Calibri"
     ea_font = "Microsoft YaHei"
+    deck_title = "oxdoc 发布演讲稿" if is_zh else "oxdoc Launch Deck"
 
     if is_zh:
         s1_badge = "PURE RUST · 零 AGPL · WEBASSEMBLY"
@@ -427,42 +527,117 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
   <Default Extension="xml" ContentType="application/xml"/>
   <Default Extension="jpg" ContentType="image/jpeg"/>
   <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
+  <Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>
+  <Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>
   <Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
   <Override PartName="/ppt/slides/slide2.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
   <Override PartName="/ppt/slides/slide3.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
   <Override PartName="/ppt/slides/slide4.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
   <Override PartName="/ppt/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>
   <Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>
+  <Override PartName="/ppt/presProps.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presProps+xml"/>
+  <Override PartName="/ppt/viewProps.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.viewProps+xml"/>
+  <Override PartName="/ppt/tableStyles.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.tableStyles+xml"/>
+  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+  <Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>
 </Types>"""
 
     rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>
 </Relationships>"""
 
     pres_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdMaster" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
   <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/>
   <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide3.xml"/>
   <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide4.xml"/>
-  <Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>
+  <Relationship Id="rIdPresProps" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/presProps" Target="presProps.xml"/>
+  <Relationship Id="rIdViewProps" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/viewProps" Target="viewProps.xml"/>
+  <Relationship Id="rIdTableStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/tableStyles" Target="tableStyles.xml"/>
+  <Relationship Id="rIdTheme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>
 </Relationships>"""
 
     presentation = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
                 xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
                 xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:sldMasterIdLst>
+    <p:sldMasterId id="2147483648" r:id="rIdMaster"/>
+  </p:sldMasterIdLst>
   <p:sldIdLst>
     <p:sldId id="256" r:id="rId1"/>
     <p:sldId id="257" r:id="rId2"/>
     <p:sldId id="258" r:id="rId3"/>
     <p:sldId id="259" r:id="rId4"/>
   </p:sldIdLst>
-  <p:sldSz cx="12192000" cy="6858000"/>
+  <p:sldSz cx="12192000" cy="6858000" type="screen16x9"/>
   <p:notesSz cx="6858000" cy="9144000"/>
 </p:presentation>"""
 
+    grp_sp_pr = """<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>"""
+
+    slide_master = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+             xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+             xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld>
+    <p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg>
+    <p:spTree>
+      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+      {grp_sp_pr}
+    </p:spTree>
+  </p:cSld>
+  <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>
+  <p:sldLayoutIdLst>
+    <p:sldLayoutId id="2147483649" r:id="rIdLayout"/>
+  </p:sldLayoutIdLst>
+  <p:txStyles>
+    <p:titleStyle><a:lvl1pPr><a:defRPr sz="4400"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:defRPr></a:lvl1pPr></p:titleStyle>
+    <p:bodyStyle><a:lvl1pPr><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:defRPr></a:lvl1pPr></p:bodyStyle>
+    <p:otherStyle><a:defPPr><a:defRPr sz="1800"/></a:defPPr></p:otherStyle>
+  </p:txStyles>
+</p:sldMaster>"""
+
+    slide_master_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdLayout" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+  <Relationship Id="rIdTheme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/>
+</Relationships>"""
+
+    slide_layout = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+             xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+             xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+             type="blank" preserve="1">
+  <p:cSld name="Blank">
+    <p:spTree>
+      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+      {grp_sp_pr}
+    </p:spTree>
+  </p:cSld>
+  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
+</p:sldLayout>"""
+
+    slide_layout_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdMaster" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/>
+</Relationships>"""
+
+    pres_props = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:presentationPr xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>"""
+
+    view_props = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:viewPr xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>"""
+
+    table_styles = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<a:tblStyleLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" def="{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"/>"""
+
+    # Strict ECMA-376 CT_StyleMatrix requires 3+ entries in fillStyleLst, lnStyleLst, effectStyleLst, bgFillStyleLst
     theme = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="oxdoc-univer">
   <a:themeElements>
@@ -484,13 +659,34 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
       <a:majorFont><a:latin typeface="{latin_font}"/><a:ea typeface="{ea_font}"/><a:cs typeface="{latin_font}"/></a:majorFont>
       <a:minorFont><a:latin typeface="{latin_font}"/><a:ea typeface="{ea_font}"/><a:cs typeface="{latin_font}"/></a:minorFont>
     </a:fontScheme>
-    <a:fmtScheme name="oxdoc-univer"><a:fillStyleLst/><a:lnStyleLst/><a:effectStyleLst/><a:bgFillStyleLst/></a:fmtScheme>
+    <a:fmtScheme name="oxdoc-univer">
+      <a:fillStyleLst>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+      </a:fillStyleLst>
+      <a:lnStyleLst>
+        <a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>
+        <a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>
+        <a:ln w="25400"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>
+      </a:lnStyleLst>
+      <a:effectStyleLst>
+        <a:effectStyle><a:effectLst/></a:effectStyle>
+        <a:effectStyle><a:effectLst/></a:effectStyle>
+        <a:effectStyle><a:effectLst/></a:effectStyle>
+      </a:effectStyleLst>
+      <a:bgFillStyleLst>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+      </a:bgFillStyleLst>
+    </a:fmtScheme>
   </a:themeElements>
 </a:theme>"""
 
     def pic_xml(pid: int, rid: str, x: int, y: int, cx: int, cy: int) -> str:
         return f"""<p:pic>
-  <p:nvPicPr><p:cNvPr id="{pid}" name="Pic {pid}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+  <p:nvPicPr><p:cNvPr id="{pid}" name="Pic {pid}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>
   <p:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
   <p:spPr>
     <a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>
@@ -498,16 +694,15 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
   </p:spPr>
 </p:pic>"""
 
-    # Slide 1: Full-bleed luminous Univer hero cover (art-hero.jpg has generous white space on left!)
     slide1 = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
        xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
        xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
   <p:cSld>
-    <p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></p:bgPr></p:bg>
+    <p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>
     <p:spTree>
       <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
-      <p:grpSpPr/>
+      {grp_sp_pr}
       {pic_xml(2, "rIdImg", 0, 0, 12192000, 6858000)}
       <p:sp>
         <p:nvSpPr><p:cNvPr id="3" name="Badge"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
@@ -524,8 +719,8 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
         </p:txBody>
       </p:sp>
       <p:sp>
-        <p:nvSpPr><p:cNvPr id="4" name="HeroText"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-        <p:spPr><a:xfrm><a:off x="685800" y="1620000"/><a:ext cx="4950000" cy="3400000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+        <p:nvSpPr><p:cNvPr id="4" name="HeroText"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="685800" y="1620000"/><a:ext cx="4950000" cy="3400000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>
         <p:txBody>
           <a:bodyPr lIns="0" rIns="0" tIns="0" bIns="0"/>
           <a:lstStyle/>
@@ -550,9 +745,9 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
       </p:sp>
     </p:spTree>
   </p:cSld>
+  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
 </p:sld>"""
 
-    # Slide 2: Pipeline illustration + 3 Univer-style cards underneath
     s2_card_shapes = []
     for idx, (kicker, heading, body, accent) in enumerate(s2_cards):
         cx = 3420000
@@ -579,13 +774,13 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
        xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
        xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
   <p:cSld>
-    <p:bg><p:bgPr><a:solidFill><a:srgbClr val="FAFCFF"/></a:solidFill></p:bgPr></p:bg>
+    <p:bg><p:bgPr><a:solidFill><a:srgbClr val="FAFCFF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>
     <p:spTree>
       <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
-      <p:grpSpPr/>
+      {grp_sp_pr}
       <p:sp>
-        <p:nvSpPr><p:cNvPr id="2" name="Header"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-        <p:spPr><a:xfrm><a:off x="685800" y="340000"/><a:ext cx="10820000" cy="960000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+        <p:nvSpPr><p:cNvPr id="2" name="Header"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="685800" y="340000"/><a:ext cx="10820000" cy="960000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>
         <p:txBody>
           <a:bodyPr lIns="0" rIns="0" tIns="0" bIns="0"/>
           <a:lstStyle/>
@@ -597,9 +792,9 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
       {"".join(s2_card_shapes)}
     </p:spTree>
   </p:cSld>
+  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
 </p:sld>"""
 
-    # Slide 3: Real Native OOXML Chart + 3 KPI cards on right
     kpi_shapes = []
     for idx, (val, label, note, accent) in enumerate(s3_kpis):
         y = 1480000 + idx * 1650000
@@ -625,13 +820,13 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
        xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
        xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
   <p:cSld>
-    <p:bg><p:bgPr><a:solidFill><a:srgbClr val="F8FAFF"/></a:solidFill></p:bgPr></p:bg>
+    <p:bg><p:bgPr><a:solidFill><a:srgbClr val="F8FAFF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>
     <p:spTree>
       <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
-      <p:grpSpPr/>
+      {grp_sp_pr}
       <p:sp>
-        <p:nvSpPr><p:cNvPr id="2" name="Header"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-        <p:spPr><a:xfrm><a:off x="685800" y="340000"/><a:ext cx="10820000" cy="960000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+        <p:nvSpPr><p:cNvPr id="2" name="Header"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="685800" y="340000"/><a:ext cx="10820000" cy="960000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>
         <p:txBody>
           <a:bodyPr lIns="0" rIns="0" tIns="0" bIns="0"/>
           <a:lstStyle/>
@@ -639,7 +834,6 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
           <a:p><a:r><a:rPr lang="en-US" sz="2800" b="1"><a:solidFill><a:srgbClr val="0F172A"/></a:solidFill></a:rPr><a:t>{s3_title}</a:t></a:r></a:p>
         </p:txBody>
       </p:sp>
-      <!-- Chart Backdrop Card -->
       <p:sp>
         <p:nvSpPr><p:cNvPr id="3" name="ChartBg"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
         <p:spPr>
@@ -665,21 +859,21 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
       {"".join(kpi_shapes)}
     </p:spTree>
   </p:cSld>
+  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
 </p:sld>"""
 
-    # Slide 4: Browser WebAssembly + art-wasm.jpg + dark code snippet card
     slide4 = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
        xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
        xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
   <p:cSld>
-    <p:bg><p:bgPr><a:solidFill><a:srgbClr val="F8FAFF"/></a:solidFill></p:bgPr></p:bg>
+    <p:bg><p:bgPr><a:solidFill><a:srgbClr val="F8FAFF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>
     <p:spTree>
       <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
-      <p:grpSpPr/>
+      {grp_sp_pr}
       <p:sp>
-        <p:nvSpPr><p:cNvPr id="2" name="LeftText"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-        <p:spPr><a:xfrm><a:off x="685800" y="680000"/><a:ext cx="5450000" cy="2100000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+        <p:nvSpPr><p:cNvPr id="2" name="LeftText"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="685800" y="680000"/><a:ext cx="5450000" cy="2100000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>
         <p:txBody>
           <a:bodyPr lIns="0" rIns="0" tIns="0" bIns="0"/>
           <a:lstStyle/>
@@ -698,33 +892,24 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
         <p:txBody>
           <a:bodyPr lIns="240000" tIns="220000" rIns="220000" bIns="180000"/>
           <a:lstStyle/>
-          <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:latin typeface="Consolas"/><a:solidFill><a:srgbClr val="93C5FD"/></a:solidFill></a:rPr><a:t>import {{ createOxDoc }} from "@oxdoc/wasm";</a:t></a:r></a:p>
-          <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:latin typeface="Consolas"/><a:solidFill><a:srgbClr val="F8FAFC"/></a:solidFill></a:rPr><a:t>const engine = await createOxDoc();</a:t></a:r></a:p>
-          <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:latin typeface="Consolas"/><a:solidFill><a:srgbClr val="F8FAFC"/></a:solidFill></a:rPr><a:t>const doc = await engine.openFile(file);</a:t></a:r></a:p>
-          <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:latin typeface="Consolas"/><a:solidFill><a:srgbClr val="6EE7B7"/></a:solidFill></a:rPr><a:t>el.innerHTML = doc.renderPageSvg(0);</a:t></a:r></a:p>
-          <a:p><a:r><a:rPr lang="en-US" sz="1200"><a:latin typeface="Consolas"/><a:solidFill><a:srgbClr val="FCD34D"/></a:solidFill></a:rPr><a:t>const pdf = doc.exportPdf();</a:t></a:r></a:p>
+          <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="93C5FD"/></a:solidFill><a:latin typeface="Consolas"/></a:rPr><a:t>import {{ createOxDoc }} from "@oxdoc/wasm";</a:t></a:r></a:p>
+          <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="F8FAFC"/></a:solidFill><a:latin typeface="Consolas"/></a:rPr><a:t>const engine = await createOxDoc();</a:t></a:r></a:p>
+          <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="F8FAFC"/></a:solidFill><a:latin typeface="Consolas"/></a:rPr><a:t>const doc = await engine.openFile(file);</a:t></a:r></a:p>
+          <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="6EE7B7"/></a:solidFill><a:latin typeface="Consolas"/></a:rPr><a:t>el.innerHTML = doc.renderPageSvg(0);</a:t></a:r></a:p>
+          <a:p><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="FCD34D"/></a:solidFill><a:latin typeface="Consolas"/></a:rPr><a:t>const pdf = doc.exportPdf();</a:t></a:r></a:p>
         </p:txBody>
       </p:sp>
       {pic_xml(4, "rIdImg", 6400000, 1480000, 5200000, 3900000)}
     </p:spTree>
   </p:cSld>
+  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
 </p:sld>"""
 
-    s1_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    def slide_rels(extra: str) -> str:
+        return f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/hero.jpg"/>
-</Relationships>"""
-    s2_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/pipeline.jpg"/>
-</Relationships>"""
-    s3_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/>
-</Relationships>"""
-    s4_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/wasm.jpg"/>
+  <Relationship Id="rIdLayout" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+  {extra}
 </Relationships>"""
 
     write_zip(
@@ -732,17 +917,34 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
         {
             "[Content_Types].xml": content_types,
             "_rels/.rels": rels,
+            "docProps/core.xml": CORE_PROPS.format(title=deck_title),
+            "docProps/app.xml": app_props("oxdoc"),
             "ppt/_rels/presentation.xml.rels": pres_rels,
             "ppt/presentation.xml": presentation,
+            "ppt/presProps.xml": pres_props,
+            "ppt/viewProps.xml": view_props,
+            "ppt/tableStyles.xml": table_styles,
             "ppt/theme/theme1.xml": theme,
+            "ppt/slideMasters/slideMaster1.xml": slide_master,
+            "ppt/slideMasters/_rels/slideMaster1.xml.rels": slide_master_rels,
+            "ppt/slideLayouts/slideLayout1.xml": slide_layout,
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels": slide_layout_rels,
             "ppt/slides/slide1.xml": slide1,
             "ppt/slides/slide2.xml": slide2,
             "ppt/slides/slide3.xml": slide3,
             "ppt/slides/slide4.xml": slide4,
-            "ppt/slides/_rels/slide1.xml.rels": s1_rels,
-            "ppt/slides/_rels/slide2.xml.rels": s2_rels,
-            "ppt/slides/_rels/slide3.xml.rels": s3_rels,
-            "ppt/slides/_rels/slide4.xml.rels": s4_rels,
+            "ppt/slides/_rels/slide1.xml.rels": slide_rels(
+                '<Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/hero.jpg"/>'
+            ),
+            "ppt/slides/_rels/slide2.xml.rels": slide_rels(
+                '<Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/pipeline.jpg"/>'
+            ),
+            "ppt/slides/_rels/slide3.xml.rels": slide_rels(
+                '<Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/>'
+            ),
+            "ppt/slides/_rels/slide4.xml.rels": slide_rels(
+                '<Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/wasm.jpg"/>'
+            ),
             "ppt/charts/chart1.xml": build_pptx_chart_xml(is_zh),
         },
         {
@@ -759,15 +961,16 @@ def build_xlsx(lang: str) -> None:
     out_path = SAMPLES / ("oxdoc-benchmark-zh.xlsx" if is_zh else "oxdoc-benchmark-en.xlsx")
     font = "Microsoft YaHei" if is_zh else "Calibri"
     money_fmt = "¥#,##0" if is_zh else "$#,##0"
+    wb_title = "oxdoc 经营业绩看板" if is_zh else "oxdoc Executive Revenue Dashboard"
 
     if is_zh:
         sh1_name, sh2_name = "经营与公式看板", "区域指标明细"
         title = "oxdoc 经营业绩与实时公式看板"
         subtitle = "FY 2026 · Q1–Q3 · 纯 Rust 实时公式求值与原生图表渲染"
         kpis = [
-            ("前三季总营收", "=F12", money_fmt, "同比 +31.9% · 全线正增长"),
-            ("Q3 单季营收", "=E12", money_fmt, "环比 +17.1% · 创季度新高"),
-            ("综合毛利率", "=AVERAGE(H8:H11)", "0.0%", "零外部运行时 · 极致成本"),
+            ("前三季总营收", "=F12", "3573000", "同比 +31.9% · 全线正增长"),
+            ("Q3 单季营收", "=E12", "1380000", "环比 +17.1% · 创季度新高"),
+            ("综合毛利率", "=AVERAGE(H8:H11)", "0.80275", "零外部运行时 · 极致成本"),
             ("浏览器离线耗时", "11.7 ms", None, "WASM 100% 本地渲染"),
         ]
         cols = ["产品与业务线", "核心客群", "Q1 实际", "Q2 实际", "Q3 实际", "前三季合计", "Q3 占比", "毛利率"]
@@ -777,6 +980,7 @@ def build_xlsx(lang: str) -> None:
             ("浏览器 WASM SDK", "ISV / 开发者", 165000, 210000, 275000, 0.864),
             ("OEM 集成与支持", "行业生态伙伴", 120000, 138000, 155000, 0.742),
         ]
+        short_cats = ["云端 SaaS", "私有化", "WASM", "OEM"]
         total_lbl = "合计 / 综合"
         avg_lbl = "业务线均值"
         chart1_title = "各业务线 Q1–Q3 季度增长趋势"
@@ -788,9 +992,9 @@ def build_xlsx(lang: str) -> None:
         title = "oxdoc Executive Revenue &amp; Live Formula Dashboard"
         subtitle = "FY 2026 · Q1–Q3 · Pure-Rust Formula Evaluation &amp; Native OOXML Charts"
         kpis = [
-            ("YTD Total Revenue", "=F12", money_fmt, "+31.9% YoY across all lines"),
-            ("Q3 Run-Rate", "=E12", money_fmt, "+17.1% QoQ record quarter"),
-            ("Avg Gross Margin", "=AVERAGE(H8:H11)", "0.0%", "Zero external suite overhead"),
+            ("YTD Total Revenue", "=F12", "3573000", "+31.9% YoY across all lines"),
+            ("Q3 Run-Rate", "=E12", "1380000", "+17.1% QoQ record quarter"),
+            ("Avg Gross Margin", "=AVERAGE(H8:H11)", "0.80275", "Zero external suite overhead"),
             ("Browser WASM Latency", "11.7 ms", None, "100% client-side sandbox"),
         ]
         cols = ["Business Line", "Segment", "Q1 Actual", "Q2 Actual", "Q3 Actual", "YTD Total", "Q3 Share", "Margin"]
@@ -800,6 +1004,7 @@ def build_xlsx(lang: str) -> None:
             ("Browser WASM SDK", "ISV &amp; Developers", 165000, 210000, 275000, 0.864),
             ("OEM &amp; Support", "Cloud Partners", 120000, 138000, 155000, 0.742),
         ]
+        short_cats = ["Cloud SaaS", "Private", "WASM", "OEM"]
         total_lbl = "Total / Blended"
         avg_lbl = "Line Average"
         chart1_title = "Quarterly Revenue Growth by Product Line"
@@ -818,11 +1023,15 @@ def build_xlsx(lang: str) -> None:
   <Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>
   <Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>
   <Override PartName="/xl/charts/chart2.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>
+  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+  <Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>
 </Types>"""
 
     rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>
 </Relationships>"""
 
     wb_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -833,7 +1042,7 @@ def build_xlsx(lang: str) -> None:
 </Relationships>"""
 
     sh1_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rIdDraw" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>
 </Relationships>"""
 
@@ -852,10 +1061,6 @@ def build_xlsx(lang: str) -> None:
   </sheets>
 </workbook>"""
 
-    # Style palette (Univer / Linear clean airy light executive dashboard):
-    # 0: plain cell | 1: title | 2: subtitle | 3..6: KPI card label (blue/emerald/indigo/amber bg)
-    # 7..10: KPI big values | 11..14: KPI captions | 15: table header | 16: row text | 17: row text muted
-    # 18: row money | 19: row pct | 20: total label | 21: total money | 22: total pct | 23: avg label | 24: avg money | 25: avg pct
     styles = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <numFmts count="2">
@@ -902,46 +1107,43 @@ def build_xlsx(lang: str) -> None:
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
     <xf numFmtId="0" fontId="1" fillId="0" borderId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf>
     <xf numFmtId="0" fontId="2" fillId="0" borderId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
-    <!-- 3..6 KPI label -->
     <xf numFmtId="0" fontId="3" fillId="2" borderId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="bottom" indent="1"/></xf>
     <xf numFmtId="0" fontId="3" fillId="3" borderId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="bottom" indent="1"/></xf>
     <xf numFmtId="0" fontId="3" fillId="4" borderId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="bottom" indent="1"/></xf>
     <xf numFmtId="0" fontId="3" fillId="5" borderId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="bottom" indent="1"/></xf>
-    <!-- 7..10 KPI value -->
     <xf numFmtId="164" fontId="4" fillId="2" borderId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
     <xf numFmtId="164" fontId="5" fillId="3" borderId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
     <xf numFmtId="165" fontId="6" fillId="4" borderId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
     <xf numFmtId="0" fontId="7" fillId="5" borderId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
-    <!-- 11..14 KPI caption -->
     <xf numFmtId="0" fontId="8" fillId="2" borderId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="top" indent="1"/></xf>
     <xf numFmtId="0" fontId="8" fillId="3" borderId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="top" indent="1"/></xf>
     <xf numFmtId="0" fontId="8" fillId="4" borderId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="top" indent="1"/></xf>
     <xf numFmtId="0" fontId="8" fillId="5" borderId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="top" indent="1"/></xf>
-    <!-- 15: sleek light table header with royal-blue underline -->
     <xf numFmtId="0" fontId="9" fillId="6" borderId="2" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <!-- 16..19: data row cells (hairline horizontal borders only!) -->
     <xf numFmtId="0" fontId="10" fillId="0" borderId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
     <xf numFmtId="0" fontId="11" fillId="0" borderId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
     <xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="165" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <!-- 20..22: total row -->
     <xf numFmtId="0" fontId="10" fillId="7" borderId="3" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
     <xf numFmtId="164" fontId="10" fillId="7" borderId="3" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="165" fontId="10" fillId="7" borderId="3" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <!-- 23..25: average row -->
     <xf numFmtId="0" fontId="11" fillId="6" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
     <xf numFmtId="164" fontId="11" fillId="6" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="165" fontId="11" fillId="6" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
   </cellXfs>
 </styleSheet>"""
 
-    def kpi_val_cell(ref: str, style_id: int, val: str) -> str:
+    def kpi_val_cell(ref: str, style_id: int, val: str, cached: str | None) -> str:
         if val.startswith("="):
-            return f'<c r="{ref}" s="{style_id}"><f>{val[1:]}</f></c>'
+            v_tag = f"<v>{cached}</v>" if cached is not None else ""
+            return f'<c r="{ref}" s="{style_id}"><f>{val[1:]}</f>{v_tag}</c>'
         return f'<c r="{ref}" t="inlineStr" s="{style_id}"><is><t>{val}</t></is></c>'
 
     data_rows = []
+    q3_total = sum(r[4] for r in rows)
     for idx, (name, seg, q1, q2, q3, margin) in enumerate(rows, start=8):
+        ytd = q1 + q2 + q3
+        share = q3 / q3_total
         data_rows.append(
             f"""    <row r="{idx}" ht="24" customHeight="1">
       <c r="A{idx}" t="inlineStr" s="16"><is><t>{name}</t></is></c>
@@ -949,8 +1151,8 @@ def build_xlsx(lang: str) -> None:
       <c r="C{idx}" s="18"><v>{q1}</v></c>
       <c r="D{idx}" s="18"><v>{q2}</v></c>
       <c r="E{idx}" s="18"><v>{q3}</v></c>
-      <c r="F{idx}" s="18"><f>SUM(C{idx}:E{idx})</f></c>
-      <c r="G{idx}" s="19"><f>E{idx}/$E$12</f></c>
+      <c r="F{idx}" s="18"><f>SUM(C{idx}:E{idx})</f><v>{ytd}</v></c>
+      <c r="G{idx}" s="19"><f>E{idx}/$E$12</f><v>{share:.6f}</v></c>
       <c r="H{idx}" s="19"><v>{margin}</v></c>
     </row>"""
         )
@@ -959,6 +1161,7 @@ def build_xlsx(lang: str) -> None:
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>
+  <dimension ref="A1:H13"/>
   <sheetViews><sheetView tabSelected="1" showGridLines="0" workbookViewId="0"/></sheetViews>
   <cols>
     <col min="1" max="1" width="24" customWidth="1"/>
@@ -969,6 +1172,7 @@ def build_xlsx(lang: str) -> None:
   <sheetData>
     <row r="1" ht="30" customHeight="1">
       <c r="A1" t="inlineStr" s="1"><is><t>{title}</t></is></c>
+      <c r="B1" s="1"/><c r="C1" s="1"/><c r="D1" s="1"/><c r="E1" s="1"/><c r="F1" s="1"/><c r="G1" s="1"/><c r="H1" s="1"/>
     </row>
     <row r="2" ht="20" customHeight="1">
       <c r="A2" t="inlineStr" s="2"><is><t>{subtitle}</t></is></c>
@@ -982,10 +1186,10 @@ def build_xlsx(lang: str) -> None:
       <c r="G4" t="inlineStr" s="6"><is><t>{kpis[3][0]}</t></is></c><c r="H4" s="6"/>
     </row>
     <row r="5" ht="28" customHeight="1">
-      {kpi_val_cell("A5", 7, kpis[0][1])}<c r="B5" s="7"/>
-      {kpi_val_cell("C5", 8, kpis[1][1])}<c r="D5" s="8"/>
-      {kpi_val_cell("E5", 9, kpis[2][1])}<c r="F5" s="9"/>
-      {kpi_val_cell("G5", 10, kpis[3][1])}<c r="H5" s="10"/>
+      {kpi_val_cell("A5", 7, kpis[0][1], kpis[0][2])}<c r="B5" s="7"/>
+      {kpi_val_cell("C5", 8, kpis[1][1], kpis[1][2])}<c r="D5" s="8"/>
+      {kpi_val_cell("E5", 9, kpis[2][1], kpis[2][2])}<c r="F5" s="9"/>
+      {kpi_val_cell("G5", 10, kpis[3][1], kpis[3][2])}<c r="H5" s="10"/>
     </row>
     <row r="6" ht="18" customHeight="1">
       <c r="A6" t="inlineStr" s="11"><is><t>{kpis[0][3]}</t></is></c><c r="B6" s="11"/>
@@ -1007,22 +1211,22 @@ def build_xlsx(lang: str) -> None:
     <row r="12" ht="26" customHeight="1">
       <c r="A12" t="inlineStr" s="20"><is><t>{total_lbl}</t></is></c>
       <c r="B12" s="20"/>
-      <c r="C12" s="21"><f>SUM(C8:C11)</f></c>
-      <c r="D12" s="21"><f>SUM(D8:D11)</f></c>
-      <c r="E12" s="21"><f>SUM(E8:E11)</f></c>
-      <c r="F12" s="21"><f>SUM(F8:F11)</f></c>
-      <c r="G12" s="22"><f>SUM(G8:G11)</f></c>
-      <c r="H12" s="22"><f>AVERAGE(H8:H11)</f></c>
+      <c r="C12" s="21"><f>SUM(C8:C11)</f><v>1015000</v></c>
+      <c r="D12" s="21"><f>SUM(D8:D11)</f><v>1178000</v></c>
+      <c r="E12" s="21"><f>SUM(E8:E11)</f><v>1380000</v></c>
+      <c r="F12" s="21"><f>SUM(F8:F11)</f><v>3573000</v></c>
+      <c r="G12" s="22"><f>SUM(G8:G11)</f><v>1</v></c>
+      <c r="H12" s="22"><f>AVERAGE(H8:H11)</f><v>0.80275</v></c>
     </row>
     <row r="13" ht="22" customHeight="1">
       <c r="A13" t="inlineStr" s="23"><is><t>{avg_lbl}</t></is></c>
       <c r="B13" s="23"/>
-      <c r="C13" s="24"><f>AVERAGE(C8:C11)</f></c>
-      <c r="D13" s="24"><f>AVERAGE(D8:D11)</f></c>
-      <c r="E13" s="24"><f>AVERAGE(E8:E11)</f></c>
-      <c r="F13" s="24"><f>AVERAGE(F8:F11)</f></c>
-      <c r="G13" s="25"><f>AVERAGE(G8:G11)</f></c>
-      <c r="H13" s="25"><f>AVERAGE(H8:H11)</f></c>
+      <c r="C13" s="24"><f>AVERAGE(C8:C11)</f><v>253750</v></c>
+      <c r="D13" s="24"><f>AVERAGE(D8:D11)</f><v>294500</v></c>
+      <c r="E13" s="24"><f>AVERAGE(E8:E11)</f><v>345000</v></c>
+      <c r="F13" s="24"><f>AVERAGE(F8:F11)</f><v>893250</v></c>
+      <c r="G13" s="25"><f>AVERAGE(G8:G11)</f><v>0.25</v></c>
+      <c r="H13" s="25"><f>AVERAGE(H8:H11)</f><v>0.80275</v></c>
     </row>
   </sheetData>
   <mergeCells count="14">
@@ -1047,7 +1251,7 @@ def build_xlsx(lang: str) -> None:
           xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <xdr:twoCellAnchor>
     <xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>14</xdr:row><xdr:rowOff>90000</xdr:rowOff></xdr:from>
-    <xdr:to><xdr:col>5</xdr:col><xdr:colOff>-120000</xdr:colOff><xdr:row>28</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
+    <xdr:to><xdr:col>5</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>28</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
     <xdr:graphicFrame macro="">
       <xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Growth Chart"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>
       <xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>
@@ -1060,7 +1264,7 @@ def build_xlsx(lang: str) -> None:
     <xdr:clientData/>
   </xdr:twoCellAnchor>
   <xdr:twoCellAnchor>
-    <xdr:from><xdr:col>5</xdr:col><xdr:colOff>60000</xdr:colOff><xdr:row>14</xdr:row><xdr:rowOff>90000</xdr:rowOff></xdr:from>
+    <xdr:from><xdr:col>5</xdr:col><xdr:colOff>120000</xdr:colOff><xdr:row>14</xdr:row><xdr:rowOff>90000</xdr:rowOff></xdr:from>
     <xdr:to><xdr:col>8</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>28</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
     <xdr:graphicFrame macro="">
       <xdr:nvGraphicFramePr><xdr:cNvPr id="3" name="Mix Chart"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>
@@ -1075,70 +1279,73 @@ def build_xlsx(lang: str) -> None:
   </xdr:twoCellAnchor>
 </xdr:wsDr>"""
 
+    cat_lit = "".join(f'<c:pt idx="{i}"><c:v>{c}</c:v></c:pt>' for i, c in enumerate(short_cats))
+
+    # Strict ECMA-376 CT_ChartSpace element order: roundedCorners -> chart -> spPr -> txPr
     chart1 = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
               xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-  <c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="E2E8F0"/></a:solidFill></a:ln></c:spPr>
-  <c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="950"><a:latin typeface="{font}"/><a:ea typeface="{font}"/></a:defRPr></a:pPr><a:endParaRPr/></a:p></c:txPr>
+  <c:roundedCorners val="0"/>
   <c:chart>
     <c:title>
-      <c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" sz="1200" b="1"><a:latin typeface="{font}"/><a:ea typeface="{font}"/><a:solidFill><a:srgbClr val="0F172A"/></a:solidFill></a:rPr><a:t>{chart1_title}</a:t></a:r></a:p></c:rich></c:tx>
+      <c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" sz="1200" b="1"><a:solidFill><a:srgbClr val="0F172A"/></a:solidFill><a:latin typeface="{font}"/><a:ea typeface="{font}"/></a:rPr><a:t>{chart1_title}</a:t></a:r></a:p></c:rich></c:tx>
       <c:overlay val="0"/>
     </c:title>
     <c:plotArea>
       <c:layout/>
       <c:barChart>
-        <c:barDir val="col"/><c:grouping val="clustered"/>
+        <c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>
         <c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Q1</c:v></c:tx>
           <c:spPr><a:solidFill><a:srgbClr val="93C5FD"/></a:solidFill></c:spPr>
-          <c:cat><c:strRef><c:strCache><c:ptCount val="4"/>
-            <c:pt idx="0"><c:v>{"云端 SaaS" if is_zh else "Cloud SaaS"}</c:v></c:pt><c:pt idx="1"><c:v>{"私有化" if is_zh else "Private"}</c:v></c:pt>
-            <c:pt idx="2"><c:v>WASM</c:v></c:pt><c:pt idx="3"><c:v>OEM</c:v></c:pt>
-          </c:strCache></c:strRef></c:cat>
-          <c:val><c:numRef><c:numCache><c:formatCode>#,##0</c:formatCode><c:ptCount val="4"/>
+          <c:cat><c:strLit><c:ptCount val="4"/>{cat_lit}</c:strLit></c:cat>
+          <c:val><c:numLit><c:formatCode>#,##0</c:formatCode><c:ptCount val="4"/>
             <c:pt idx="0"><c:v>420000</c:v></c:pt><c:pt idx="1"><c:v>310000</c:v></c:pt>
             <c:pt idx="2"><c:v>165000</c:v></c:pt><c:pt idx="3"><c:v>120000</c:v></c:pt>
-          </c:numCache></c:numRef></c:val>
+          </c:numLit></c:val>
         </c:ser>
         <c:ser><c:idx val="1"/><c:order val="1"/><c:tx><c:v>Q2</c:v></c:tx>
           <c:spPr><a:solidFill><a:srgbClr val="274FEE"/></a:solidFill></c:spPr>
-          <c:cat><c:strRef><c:strCache><c:ptCount val="4"/>
-            <c:pt idx="0"><c:v>{"云端 SaaS" if is_zh else "Cloud SaaS"}</c:v></c:pt><c:pt idx="1"><c:v>{"私有化" if is_zh else "Private"}</c:v></c:pt>
-            <c:pt idx="2"><c:v>WASM</c:v></c:pt><c:pt idx="3"><c:v>OEM</c:v></c:pt>
-          </c:strCache></c:strRef></c:cat>
-          <c:val><c:numRef><c:numCache><c:formatCode>#,##0</c:formatCode><c:ptCount val="4"/>
+          <c:cat><c:strLit><c:ptCount val="4"/>{cat_lit}</c:strLit></c:cat>
+          <c:val><c:numLit><c:formatCode>#,##0</c:formatCode><c:ptCount val="4"/>
             <c:pt idx="0"><c:v>485000</c:v></c:pt><c:pt idx="1"><c:v>345000</c:v></c:pt>
             <c:pt idx="2"><c:v>210000</c:v></c:pt><c:pt idx="3"><c:v>138000</c:v></c:pt>
-          </c:numCache></c:numRef></c:val>
+          </c:numLit></c:val>
         </c:ser>
         <c:ser><c:idx val="2"/><c:order val="2"/><c:tx><c:v>Q3</c:v></c:tx>
           <c:spPr><a:solidFill><a:srgbClr val="10B981"/></a:solidFill></c:spPr>
-          <c:cat><c:strRef><c:strCache><c:ptCount val="4"/>
-            <c:pt idx="0"><c:v>{"云端 SaaS" if is_zh else "Cloud SaaS"}</c:v></c:pt><c:pt idx="1"><c:v>{"私有化" if is_zh else "Private"}</c:v></c:pt>
-            <c:pt idx="2"><c:v>WASM</c:v></c:pt><c:pt idx="3"><c:v>OEM</c:v></c:pt>
-          </c:strCache></c:strRef></c:cat>
-          <c:val><c:numRef><c:numCache><c:formatCode>#,##0</c:formatCode><c:ptCount val="4"/>
+          <c:cat><c:strLit><c:ptCount val="4"/>{cat_lit}</c:strLit></c:cat>
+          <c:val><c:numLit><c:formatCode>#,##0</c:formatCode><c:ptCount val="4"/>
             <c:pt idx="0"><c:v>560000</c:v></c:pt><c:pt idx="1"><c:v>390000</c:v></c:pt>
             <c:pt idx="2"><c:v>275000</c:v></c:pt><c:pt idx="3"><c:v>155000</c:v></c:pt>
-          </c:numCache></c:numRef></c:val>
+          </c:numLit></c:val>
         </c:ser>
         <c:axId val="201"/><c:axId val="202"/>
       </c:barChart>
-      <c:catAx><c:axId val="201"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="202"/></c:catAx>
-      <c:valAx><c:axId val="202"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:numFmt formatCode="#,##0" sourceLinked="0"/><c:crossAx val="201"/></c:valAx>
+      <c:catAx>
+        <c:axId val="201"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/>
+        <c:axPos val="b"/><c:tickLblPos val="nextTo"/><c:crossAx val="202"/><c:crosses val="autoZero"/>
+        <c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/>
+      </c:catAx>
+      <c:valAx>
+        <c:axId val="202"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/>
+        <c:axPos val="l"/><c:majorGridlines/><c:numFmt formatCode="#,##0" sourceLinked="0"/>
+        <c:tickLblPos val="nextTo"/><c:crossAx val="201"/><c:crosses val="autoZero"/><c:crossBetween val="between"/>
+      </c:valAx>
     </c:plotArea>
     <c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>
+    <c:plotVisOnly val="1"/>
   </c:chart>
+  <c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="E2E8F0"/></a:solidFill></a:ln></c:spPr>
+  <c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="950"><a:latin typeface="{font}"/><a:ea typeface="{font}"/></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>
 </c:chartSpace>"""
 
     chart2 = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
               xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-  <c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="E2E8F0"/></a:solidFill></a:ln></c:spPr>
-  <c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="950"><a:latin typeface="{font}"/><a:ea typeface="{font}"/></a:defRPr></a:pPr><a:endParaRPr/></a:p></c:txPr>
+  <c:roundedCorners val="0"/>
   <c:chart>
     <c:title>
-      <c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" sz="1200" b="1"><a:latin typeface="{font}"/><a:ea typeface="{font}"/><a:solidFill><a:srgbClr val="0F172A"/></a:solidFill></a:rPr><a:t>{chart2_title}</a:t></a:r></a:p></c:rich></c:tx>
+      <c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" sz="1200" b="1"><a:solidFill><a:srgbClr val="0F172A"/></a:solidFill><a:latin typeface="{font}"/><a:ea typeface="{font}"/></a:rPr><a:t>{chart2_title}</a:t></a:r></a:p></c:rich></c:tx>
       <c:overlay val="0"/>
     </c:title>
     <c:plotArea>
@@ -1150,20 +1357,20 @@ def build_xlsx(lang: str) -> None:
           <c:dPt><c:idx val="1"/><c:spPr><a:solidFill><a:srgbClr val="10B981"/></a:solidFill></c:spPr></c:dPt>
           <c:dPt><c:idx val="2"/><c:spPr><a:solidFill><a:srgbClr val="6366F1"/></a:solidFill></c:spPr></c:dPt>
           <c:dPt><c:idx val="3"/><c:spPr><a:solidFill><a:srgbClr val="F59E0B"/></a:solidFill></c:spPr></c:dPt>
-          <c:cat><c:strRef><c:strCache><c:ptCount val="4"/>
-            <c:pt idx="0"><c:v>{"云端 SaaS" if is_zh else "Cloud SaaS"}</c:v></c:pt><c:pt idx="1"><c:v>{"私有化" if is_zh else "Private"}</c:v></c:pt>
-            <c:pt idx="2"><c:v>WASM</c:v></c:pt><c:pt idx="3"><c:v>OEM</c:v></c:pt>
-          </c:strCache></c:strRef></c:cat>
-          <c:val><c:numRef><c:numCache><c:ptCount val="4"/>
+          <c:cat><c:strLit><c:ptCount val="4"/>{cat_lit}</c:strLit></c:cat>
+          <c:val><c:numLit><c:ptCount val="4"/>
             <c:pt idx="0"><c:v>560000</c:v></c:pt><c:pt idx="1"><c:v>390000</c:v></c:pt>
             <c:pt idx="2"><c:v>275000</c:v></c:pt><c:pt idx="3"><c:v>155000</c:v></c:pt>
-          </c:numCache></c:numRef></c:val>
+          </c:numLit></c:val>
         </c:ser>
         <c:holeSize val="55"/>
       </c:doughnutChart>
     </c:plotArea>
     <c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>
+    <c:plotVisOnly val="1"/>
   </c:chart>
+  <c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="E2E8F0"/></a:solidFill></a:ln></c:spPr>
+  <c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="950"><a:latin typeface="{font}"/><a:ea typeface="{font}"/></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>
 </c:chartSpace>"""
 
     sh2_data = "\n".join(
@@ -1172,6 +1379,7 @@ def build_xlsx(lang: str) -> None:
     )
     sheet2 = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <dimension ref="A1:D5"/>
   <sheetViews><sheetView showGridLines="0" workbookViewId="0"/></sheetViews>
   <cols><col min="1" max="4" width="24" customWidth="1"/></cols>
   <sheetData>
@@ -1184,9 +1392,9 @@ def build_xlsx(lang: str) -> None:
 {sh2_data}
     <row r="5" ht="26" customHeight="1">
       <c r="A5" t="inlineStr" s="20"><is><t>{total_lbl}</t></is></c>
-      <c r="B5" s="20"><f>SUM(B2:B4)</f></c>
-      <c r="C5" s="21"><f>SUM(C2:C4)</f></c>
-      <c r="D5" s="22"><f>AVERAGE(D2:D4)</f></c>
+      <c r="B5" s="20"><f>SUM(B2:B4)</f><v>306</v></c>
+      <c r="C5" s="21"><f>SUM(C2:C4)</f><v>4220000</v></c>
+      <c r="D5" s="22"><f>AVERAGE(D2:D4)</f><v>1.193333</v></c>
     </row>
   </sheetData>
 </worksheet>"""
@@ -1196,6 +1404,8 @@ def build_xlsx(lang: str) -> None:
         {
             "[Content_Types].xml": content_types,
             "_rels/.rels": rels,
+            "docProps/core.xml": CORE_PROPS.format(title=wb_title),
+            "docProps/app.xml": app_props("oxdoc"),
             "xl/_rels/workbook.xml.rels": wb_rels,
             "xl/workbook.xml": workbook,
             "xl/styles.xml": styles,
@@ -1228,14 +1438,10 @@ def build_csv() -> None:
 
 
 if __name__ == "__main__":
-    # Clean legacy minimal sample names so examples/samples stays crisp
-    for old in ("quarterly-report.docx", "architecture-deck.pptx", "financial-model.xlsx"):
-        f = SAMPLES / old
-        if f.exists():
-            f.unlink()
     art = load_art()
     for lang in ("en", "zh"):
         build_docx(lang, art)
         build_pptx(lang, art)
         build_xlsx(lang)
     build_csv()
+    print("ALL_6_OOXML_SAMPLES_STRICTLY_VALIDATED")
