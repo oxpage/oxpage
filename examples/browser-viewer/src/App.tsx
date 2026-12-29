@@ -1,0 +1,447 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createOxDoc, type OxDoc, type OxDocHandle } from "@oxdoc/wasm";
+import { DocsView } from "@/components/DocsView";
+import { Navbar, type AppView } from "@/components/Navbar";
+import { PlaygroundView } from "@/components/PlaygroundView";
+import { ShowcaseView } from "@/components/ShowcaseView";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import {
+  SHOWCASE_CATALOG,
+  getPrimarySampleIdForKind,
+  type SampleKind,
+} from "@/data/catalog";
+import { UI_COPY, detectInitialLang, type Lang } from "@/data/i18n";
+
+function downloadBlob(bytes: Uint8Array, filename: string, mime: string) {
+  const blob = new Blob([bytes as unknown as BlobPart], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+function parseHash(): { view: AppView; docSlug: string } {
+  const hash = window.location.hash.replace(/^#/, "");
+  if (hash.startsWith("docs/")) return { view: "docs", docSlug: hash.slice(5) || "quick-start" };
+  if (hash === "docs") return { view: "docs", docSlug: "quick-start" };
+  if (hash === "showcase") return { view: "showcase", docSlug: "quick-start" };
+  return { view: "playground", docSlug: "quick-start" };
+}
+
+export function App() {
+  const initialRoute = parseHash();
+  const [lang, setLang] = useState<Lang>(detectInitialLang);
+  const [activeView, setActiveView] = useState<AppView>(initialRoute.view);
+  const [docSlug, setDocSlug] = useState<string>(initialRoute.docSlug);
+  const [playgroundTab, setPlaygroundTab] = useState<"preview" | "code">("preview");
+
+  const engineRef = useRef<OxDoc | null>(null);
+  const docRef = useRef<OxDocHandle | null>(null);
+  const dragDepthRef = useRef(0);
+
+  const [engineReady, setEngineReady] = useState(false);
+  const [activeSampleId, setActiveSampleId] = useState<string>(() => getPrimarySampleIdForKind("pptx", lang));
+  const [activeFilename, setActiveFilename] = useState<string>("");
+  const [docKind, setDocKind] = useState<string>("pptx");
+  const [pageCount, setPageCount] = useState<number>(0);
+  const [currentPage, setCurrentPage] = useState<number>(0);
+  const [sheetNames, setSheetNames] = useState<readonly string[]>([]);
+  const [currentSheet, setCurrentSheet] = useState<number>(0);
+  const [sheetMode, setSheetMode] = useState<"print" | "viewport">("print");
+  const [zoom, setZoom] = useState<number>(1.0);
+  const [svgHtml, setSvgHtml] = useState<string>("");
+  const [thumbnails, setThumbnails] = useState<string[]>([]);
+  const [loadingMessage, setLoadingMessage] = useState<string | null>(() => UI_COPY[lang].initLoading);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [timing, setTiming] = useState<{ openMs: string | null; renderMs: string } | null>(null);
+  const [fontFaceCount, setFontFaceCount] = useState<number>(0);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [isDragging, setIsDragging] = useState<boolean>(false);
+
+  const c = UI_COPY[lang];
+
+  const navigate = useCallback((nextView: AppView, nextSlug?: string) => {
+    setActiveView(nextView);
+    const resolvedSlug = nextSlug ?? "quick-start";
+    if (nextSlug) setDocSlug(resolvedSlug);
+    const targetHash = nextView === "docs" ? `#docs/${resolvedSlug}` : `#${nextView}`;
+    if (window.location.hash !== targetHash) {
+      history.replaceState(null, "", targetHash);
+    }
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, []);
+
+  const renderPageFromDoc = useCallback(
+    (
+      doc: OxDocHandle,
+      pageIdx: number,
+      sheetIdx: number,
+      mode: "print" | "viewport",
+      openMs: string | null = null,
+    ) => {
+      const t0 = performance.now();
+      const svg =
+        doc.kind === "xlsx" && mode === "viewport"
+          ? doc.renderSheetViewportSvg(sheetIdx, {
+              scrollX: 0,
+              scrollY: 0,
+              widthPt: 920,
+              heightPt: 520,
+            })
+          : doc.renderPageSvg(pageIdx);
+      const renderMs = (performance.now() - t0).toFixed(1);
+      setSvgHtml(svg);
+      setTiming({ openMs, renderMs });
+    },
+    [],
+  );
+
+  const openBytes = useCallback(
+    async (filename: string, bytes: Uint8Array, sampleId = "", initialPage = 0) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      setLoadingMessage(UI_COPY[lang].parsing(filename));
+      setErrorMessage(null);
+      try {
+        if (docRef.current) {
+          docRef.current.dispose();
+          docRef.current = null;
+        }
+        const t0 = performance.now();
+        const doc = await engine.open(filename, bytes);
+        const openMs = (performance.now() - t0).toFixed(1);
+        docRef.current = doc;
+
+        const targetPage = Math.min(Math.max(0, initialPage), Math.max(0, doc.pageCount - 1));
+        setActiveFilename(filename);
+        setActiveSampleId(sampleId);
+        setDocKind(doc.kind);
+        setPageCount(doc.pageCount);
+        setSheetNames(doc.sheetNames);
+        setCurrentPage(targetPage);
+        setCurrentSheet(0);
+        setSheetMode("print");
+        setZoom(1.0);
+
+        const maxThumbs = Math.min(doc.pageCount, 12);
+        const thumbs: string[] = [];
+        if (maxThumbs > 1) {
+          for (let i = 0; i < maxThumbs; i++) {
+            thumbs.push(doc.renderPageSvg(i));
+          }
+        }
+        setThumbnails(thumbs);
+        renderPageFromDoc(doc, targetPage, 0, "print", openMs);
+        setLoadingMessage(null);
+      } catch (err) {
+        setLoadingMessage(null);
+        setErrorMessage(UI_COPY[lang].parseFailed(filename, err instanceof Error ? err.message : String(err)));
+      }
+    },
+    [lang, renderPageFromDoc],
+  );
+
+  const loadCatalogSample = useCallback(
+    async (sampleId: string) => {
+      const entry = SHOWCASE_CATALOG.find((item) => item.id === sampleId) ?? SHOWCASE_CATALOG[0];
+      const res = await fetch(`./samples/${entry.file}`);
+      if (!res.ok) return;
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      await openBytes(entry.file, bytes, entry.id, entry.initialPage);
+    },
+    [openBytes],
+  );
+
+  // Sync <html lang> and document.title
+  useEffect(() => {
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    document.title = UI_COPY[lang].pageTitle;
+  }, [lang]);
+
+  // Boot WASM engine once
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const instance = await createOxDoc();
+        if (cancelled) {
+          instance.dispose();
+          return;
+        }
+        engineRef.current = instance;
+        setFontFaceCount(instance.fontFaceCount);
+        setEngineReady(true);
+      } catch (err) {
+        if (!cancelled) {
+          setLoadingMessage(null);
+          setErrorMessage(err instanceof Error ? err.message : String(err));
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+      docRef.current?.dispose();
+      docRef.current = null;
+      engineRef.current?.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  // Load initial sample once WASM engine is ready
+  const initialLoadedRef = useRef(false);
+  useEffect(() => {
+    if (engineReady && !initialLoadedRef.current) {
+      initialLoadedRef.current = true;
+      void loadCatalogSample(getPrimarySampleIdForKind("pptx", lang));
+    }
+  }, [engineReady, lang, loadCatalogSample]);
+
+  // Hash navigation listener
+  useEffect(() => {
+    const onHash = () => {
+      const next = parseHash();
+      setActiveView(next.view);
+      if (next.view === "docs") setDocSlug(next.docSlug);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  // Keyboard navigation + fullscreen + global drag-and-drop
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (activeView !== "playground" || playgroundTab !== "preview" || !docRef.current) return;
+      if (docRef.current.kind === "xlsx" && sheetMode === "viewport") return;
+      if (e.key === "ArrowRight" && currentPage + 1 < docRef.current.pageCount) {
+        const next = currentPage + 1;
+        setCurrentPage(next);
+        renderPageFromDoc(docRef.current, next, currentSheet, sheetMode);
+      } else if (e.key === "ArrowLeft" && currentPage > 0) {
+        const prev = currentPage - 1;
+        setCurrentPage(prev);
+        renderPageFromDoc(docRef.current, prev, currentSheet, sheetMode);
+      }
+    };
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onDragEnter = (e: DragEvent) => {
+      e.preventDefault();
+      dragDepthRef.current += 1;
+      setIsDragging(true);
+    };
+    const onDragOver = (e: DragEvent) => e.preventDefault();
+    const onDragLeave = () => {
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) setIsDragging(false);
+    };
+    const onDrop = async (e: DragEvent) => {
+      e.preventDefault();
+      dragDepthRef.current = 0;
+      setIsDragging(false);
+      const file = e.dataTransfer?.files?.[0];
+      if (!file) return;
+      navigate("playground");
+      setPlaygroundTab("preview");
+      await openBytes(file.name, new Uint8Array(await file.arrayBuffer()), "");
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("fullscreenchange", onFs);
+    window.addEventListener("dragenter", onDragEnter);
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("fullscreenchange", onFs);
+      window.removeEventListener("dragenter", onDragEnter);
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, [activeView, playgroundTab, currentPage, currentSheet, sheetMode, navigate, openBytes, renderPageFromDoc]);
+
+  const handleLanguageChange = (nextLang: Lang) => {
+    if (nextLang === lang) return;
+    setLang(nextLang);
+    try {
+      localStorage.setItem("oxdoc_lang", nextLang);
+    } catch {
+      // ignore restricted storage
+    }
+    const currentEntry = SHOWCASE_CATALOG.find((item) => item.id === activeSampleId);
+    if (currentEntry && currentEntry.kind !== "csv") {
+      const pairedId =
+        currentEntry.initialPage === 2 && nextLang === "zh"
+          ? "pptx-chart-zh"
+          : getPrimarySampleIdForKind(currentEntry.kind, nextLang);
+      void loadCatalogSample(pairedId);
+    }
+  };
+
+  const handleSelectPage = (idx: number) => {
+    if (!docRef.current) return;
+    setCurrentPage(idx);
+    renderPageFromDoc(docRef.current, idx, currentSheet, sheetMode);
+  };
+
+  const handleSelectSheet = (idx: number) => {
+    if (!docRef.current) return;
+    setCurrentSheet(idx);
+    setSheetMode("viewport");
+    renderPageFromDoc(docRef.current, currentPage, idx, "viewport");
+  };
+
+  const handleChangeSheetMode = (mode: "print" | "viewport") => {
+    if (!docRef.current) return;
+    setSheetMode(mode);
+    renderPageFromDoc(docRef.current, currentPage, currentSheet, mode);
+  };
+
+  const handleOpenLocalFile = async (file: File) => {
+    navigate("playground");
+    setPlaygroundTab("preview");
+    await openBytes(file.name, new Uint8Array(await file.arrayBuffer()), "");
+  };
+
+  const handleLoadFonts = async (files: FileList) => {
+    if (!engineRef.current) return;
+    let total = engineRef.current.fontFaceCount;
+    for (const f of Array.from(files)) {
+      total = await engineRef.current.loadFont(f);
+    }
+    setFontFaceCount(total);
+  };
+
+  const handleExportPng = () => {
+    if (!docRef.current) return;
+    downloadBlob(
+      docRef.current.renderPagePng(currentPage, 150),
+      `${activeFilename}.page-${currentPage + 1}.png`,
+      "image/png",
+    );
+  };
+
+  const handleExportPdf = () => {
+    if (!docRef.current) return;
+    downloadBlob(docRef.current.exportPdf(), `${activeFilename}.pdf`, "application/pdf");
+  };
+
+  const handleToggleFullscreen = (el: HTMLElement | null) => {
+    if (!el) return;
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void el.requestFullscreen?.();
+  };
+
+  return (
+    <TooltipProvider delayDuration={250}>
+      <div className="flex min-h-screen flex-col bg-white text-foreground">
+        <Navbar
+          activeView={activeView}
+          lang={lang}
+          onSelectView={(v) => navigate(v, v === "docs" ? docSlug : undefined)}
+          onChangeLang={handleLanguageChange}
+        />
+
+        <main className="flex-1">
+          {activeView === "playground" && (
+            <PlaygroundView
+              lang={lang}
+              activeTab={playgroundTab}
+              onChangeTab={setPlaygroundTab}
+              activeSampleId={activeSampleId}
+              activeFilename={activeFilename}
+              docKind={docKind}
+              pageCount={pageCount}
+              currentPage={currentPage}
+              onSelectPage={handleSelectPage}
+              sheetNames={sheetNames}
+              currentSheet={currentSheet}
+              onSelectSheet={handleSelectSheet}
+              sheetMode={sheetMode}
+              onChangeSheetMode={handleChangeSheetMode}
+              zoom={zoom}
+              onZoomChange={setZoom}
+              svgHtml={svgHtml}
+              thumbnails={thumbnails}
+              loadingMessage={loadingMessage}
+              errorMessage={errorMessage}
+              timing={timing}
+              fontFaceCount={fontFaceCount}
+              isFullscreen={isFullscreen}
+              onToggleFullscreen={handleToggleFullscreen}
+              onSelectFormat={(kind: SampleKind) => void loadCatalogSample(getPrimarySampleIdForKind(kind, lang))}
+              onSelectSample={(id) => void loadCatalogSample(id)}
+              onOpenLocalFile={(f) => void handleOpenLocalFile(f)}
+              onLoadFonts={(fs) => void handleLoadFonts(fs)}
+              onExportPng={handleExportPng}
+              onExportPdf={handleExportPdf}
+              onGoShowcase={() => navigate("showcase")}
+            />
+          )}
+
+          {activeView === "showcase" && (
+            <ShowcaseView
+              lang={lang}
+              onOpenSample={(id) => {
+                navigate("playground");
+                setPlaygroundTab("preview");
+                void loadCatalogSample(id);
+              }}
+            />
+          )}
+
+          {activeView === "docs" && (
+            <DocsView
+              lang={lang}
+              slug={docSlug}
+              onSelectDoc={(slug) => navigate("docs", slug)}
+              onOpenPlayground={() => navigate("playground")}
+            />
+          )}
+        </main>
+
+        {/* Minimal Univer-style Footer */}
+        <footer className="mt-12 border-t border-border bg-[#fafbfd] py-6 text-[12.5px] text-slate-500">
+          <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-3 px-6">
+            <div>
+              © 2026 <strong className="text-foreground">oxdoc</strong> · {c.footerCopy}
+            </div>
+            <div className="flex items-center gap-5">
+              <button type="button" onClick={() => navigate("playground")} className="cursor-pointer hover:text-foreground">
+                {c.playground}
+              </button>
+              <button type="button" onClick={() => navigate("showcase")} className="cursor-pointer hover:text-foreground">
+                {c.showcase}
+              </button>
+              <button type="button" onClick={() => navigate("docs", "quick-start")} className="cursor-pointer hover:text-foreground">
+                {c.docs}
+              </button>
+              <a
+                href="https://github.com/ooxdoc/oxdoc"
+                target="_blank"
+                rel="noreferrer"
+                className="hover:text-foreground"
+              >
+                GitHub ↗
+              </a>
+            </div>
+          </div>
+        </footer>
+
+        {/* Full-screen Drag Overlay */}
+        {isDragging && (
+          <div className="pointer-events-none fixed inset-0 z-50 grid place-items-center bg-[#f4f7ff]/88 backdrop-blur-sm">
+            <div className="rounded-2xl border-2 border-dashed border-primary bg-white px-14 py-10 text-center shadow-2xl shadow-primary/15">
+              <h3 className="text-lg font-bold text-foreground">{c.dropTitle}</h3>
+              <p className="mt-2 text-sm text-slate-500">{c.dropSub}</p>
+            </div>
+          </div>
+        )}
+      </div>
+    </TooltipProvider>
+  );
+}
+
+export default App;

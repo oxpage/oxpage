@@ -193,18 +193,16 @@ impl LoadedFont {
     }
 
     pub fn glyph_advance_pt(&self, ch: char, size_pt: f64) -> (u16, f64) {
+        let fallback_adv = if is_cjk_char(ch) {
+            size_pt
+        } else {
+            size_pt * 0.5
+        };
         let Ok(face) = Face::parse(&self.data, self.face_index) else {
-            return (0, size_pt * 0.5);
+            return (0, fallback_adv);
         };
         let Some(gid) = lookup_face_glyph_id(&face, ch) else {
-            return (
-                0,
-                if is_cjk_char(ch) {
-                    size_pt
-                } else {
-                    size_pt * 0.5
-                },
-            );
+            return (0, fallback_adv);
         };
         let adv_units = face.glyph_hor_advance(gid).unwrap_or(self.units_per_em / 2);
         let upm = f64::from(self.units_per_em).max(1.0);

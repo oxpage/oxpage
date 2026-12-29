@@ -11,7 +11,7 @@
   <a href="./README.zh-CN.md"><strong>简体中文</strong></a> ·
   <a href="./docs/architecture.md">架构设计</a> ·
   <a href="./ROADMAP.md">路线图</a> ·
-  <a href="./examples/browser-viewer/README.md">浏览器在线演示</a>
+  <a href="https://ooxdoc.github.io/oxdoc/?lang=zh">在线演示与文档（GitHub Pages）</a>
 </p>
 
 <p align="center">
@@ -105,12 +105,13 @@ const pdfBytes = doc.exportPdf();
 doc.dispose();
 ```
 
-一键启动零后端交互式浏览器 Playground：
+一键启动基于 React + shadcn/ui 的零后端浏览器在线演示、案例与文档站（推送 `main` 即通过 `.github/workflows/pages.yml` 自动部署至 GitHub Pages）：
 
 ```bash
 pnpm --dir packages/wasm install
 pnpm --dir packages/wasm build
-node examples/browser-viewer/server.mjs
+pnpm --dir examples/browser-viewer install
+pnpm --dir examples/browser-viewer dev
 # 浏览器打开 http://127.0.0.1:4173
 ```
 

@@ -11,7 +11,7 @@
   <a href="./README.zh-CN.md">简体中文</a> ·
   <a href="./docs/architecture.md">Architecture</a> ·
   <a href="./ROADMAP.md">Roadmap</a> ·
-  <a href="./examples/browser-viewer/README.md">Browser Playground</a>
+  <a href="https://ooxdoc.github.io/oxdoc/">Live Playground & Docs</a>
 </p>
 
 <p align="center">
@@ -107,12 +107,13 @@ const pdfBytes = doc.exportPdf();
 doc.dispose();
 ```
 
-Run the zero-backend interactive Playground locally:
+Run the zero-backend React + shadcn/ui Playground, Showcase & Docs locally (or deploy to GitHub Pages via `.github/workflows/pages.yml`):
 
 ```bash
 pnpm --dir packages/wasm install
 pnpm --dir packages/wasm build
-node examples/browser-viewer/server.mjs
+pnpm --dir examples/browser-viewer install
+pnpm --dir examples/browser-viewer dev
 # Open http://127.0.0.1:4173
 ```
 

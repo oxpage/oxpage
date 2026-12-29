@@ -1,4 +1,4 @@
-name: Deploy Browser Playground (GitHub Pages)
+name: Deploy Playground, Showcase & Docs (GitHub Pages)
 
 on:
   push:
@@ -25,17 +25,22 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 12
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install wasm-bindgen-cli
-        run: cargo install --locked wasm-bindgen-cli --version 0.2.131
-      - name: Build @oxdoc/wasm & static Playground
+      - name: Install wasm-bindgen-cli & wasm-opt
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.131,wasm-opt
+      - name: Build & verify @oxdoc/wasm
         run: |
-          pnpm --dir packages/wasm install
+          pnpm --dir packages/wasm install --no-frozen-lockfile
           pnpm --dir packages/wasm build
-          bash scripts/build-pages.sh _site
+          pnpm --dir packages/wasm check-types
+          pnpm --dir packages/wasm test
+      - name: Build React + shadcn/ui site for GitHub Pages
+        run: bash scripts/build-pages.sh _site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
