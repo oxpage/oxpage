@@ -7,15 +7,13 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
-  build:
+  build-and-deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -39,19 +37,25 @@ jobs:
           pnpm --dir packages/wasm build
           pnpm --dir packages/wasm check-types
           pnpm --dir packages/wasm test
-      - name: Build React + shadcn/ui site for GitHub Pages
+      - name: Build React + shadcn/ui site for https://oxpage.github.io/
         run: bash scripts/build-pages.sh _site
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - name: Check deployment credentials
+        id: check-key
+        env:
+          HAS_KEY: ${{ secrets.PAGES_DEPLOY_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" = "true" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Built _site successfully. Add PAGES_DEPLOY_KEY secret (write deploy key for oxpage/oxpage.github.io) to enable automatic deployment."
+          fi
+      - name: Deploy _site to oxpage/oxpage.github.io
+        if: steps.check-key.outputs.enabled == 'true'
+        uses: peaceiris/actions-gh-pages@v4
         with:
-          path: _site
-
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
-    needs: build
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+          deploy_key: ${{ secrets.PAGES_DEPLOY_KEY }}
+          external_repository: oxpage/oxpage.github.io
+          publish_branch: main
+          publish_dir: ./_site
+          commit_message: "deploy: update oxpage Playground, Showcase & Docs (${{ github.sha }})"

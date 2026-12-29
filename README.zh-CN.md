@@ -11,7 +11,7 @@
   <a href="./README.zh-CN.md"><strong>简体中文</strong></a> ·
   <a href="./docs/architecture.md">架构设计</a> ·
   <a href="./ROADMAP.md">路线图</a> ·
-  <a href="https://oxpage.github.io/oxpage/?lang=zh">在线演示与文档（GitHub Pages）</a>
+  <a href="https://oxpage.github.io/?lang=zh">在线演示与文档（GitHub Pages）</a>
 </p>
 
 <p align="center">

@@ -11,7 +11,7 @@
   <a href="./README.zh-CN.md">简体中文</a> ·
   <a href="./docs/architecture.md">Architecture</a> ·
   <a href="./ROADMAP.md">Roadmap</a> ·
-  <a href="https://oxpage.github.io/oxpage/">Live Playground & Docs</a>
+  <a href="https://oxpage.github.io/">Live Playground & Docs</a>
 </p>
 
 <p align="center">
