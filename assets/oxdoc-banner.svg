@@ -1,75 +1,167 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" fill="none">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="320" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0B0F1A"/>
-      <stop offset="55%" stop-color="#111827"/>
-      <stop offset="100%" stop-color="#0F172A"/>
+    <!-- Airy Univer-inspired luminous light gradient canvas -->
+    <linearGradient id="canvas-bg" x1="0" y1="0" x2="1280" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="50%" stop-color="#F7F9FF"/>
+      <stop offset="100%" stop-color="#F2F7FF"/>
     </linearGradient>
-    <radialGradient id="glow1" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(220 90) rotate(20) scale(360 180)">
-      <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.28"/>
+
+    <!-- Soft pastel atmospheric glows -->
+    <radialGradient id="mesh-blue" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(260 60) rotate(20) scale(460 240)">
+      <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.14"/>
       <stop offset="100%" stop-color="#3B82F6" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="glow2" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(980 240) rotate(-15) scale(340 160)">
-      <stop offset="0%" stop-color="#10B981" stop-opacity="0.22"/>
+    <radialGradient id="mesh-mint" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1040 300) rotate(-18) scale(440 240)">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.12"/>
       <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#60A5FA"/>
-      <stop offset="100%" stop-color="#34D399"/>
-    </linearGradient>
-    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
-      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#FFFFFF" stroke-opacity="0.04" stroke-width="1"/>
+    <radialGradient id="mesh-violet" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(640 340) scale(380 180)">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Subtle architectural grid (Univer hairline blueprint feel) -->
+    <pattern id="blueprint-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1E3A8A" stroke-opacity="0.045" stroke-width="1"/>
     </pattern>
+
+    <!-- Logo gradients -->
+    <linearGradient id="ox-back" x1="0" y1="0" x2="88" y2="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="ox-mid" x1="0" y1="0" x2="88" y2="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="55%" stop-color="#274FEE"/>
+      <stop offset="100%" stop-color="#4F46E5"/>
+    </linearGradient>
+    <linearGradient id="ox-accent" x1="20" y1="10" x2="80" y2="80" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
+    </linearGradient>
+
+    <filter id="card-shadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#1E293B" flood-opacity="0.07"/>
+    </filter>
   </defs>
 
-  <rect width="1200" height="320" rx="20" fill="url(#bg)"/>
-  <rect width="1200" height="320" rx="20" fill="url(#grid)"/>
-  <rect width="1200" height="320" rx="20" fill="url(#glow1)"/>
-  <rect width="1200" height="320" rx="20" fill="url(#glow2)"/>
-  <rect x="0.5" y="0.5" width="1199" height="319" rx="19.5" stroke="#FFFFFF" stroke-opacity="0.1"/>
+  <!-- Outer rounded frame -->
+  <rect width="1280" height="360" rx="24" fill="url(#canvas-bg)"/>
+  <rect width="1280" height="360" rx="24" fill="url(#blueprint-grid)"/>
+  <rect width="1280" height="360" rx="24" fill="url(#mesh-blue)"/>
+  <rect width="1280" height="360" rx="24" fill="url(#mesh-mint)"/>
+  <rect width="1280" height="360" rx="24" fill="url(#mesh-violet)"/>
+  <rect x="0.75" y="0.75" width="1278.5" height="358.5" rx="23.25" stroke="#E2E8F0" stroke-width="1.5"/>
 
-  <!-- Emblem -->
-  <rect x="76" y="78" width="76" height="76" rx="18" fill="#1E293B" stroke="url(#accent)" stroke-width="2"/>
-  <rect x="92" y="96" width="24" height="40" rx="5" stroke="#60A5FA" stroke-width="2.5"/>
-  <path d="M122 104 L138 120 M138 104 L122 120" stroke="#34D399" stroke-width="2.8" stroke-linecap="round"/>
-  <line x1="98" y1="108" x2="110" y2="108" stroke="#93C5FD" stroke-width="2" stroke-linecap="round"/>
-  <line x1="98" y1="116" x2="110" y2="116" stroke="#93C5FD" stroke-width="2" stroke-linecap="round"/>
-  <line x1="98" y1="124" x2="106" y2="124" stroke="#93C5FD" stroke-width="2" stroke-linecap="round"/>
-
-  <!-- Wordmark -->
-  <text x="174" y="128" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="60" font-weight="700" letter-spacing="-2">oxdoc</text>
-  <rect x="366" y="92" width="144" height="28" rx="14" fill="#1E293B" stroke="#334155"/>
-  <text x="438" y="110" text-anchor="middle" fill="#60A5FA" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="600">PURE RUST · WASM</text>
-
-  <!-- Tagline -->
-  <text x="76" y="198" fill="#CBD5E1" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="22" font-weight="400">Zero-AGPL Office document layout &amp; rendering engine — no LibreOffice, no headless browser.</text>
-
-  <!-- Format Pills -->
-  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="600">
-    <rect x="76" y="232" width="76" height="30" rx="8" fill="#1E293B" stroke="#3B82F6" stroke-opacity="0.5"/>
-    <text x="114" y="251" text-anchor="middle" fill="#93C5FD">DOCX</text>
-
-    <rect x="164" y="232" width="76" height="30" rx="8" fill="#1E293B" stroke="#F59E0B" stroke-opacity="0.5"/>
-    <text x="202" y="251" text-anchor="middle" fill="#FCD34D">PPTX</text>
-
-    <rect x="252" y="232" width="76" height="30" rx="8" fill="#1E293B" stroke="#10B981" stroke-opacity="0.5"/>
-    <text x="290" y="251" text-anchor="middle" fill="#6EE7B7">XLSX</text>
-
-    <rect x="340" y="232" width="114" height="30" rx="8" fill="#1E293B" stroke="#64748B" stroke-opacity="0.5"/>
-    <text x="397" y="251" text-anchor="middle" fill="#E2E8F0">DOC/XLS/PPT</text>
-
-    <text x="478" y="252" fill="#64748B" font-size="16">→</text>
-
-    <rect x="506" y="232" width="196" height="30" rx="8" fill="#0F172A" stroke="#34D399" stroke-opacity="0.55"/>
-    <text x="604" y="251" text-anchor="middle" fill="#34D399">SVG · PNG · Vector PDF</text>
+  <!-- Subtle architectural corner crosshairs (+) -->
+  <g stroke="#94A3B8" stroke-opacity="0.55" stroke-width="1.25" stroke-linecap="round">
+    <path d="M36 28 V40 M30 34 H42"/>
+    <path d="M1244 28 V40 M1238 34 H1250"/>
+    <path d="M36 320 V332 M30 326 H42"/>
+    <path d="M1244 320 V332 M1238 326 H1250"/>
   </g>
 
-  <!-- Right-side Pipeline Card -->
-  <rect x="858" y="64" width="276" height="192" rx="14" fill="#0F172A" fill-opacity="0.85" stroke="#334155"/>
-  <text x="880" y="96" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="600">3 LINES OF RUST</text>
-  <text x="880" y="130" fill="#93C5FD" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">let mut doc =</text>
-  <text x="892" y="152" fill="#F8FAFC" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">oxdoc::open("deck.pptx")?;</text>
-  <text x="880" y="182" fill="#34D399" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">doc.export_pdf("deck.pdf")?;</text>
-  <text x="880" y="212" fill="#FCD34D" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">doc.export_pngs("out/", 150.0)?;</text>
-  <text x="880" y="240" fill="#64748B" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">MIT OR Apache-2.0 · #![forbid(unsafe)]</text>
+  <!-- Left decorative floating mini-card: Word Document (purely visual, safely away from center text) -->
+  <g transform="translate(64, 72) rotate(-5)" filter="url(#card-shadow)">
+    <rect width="176" height="210" rx="16" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+    <rect x="16" y="18" width="44" height="16" rx="8" fill="#EFF6FF"/>
+    <text x="38" y="29" text-anchor="middle" fill="#274FEE" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9.5" font-weight="700">DOCX</text>
+    <rect x="16" y="46" width="112" height="9" rx="4.5" fill="#0F172A" fill-opacity="0.82"/>
+    <rect x="16" y="64" width="140" height="6" rx="3" fill="#CBD5E1"/>
+    <rect x="16" y="76" width="126" height="6" rx="3" fill="#CBD5E1"/>
+    <rect x="16" y="88" width="134" height="6" rx="3" fill="#E2E8F0"/>
+    <!-- Mini styled table -->
+    <rect x="16" y="108" width="144" height="20" rx="5" fill="#274FEE"/>
+    <rect x="16" y="132" width="144" height="16" rx="4" fill="#F1F5F9"/>
+    <rect x="16" y="152" width="144" height="16" rx="4" fill="#F8FAFC"/>
+    <rect x="16" y="172" width="96" height="16" rx="4" fill="#F1F5F9"/>
+  </g>
+
+  <!-- Right decorative floating mini-cards: Spreadsheet + Slides (safely positioned far right) -->
+  <g transform="translate(1030, 56) rotate(5)" filter="url(#card-shadow)">
+    <rect width="186" height="126" rx="16" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+    <rect x="14" y="14" width="44" height="16" rx="8" fill="#ECFDF5"/>
+    <text x="36" y="25" text-anchor="middle" fill="#059669" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9.5" font-weight="700">XLSX</text>
+    <!-- Mini spreadsheet grid -->
+    <rect x="14" y="40" width="158" height="18" rx="4" fill="#10B981" fill-opacity="0.16"/>
+    <line x1="66" y1="40" x2="66" y2="110" stroke="#E2E8F0" stroke-width="1"/>
+    <line x1="120" y1="40" x2="120" y2="110" stroke="#E2E8F0" stroke-width="1"/>
+    <line x1="14" y1="74" x2="172" y2="74" stroke="#E2E8F0" stroke-width="1"/>
+    <line x1="14" y1="92" x2="172" y2="92" stroke="#E2E8F0" stroke-width="1"/>
+    <rect x="20" y="63" width="34" height="5" rx="2.5" fill="#94A3B8"/>
+    <rect x="74" y="63" width="36" height="5" rx="2.5" fill="#10B981"/>
+    <rect x="128" y="63" width="32" height="5" rx="2.5" fill="#3B82F6"/>
+    <rect x="20" y="81" width="38" height="5" rx="2.5" fill="#94A3B8"/>
+    <rect x="74" y="81" width="30" height="5" rx="2.5" fill="#64748B"/>
+    <rect x="128" y="81" width="36" height="5" rx="2.5" fill="#10B981"/>
+    <rect x="20" y="99" width="30" height="5" rx="2.5" fill="#0F172A"/>
+    <rect x="74" y="99" width="38" height="5" rx="2.5" fill="#0F172A"/>
+    <rect x="128" y="99" width="34" height="5" rx="2.5" fill="#274FEE"/>
+  </g>
+
+  <g transform="translate(1042, 198) rotate(-3)" filter="url(#card-shadow)">
+    <rect width="176" height="110" rx="16" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+    <rect x="14" y="14" width="44" height="16" rx="8" fill="#FFFBEB"/>
+    <text x="36" y="25" text-anchor="middle" fill="#D97706" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9.5" font-weight="700">PPTX</text>
+    <!-- Mini slide deck chart bars -->
+    <rect x="16" y="42" width="66" height="8" rx="4" fill="#0F172A" fill-opacity="0.8"/>
+    <rect x="16" y="56" width="52" height="5" rx="2.5" fill="#CBD5E1"/>
+    <rect x="16" y="67" width="44" height="5" rx="2.5" fill="#E2E8F0"/>
+    <rect x="98" y="64" width="14" height="30" rx="4" fill="#93C5FD"/>
+    <rect x="118" y="50" width="14" height="44" rx="4" fill="#3B82F6"/>
+    <rect x="138" y="38" width="14" height="56" rx="4" fill="#274FEE"/>
+  </g>
+
+  <!-- CENTERPIECE: Crisp Univer-style Logo + Wordmark + Tagline + Clean Pills -->
+  <g transform="translate(496, 70)">
+    <!-- Geometric layered logo mark (76x76) -->
+    <g transform="scale(0.62)">
+      <rect x="6" y="6" width="116" height="116" rx="28" fill="#EEF3FF" stroke="#DBE6FF" stroke-width="2"/>
+      <rect x="44" y="24" width="56" height="66" rx="14" fill="url(#ox-accent)" fill-opacity="0.24"/>
+      <rect x="28" y="34" width="58" height="68" rx="15" fill="url(#ox-mid)"/>
+      <path d="M52 28 H84 C92.8366 28 100 35.1634 100 44 V78 C100 86.8366 92.8366 94 84 94 H52 C43.1634 94 36 86.8366 36 78 V44 C36 35.1634 43.1634 28 52 28 Z" fill="#FFFFFF" fill-opacity="0.94" stroke="url(#ox-back)" stroke-width="2.5"/>
+      <rect x="50" y="44" width="36" height="34" rx="10" fill="url(#ox-mid)"/>
+      <circle cx="68" cy="61" r="8.5" fill="#FFFFFF"/>
+      <circle cx="68" cy="61" r="3.5" fill="#274FEE"/>
+    </g>
+
+    <!-- Bold geometric wordmark -->
+    <text x="98" y="61" fill="#0F172A" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif" font-size="66" font-weight="750" letter-spacing="-2.4">oxdoc</text>
+  </g>
+
+  <!-- Clean centered headline & subtitle (generous breathing room, zero overlap) -->
+  <text x="640" y="196" text-anchor="middle" fill="#1E293B" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif" font-size="22" font-weight="550" letter-spacing="-0.3">
+    Pure-Rust Office Document Layout &amp; Rendering Engine
+  </text>
+  <text x="640" y="228" text-anchor="middle" fill="#64748B" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif" font-size="15.5" font-weight="400">
+    Zero-AGPL · No LibreOffice · Native Speed &amp; 100% Client-Side WebAssembly
+  </text>
+
+  <!-- Crisp Univer-style floating pill bar -->
+  <g transform="translate(342, 260)" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="12.5" font-weight="600">
+    <rect x="0" y="0" width="596" height="44" rx="22" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2" filter="url(#card-shadow)"/>
+
+    <circle cx="28" cy="22" r="4.5" fill="#274FEE"/>
+    <text x="41" y="26" fill="#0F172A">DOCX</text>
+
+    <circle cx="104" cy="22" r="4.5" fill="#F59E0B"/>
+    <text x="117" y="26" fill="#0F172A">PPTX</text>
+
+    <circle cx="176" cy="22" r="4.5" fill="#10B981"/>
+    <text x="189" y="26" fill="#0F172A">XLSX</text>
+
+    <circle cx="248" cy="22" r="4.5" fill="#6366F1"/>
+    <text x="261" y="26" fill="#0F172A">Legacy</text>
+
+    <line x1="322" y1="12" x2="322" y2="32" stroke="#E2E8F0" stroke-width="1.2"/>
+
+    <text x="342" y="26" fill="#274FEE">SVG</text>
+    <text x="378" y="26" fill="#CBD5E1">·</text>
+    <text x="392" y="26" fill="#274FEE">PNG</text>
+    <text x="428" y="26" fill="#CBD5E1">·</text>
+    <text x="442" y="26" fill="#274FEE">Vector PDF</text>
+    <text x="518" y="26" fill="#CBD5E1">·</text>
+    <text x="532" y="26" fill="#059669">WASM</text>
+  </g>
 </svg>

@@ -209,7 +209,21 @@
   <body>
     <header>
       <div class="brand">
-        <div class="logo">ox</div>
+        <svg width="30" height="30" viewBox="0 0 128 128" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="nav-ox-mid" x1="24" y1="22" x2="104" y2="106" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#3B82F6"/>
+              <stop offset="55%" stop-color="#274FEE"/>
+              <stop offset="100%" stop-color="#4F46E5"/>
+            </linearGradient>
+          </defs>
+          <rect x="6" y="6" width="116" height="116" rx="28" fill="#EEF3FF" stroke="#DBE6FF" stroke-width="4"/>
+          <rect x="28" y="34" width="58" height="68" rx="15" fill="url(#nav-ox-mid)"/>
+          <path d="M52 28 H84 C92.8366 28 100 35.1634 100 44 V78 C100 86.8366 92.8366 94 84 94 H52 C43.1634 94 36 86.8366 36 78 V44 C36 35.1634 43.1634 28 52 28 Z" fill="#FFFFFF" fill-opacity="0.94" stroke="#3B82F6" stroke-width="3"/>
+          <rect x="50" y="44" width="36" height="34" rx="10" fill="url(#nav-ox-mid)"/>
+          <circle cx="68" cy="61" r="8.5" fill="#FFFFFF"/>
+          <circle cx="68" cy="61" r="3.5" fill="#274FEE"/>
+        </svg>
         <span class="title">oxdoc Playground</span>
         <span class="badge">Pure Rust · WASM · Zero Backend</span>
       </div>

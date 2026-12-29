@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="./assets/oxdoc-banner.svg" alt="oxdoc — Pure-Rust, zero-AGPL Office document layout & rendering engine" width="100%" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/oxdoc-banner-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./assets/oxdoc-banner.svg" />
+    <img src="./assets/oxdoc-banner.svg" alt="oxdoc — Pure-Rust, zero-AGPL Office document layout & rendering engine" width="100%" />
+  </picture>
 </p>
 
 <p align="center">
