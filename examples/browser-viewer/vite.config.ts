@@ -15,6 +15,8 @@ const MIME: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".jpg": "image/jpeg",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -96,6 +98,17 @@ function oxpageStaticAssetsPlugin(): Plugin {
       const logoSrc = path.join(assetsDir, "oxpage-logo.svg");
       if (existsSync(logoSrc)) {
         copyFileSync(logoSrc, path.join(outAssets, "oxpage-logo.svg"));
+      }
+      const fontsSrcDir = path.join(assetsDir, "fonts");
+      if (existsSync(fontsSrcDir)) {
+        const outFonts = path.join(outAssets, "fonts");
+        mkdirSync(outFonts, { recursive: true });
+        for (const file of readdirSync(fontsSrcDir)) {
+          const src = path.join(fontsSrcDir, file);
+          if (statSync(src).isFile()) {
+            copyFileSync(src, path.join(outFonts, file));
+          }
+        }
       }
       const indexHtml = path.join(outDir, "index.html");
       if (existsSync(indexHtml)) {

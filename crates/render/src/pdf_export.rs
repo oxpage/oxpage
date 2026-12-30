@@ -409,6 +409,11 @@ struct PdfBuildState {
     /// (Arc::as_ptr(data), face_index) -> index in `fonts`
     font_map: HashMap<(usize, u32), usize>,
     fonts: Vec<EmbeddedFontEntry>,
+    /// Built-in PDF Standard 14 Type1 fallback fonts (used when FontManager has no TTF bytes)
+    std_type1_map: HashMap<&'static str, (String, Ref)>,
+    std_type1_list: Vec<(&'static str, String, Ref)>,
+    /// Built-in PDF Type0 CJK fallback font (STSong-Light / UniGB-UTF16-H) for zero-font environments
+    std_cjk: Option<(String, Ref, Ref, Ref)>,
     /// Deduplicated image cache key -> index in `images`
     image_map: HashMap<String, usize>,
     images: Vec<EmbeddedImageEntry>,
@@ -423,10 +428,52 @@ impl PdfBuildState {
             ext_gstate_list: Vec::new(),
             font_map: HashMap::new(),
             fonts: Vec::new(),
+            std_type1_map: HashMap::new(),
+            std_type1_list: Vec::new(),
+            std_cjk: None,
             image_map: HashMap::new(),
             images: Vec::new(),
             shadings: Vec::new(),
         }
+    }
+
+    fn get_or_add_std_type1(
+        &mut self,
+        bold: bool,
+        italic: bool,
+        page_fonts: &mut BTreeMap<String, Ref>,
+    ) -> String {
+        let base_name: &'static str = match (bold, italic) {
+            (true, true) => "Helvetica-BoldOblique",
+            (true, false) => "Helvetica-Bold",
+            (false, true) => "Helvetica-Oblique",
+            (false, false) => "Helvetica",
+        };
+        if let Some((name, r)) = self.std_type1_map.get(base_name) {
+            page_fonts.insert(name.clone(), *r);
+            return name.clone();
+        }
+        let idx = self.std_type1_list.len() + 1;
+        let name = format!("FS{idx}");
+        let r = self.alloc.alloc();
+        self.std_type1_map.insert(base_name, (name.clone(), r));
+        self.std_type1_list.push((base_name, name.clone(), r));
+        page_fonts.insert(name.clone(), r);
+        name
+    }
+
+    fn get_or_add_std_cjk(&mut self, page_fonts: &mut BTreeMap<String, Ref>) -> String {
+        if let Some((name, type0_ref, _, _)) = &self.std_cjk {
+            page_fonts.insert(name.clone(), *type0_ref);
+            return name.clone();
+        }
+        let name = "FCJK".to_string();
+        let type0_ref = self.alloc.alloc();
+        let cid_ref = self.alloc.alloc();
+        let desc_ref = self.alloc.alloc();
+        self.std_cjk = Some((name.clone(), type0_ref, cid_ref, desc_ref));
+        page_fonts.insert(name.clone(), type0_ref);
+        name
     }
 
     fn get_or_add_gs(
@@ -830,6 +877,108 @@ fn emit_text_pdf(
         let (gid, adv) = loaded.glyph_advance_pt(ch, t.size_pt);
 
         if gid == 0 || loaded.data.is_empty() {
+            // Zero-font fallback (e.g. WASM sandbox before TTF fonts are loaded):
+            // emit printable ASCII via built-in PDF Standard 14 Helvetica, and CJK / Unicode
+            // via built-in PDF Type0 STSong-Light (/UniGB-UTF16-H) so text is never silently dropped.
+            if ch.is_ascii() && (0x20..=0x7E).contains(&(ch as u32)) {
+                let run_start_x = cursor_x;
+                let mut ascii_bytes: Vec<u8> = Vec::new();
+                while i < chars.len() {
+                    let c = chars[i];
+                    if !(c.is_ascii() && (0x20..=0x7E).contains(&(c as u32))) {
+                        break;
+                    }
+                    let nl = fonts.resolve_for_char(&t.font, t.bold, t.italic, c);
+                    let (ngid, nadv) = nl.glyph_advance_pt(c, t.size_pt);
+                    if ngid != 0 && !nl.data.is_empty() {
+                        break;
+                    }
+                    ascii_bytes.push(c as u8);
+                    cursor_x += nadv;
+                    i += 1;
+                }
+                if !ascii_bytes.is_empty() {
+                    let pdf_font_name = state.get_or_add_std_type1(t.bold, t.italic, page_fonts);
+                    content.save_state();
+                    if t.transform != Affine2D::identity() {
+                        content.transform(affine_to_pdf(t.transform, page_h));
+                    }
+                    if t.color.a < 255 {
+                        let gs = state.get_or_add_gs(t.color.a, t.color.a, page_gs);
+                        content.set_parameters(Name(gs.as_bytes()));
+                    }
+                    content.set_fill_rgb(r, g, b);
+                    content.begin_text();
+                    content.set_font(Name(pdf_font_name.as_bytes()), t.size_pt as f32);
+                    content.set_text_matrix([
+                        1.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                        run_start_x as f32,
+                        pdf_y(t.y_baseline_pt, page_h),
+                    ]);
+                    content.show(Str(&ascii_bytes));
+                    content.end_text();
+                    content.restore_state();
+                }
+                continue;
+            }
+
+            if !ch.is_control() {
+                let run_start_x = cursor_x;
+                let mut utf16_bytes: Vec<u8> = Vec::new();
+                let mut u16_buf = [0u16; 2];
+                while i < chars.len() {
+                    let c = chars[i];
+                    if c.is_control() || (c.is_ascii() && (0x20..=0x7E).contains(&(c as u32))) {
+                        break;
+                    }
+                    let nl = fonts.resolve_for_char(&t.font, t.bold, t.italic, c);
+                    let (ngid, nadv) = nl.glyph_advance_pt(c, t.size_pt);
+                    if ngid != 0 && !nl.data.is_empty() {
+                        break;
+                    }
+                    for &unit in c.encode_utf16(&mut u16_buf).iter() {
+                        utf16_bytes.extend_from_slice(&unit.to_be_bytes());
+                    }
+                    cursor_x += nadv;
+                    i += 1;
+                }
+                if !utf16_bytes.is_empty() {
+                    let pdf_font_name = state.get_or_add_std_cjk(page_fonts);
+                    content.save_state();
+                    if t.transform != Affine2D::identity() {
+                        content.transform(affine_to_pdf(t.transform, page_h));
+                    }
+                    if t.color.a < 255 {
+                        let gs = state.get_or_add_gs(t.color.a, t.color.a, page_gs);
+                        content.set_parameters(Name(gs.as_bytes()));
+                    }
+                    content.set_fill_rgb(r, g, b);
+                    if t.bold {
+                        content.set_stroke_rgb(r, g, b);
+                        content.set_line_width(((t.size_pt * 0.03) as f32).max(0.15));
+                        content.set_text_rendering_mode(TextRenderingMode::FillStroke);
+                    }
+                    content.begin_text();
+                    content.set_font(Name(pdf_font_name.as_bytes()), t.size_pt as f32);
+                    let skew = if t.italic { 0.21f32 } else { 0.0f32 };
+                    content.set_text_matrix([
+                        1.0,
+                        0.0,
+                        skew,
+                        1.0,
+                        run_start_x as f32,
+                        pdf_y(t.y_baseline_pt, page_h),
+                    ]);
+                    content.show(Str(&utf16_bytes));
+                    content.end_text();
+                    content.restore_state();
+                }
+                continue;
+            }
+
             cursor_x += adv;
             i += 1;
             continue;
@@ -1643,6 +1792,47 @@ pub fn render_scene_pages_pdf(
         }
     }
 
+    // Write Standard 14 Type1 fallback fonts (zero-font environments)
+    for &(base_name, _, font_ref) in &state.std_type1_list {
+        let mut f = pdf.type1_font(font_ref);
+        f.base_font(Name(base_name.as_bytes()));
+        f.encoding_predefined(Name(b"WinAnsiEncoding"));
+        f.finish();
+    }
+
+    // Write built-in Type0 CJK fallback font (STSong-Light / UniGB-UTF16-H)
+    if let Some((_, type0_ref, cid_ref, desc_ref)) = &state.std_cjk {
+        let cjk_sys = SystemInfo {
+            registry: Str(b"Adobe"),
+            ordering: Str(b"GB1"),
+            supplement: 4,
+        };
+        let mut fd = pdf.font_descriptor(*desc_ref);
+        fd.name(Name(b"STSong-Light"));
+        fd.flags(FontFlags::SERIF | FontFlags::SYMBOLIC);
+        fd.bbox(Rect::new(-250.0, -250.0, 1000.0, 1000.0));
+        fd.italic_angle(0.0);
+        fd.ascent(880.0);
+        fd.descent(-120.0);
+        fd.cap_height(700.0);
+        fd.stem_v(80.0);
+        fd.finish();
+
+        let mut cid = pdf.cid_font(*cid_ref);
+        cid.subtype(CidFontType::Type0);
+        cid.base_font(Name(b"STSong-Light"));
+        cid.system_info(cjk_sys);
+        cid.font_descriptor(*desc_ref);
+        cid.default_width(1000.0);
+        cid.finish();
+
+        let mut t0 = pdf.type0_font(*type0_ref);
+        t0.base_font(Name(b"STSong-Light"));
+        t0.encoding_predefined(Name(b"UniGB-UTF16-H"));
+        t0.descendant_font(*cid_ref);
+        t0.finish();
+    }
+
     // Write Type0 /Identity-H CIDFontType2 embedded TrueType fonts
     let sys_info = SystemInfo {
         registry: Str(b"Adobe"),
@@ -1805,4 +1995,43 @@ pub fn render_scene_pages_pdf(
     }
 
     Ok(pdf.finish())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_font_pdf_export_emits_builtin_latin_and_cjk_fallback_fonts() {
+        let page = ScenePage {
+            page_index: 0,
+            name: "Slide 1".to_string(),
+            width_pt: 400.0,
+            height_pt: 200.0,
+            cmds: vec![SceneCmd::DrawText(SceneText {
+                text: "oxpage 纯 Rust 引擎".to_string(),
+                font: "Microsoft YaHei".to_string(),
+                size_pt: 18.0,
+                color: Rgba::BLACK,
+                bold: true,
+                italic: false,
+                x_pt: 24.0,
+                y_baseline_pt: 60.0,
+                width_pt: 200.0,
+                transform: Affine2D::identity(),
+            })],
+        };
+        let media = HashMap::new();
+        let mut empty_fonts = FontManager::new_empty();
+        let pdf = render_scene_pages_pdf(&[page], &media, &mut empty_fonts).expect("pdf bytes");
+        assert!(pdf.starts_with(b"%PDF-1.7"));
+        let raw = String::from_utf8_lossy(&pdf);
+        assert!(
+            raw.contains("/Helvetica-Bold"),
+            "missing Helvetica fallback"
+        );
+        assert!(raw.contains("/STSong-Light"), "missing CJK fallback");
+        assert!(raw.contains("/UniGB-UTF16-H"), "missing CJK encoding");
+    }
 }

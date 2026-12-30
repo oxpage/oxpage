@@ -31,7 +31,7 @@ export const DOCS_CONTENT: Record<Lang, DocsBundle> = {
     groups: [
       { id: "start", label: "Getting Started" },
       { id: "sdk", label: "SDK & CLI" },
-      { id: "arch", label: "Architecture & Pages" },
+      { id: "arch", label: "Architecture" },
     ],
     pages: [
       {
@@ -240,10 +240,10 @@ doc.dispose();`,
       {
         slug: "architecture",
         group: "arch",
-        badge: "18 Crates · Pages",
-        shortTitle: "Architecture & Pages",
-        title: "Workspace Architecture & GitHub Pages Deployment",
-        lead: "How oxpage achieves millisecond latency, #![forbid(unsafe_code)] memory safety, and zero-backend React + GitHub Pages static deployment.",
+        badge: "18 Crates",
+        shortTitle: "Architecture & Safety",
+        title: "Workspace Architecture & Security Hardening",
+        lead: "How oxpage achieves millisecond latency, #![forbid(unsafe_code)] memory safety, and zero-AGPL compliance across 18 focused crates.",
         sections: [
           {
             id: "crates",
@@ -256,28 +256,6 @@ doc.dispose();`,
                 ["Typography & Layout", "oxpage-font, oxpage-shaping, oxpage-layout, oxpage-table, oxpage-pagination, oxpage-drawing", "fontdb + ttf-parser, rustybuzz + BiDi, CJK kinsoku, cross-page pagination"],
                 ["IR & Render", "oxpage-model, oxpage-render", "Shared ScenePage IR, security fuses, SVG, tiny-skia PNG, pdf-writer PDF"],
               ],
-            },
-          },
-          {
-            id: "pages-deploy",
-            title: "Zero-Backend GitHub Pages Deployment",
-            paragraphs: [
-              "This React + shadcn/ui Playground, Showcase, and Documentation app is built by Vite (base: './') and packaged into _site/ by scripts/build-pages.sh. GitHub Actions (.github/workflows/pages.yml) deploys automatically on every push to main.",
-            ],
-            codeTabs: [
-              {
-                label: "Build Static Site",
-                code: `# 1. Build oxpage (Release + wasm-opt -Oz)
-pnpm --dir packages/wasm install
-pnpm --dir packages/wasm build
-
-# 2. Build React + shadcn/ui app & assemble GitHub Pages bundle into _site/
-bash scripts/build-pages.sh _site`,
-              },
-            ],
-            callout: {
-              title: "Enable GitHub Pages in 1 Click",
-              body: "In your GitHub repository go to Settings → Pages → Build and deployment → Source: GitHub Actions. Pushing to main publishes the live site automatically.",
             },
           },
           {
@@ -297,7 +275,7 @@ bash scripts/build-pages.sh _site`,
     groups: [
       { id: "start", label: "快速上手" },
       { id: "sdk", label: "SDK 与命令行" },
-      { id: "arch", label: "架构与 Pages 部署" },
+      { id: "arch", label: "架构与安全" },
     ],
     pages: [
       {
@@ -506,10 +484,10 @@ doc.dispose();`,
       {
         slug: "architecture",
         group: "arch",
-        badge: "18 Crates · Pages",
-        shortTitle: "架构与 Pages 部署",
-        title: "工作区架构与 GitHub Pages 静态部署",
-        lead: "解析 oxpage 如何通过 18 个纯 Rust crate 实现毫秒级冷启动、内存安全以及 React + shadcn/ui 示例站的 GitHub Pages 零后端自动发布。",
+        badge: "18 Crates",
+        shortTitle: "架构与安全",
+        title: "工作区架构与抗畸形安全防线",
+        lead: "解析 oxpage 如何通过 18 个纯 Rust crate 实现毫秒级冷启动、内存安全与零 AGPL 合规。",
         sections: [
           {
             id: "crates",
@@ -522,28 +500,6 @@ doc.dispose();`,
                 ["字体与排版", "oxpage-font, oxpage-shaping, oxpage-layout, oxpage-table, oxpage-pagination, oxpage-drawing", "fontdb + ttf-parser、rustybuzz + BiDi、CJK 禁则、跨页排版"],
                 ["统一 IR 与渲染", "oxpage-model, oxpage-render", "ScenePage 场景树、安全熔断、SVG、tiny-skia PNG 与 pdf-writer PDF"],
               ],
-            },
-          },
-          {
-            id: "pages-deploy",
-            title: "GitHub Pages 自动部署",
-            paragraphs: [
-              "当前示例站基于 React 19 + Vite + Tailwind CSS v4 + shadcn/ui 构建（相对路径 base: './'），由 scripts/build-pages.sh 打包为纯静态产物（含 .nojekyll 与 404.html），并通过 .github/workflows/pages.yml 在推送 main 时自动发布到 GitHub Pages。",
-            ],
-            codeTabs: [
-              {
-                label: "本地打包静态站",
-                code: `# 1. 构建 oxpage（wasm-release + wasm-opt -Oz）
-pnpm --dir packages/wasm install
-pnpm --dir packages/wasm build
-
-# 2. 构建 React + shadcn/ui 并打包 GitHub Pages 产物至 _site/
-bash scripts/build-pages.sh _site`,
-              },
-            ],
-            callout: {
-              title: "一键开启 GitHub Pages",
-              body: "在 GitHub 仓库进入 Settings → Pages → Build and deployment → Source 选择 GitHub Actions，后续每次 push 到 main 都会自动更新线上演示站。",
             },
           },
           {

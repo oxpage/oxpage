@@ -40,6 +40,8 @@ export function App() {
 
   const engineRef = useRef<OxPage | null>(null);
   const docRef = useRef<OxPageHandle | null>(null);
+  const fontPreloadPromiseRef = useRef<Promise<void> | null>(null);
+  const lastOpenedRef = useRef<{ filename: string; bytes: Uint8Array; sampleId: string; page: number; fontCount: number } | null>(null);
   const dragDepthRef = useRef(0);
 
   const [engineReady, setEngineReady] = useState(false);
@@ -116,6 +118,13 @@ export function App() {
         docRef.current = doc;
 
         const targetPage = Math.min(Math.max(0, initialPage), Math.max(0, doc.pageCount - 1));
+        lastOpenedRef.current = {
+          filename,
+          bytes,
+          sampleId,
+          page: targetPage,
+          fontCount: engine.fontFaceCount,
+        };
         setActiveFilename(filename);
         setActiveSampleId(sampleId);
         setDocKind(doc.kind);
@@ -172,7 +181,7 @@ export function App() {
     });
   }, [lang, activeView, docSlug]);
 
-  // Boot WASM engine once
+  // Boot WASM engine once + preload bundled open-source Latin + CJK fonts for crisp PDF & PNG export
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -185,6 +194,30 @@ export function App() {
         engineRef.current = instance;
         setFontFaceCount(instance.fontFaceCount);
         setEngineReady(true);
+
+        const preload = (async () => {
+          const urls = [
+            assetUrl("oxpage-assets/fonts/UbuntuSans.ttf"),
+            assetUrl("oxpage-assets/fonts/DroidSansFallbackFull.ttf"),
+          ];
+          const fetched = await Promise.all(
+            urls.map(async (u) => {
+              try {
+                const res = await fetch(u);
+                return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+              } catch {
+                return null;
+              }
+            }),
+          );
+          if (cancelled || engineRef.current !== instance) return;
+          let total = instance.fontFaceCount;
+          for (const buf of fetched) {
+            if (buf) total = await instance.loadFont(buf);
+          }
+          if (!cancelled) setFontFaceCount(total);
+        })();
+        fontPreloadPromiseRef.current = preload;
       } catch (err) {
         if (!cancelled) {
           setLoadingMessage(null);
@@ -200,6 +233,17 @@ export function App() {
       engineRef.current = null;
     };
   }, []);
+
+  const ensureFontsAndRelayoutIfNeeded = useCallback(async () => {
+    if (fontPreloadPromiseRef.current) {
+      await fontPreloadPromiseRef.current;
+    }
+    const engine = engineRef.current;
+    const prev = lastOpenedRef.current;
+    if (engine && prev && prev.fontCount === 0 && engine.fontFaceCount > 0) {
+      await openBytes(prev.filename, prev.bytes, prev.sampleId, currentPage);
+    }
+  }, [currentPage, openBytes]);
 
   // Load initial sample once WASM engine is ready
   const initialLoadedRef = useRef(false);
@@ -332,7 +376,9 @@ export function App() {
     setFontFaceCount(total);
   };
 
-  const handleExportPng = () => {
+  const handleExportPng = async () => {
+    if (!docRef.current) return;
+    await ensureFontsAndRelayoutIfNeeded();
     if (!docRef.current) return;
     downloadBlob(
       docRef.current.renderPagePng(currentPage, 150),
@@ -341,7 +387,9 @@ export function App() {
     );
   };
 
-  const handleExportPdf = () => {
+  const handleExportPdf = async () => {
+    if (!docRef.current) return;
+    await ensureFontsAndRelayoutIfNeeded();
     if (!docRef.current) return;
     downloadBlob(docRef.current.exportPdf(), `${activeFilename}.pdf`, "application/pdf");
   };
@@ -392,8 +440,8 @@ export function App() {
               onSelectFormat={(kind: SampleKind) => void loadCatalogSample(getPrimarySampleIdForKind(kind, lang))}
               onOpenLocalFile={(f) => void handleOpenLocalFile(f)}
               onLoadFonts={(fs) => void handleLoadFonts(fs)}
-              onExportPng={handleExportPng}
-              onExportPdf={handleExportPdf}
+              onExportPng={() => void handleExportPng()}
+              onExportPdf={() => void handleExportPdf()}
               onGoShowcase={() => navigate("showcase")}
               onGoFormatsDoc={() => navigate("docs", "formats")}
             />
