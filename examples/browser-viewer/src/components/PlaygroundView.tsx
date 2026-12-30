@@ -1,6 +1,7 @@
 import { useRef, type ChangeEvent } from "react";
 import {
   ArrowUpRight,
+  Check,
   ChevronLeft,
   ChevronRight,
   Code2,
@@ -9,9 +10,11 @@ import {
   FolderOpen,
   ImageDown,
   Info,
+  Loader2,
   Maximize2,
   Minimize2,
   Minus,
+  MonitorDown,
   Play,
   Plus,
   Type,
@@ -62,6 +65,9 @@ export interface PlaygroundViewProps {
   errorMessage: string | null;
   timing: { openMs: string | null; renderMs: string } | null;
   fontFaceCount: number;
+  canSyncSystemFonts: boolean;
+  systemFontState: "idle" | "syncing" | "synced";
+  onSyncSystemFonts: () => void;
   isFullscreen: boolean;
   onToggleFullscreen: (el: HTMLElement | null) => void;
   onSelectFormat: (kind: SampleKind) => void;
@@ -96,6 +102,9 @@ export function PlaygroundView({
   errorMessage,
   timing,
   fontFaceCount,
+  canSyncSystemFonts,
+  systemFontState,
+  onSyncSystemFonts,
   isFullscreen,
   onToggleFullscreen,
   onSelectFormat,
@@ -291,6 +300,35 @@ export function PlaygroundView({
                 </Badge>
               )}
 
+              {canSyncSystemFonts && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant={systemFontState === "synced" ? "secondary" : "ghost"}
+                      size="sm"
+                      disabled={systemFontState === "syncing"}
+                      onClick={onSyncSystemFonts}
+                    >
+                      {systemFontState === "syncing" ? (
+                        <Loader2 className="animate-spin" />
+                      ) : systemFontState === "synced" ? (
+                        <Check className="text-emerald-600" />
+                      ) : (
+                        <MonitorDown />
+                      )}
+                      <span>
+                        {systemFontState === "syncing"
+                          ? c.systemFontsSyncing
+                          : systemFontState === "synced"
+                            ? c.systemFontsDone
+                            : c.systemFonts}
+                      </span>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-[300px]">{c.systemFontsTitle}</TooltipContent>
+                </Tooltip>
+              )}
+
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button variant="ghost" size="sm" onClick={() => fontInputRef.current?.click()}>
@@ -481,6 +519,19 @@ export function PlaygroundView({
               <div className="font-semibold text-slate-700">{c.noteFontTitle}</div>
               <p className="m-0 text-slate-500">
                 {c.noteFontBody}{" "}
+                {canSyncSystemFonts && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={systemFontState === "syncing"}
+                      onClick={onSyncSystemFonts}
+                      className="inline cursor-pointer font-medium text-primary hover:underline"
+                    >
+                      {c.noteSystemFontAction} →
+                    </button>
+                    {" · "}
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => fontInputRef.current?.click()}

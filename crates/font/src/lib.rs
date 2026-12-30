@@ -630,6 +630,8 @@ pub fn canonical_aliases(name: &str) -> Vec<&'static str> {
             "Noto Serif CJK SC",
             "Source Han Serif SC",
             "AR PL UMing CN",
+            "IPAPMincho",
+            "IPAMincho",
         ],
         "新宋体" | "nsimsun" => vec![
             "NSimSun",
@@ -637,12 +639,15 @@ pub fn canonical_aliases(name: &str) -> Vec<&'static str> {
             "Noto Serif CJK SC",
             "Source Han Serif SC",
             "AR PL UMing CN",
+            "IPAPMincho",
+            "IPAMincho",
         ],
         "黑体" | "simhei" => vec![
             "SimHei",
             "Noto Sans CJK SC",
             "Source Han Sans SC",
             "WenQuanYi Micro Hei",
+            "IPAPGothic",
         ],
         "微软雅黑" | "microsoft yahei" => vec![
             "Microsoft YaHei",
@@ -650,6 +655,7 @@ pub fn canonical_aliases(name: &str) -> Vec<&'static str> {
             "Noto Sans CJK SC",
             "Source Han Sans SC",
             "WenQuanYi Micro Hei",
+            "IPAPGothic",
         ],
         "等线" | "dengxian" => vec![
             "DengXian",
@@ -657,6 +663,7 @@ pub fn canonical_aliases(name: &str) -> Vec<&'static str> {
             "Noto Sans CJK SC",
             "Source Han Sans SC",
             "WenQuanYi Micro Hei",
+            "IPAPGothic",
             "SimSun",
         ],
         "楷体" | "kaiti" | "楷体_gb2312" => vec![
@@ -665,33 +672,46 @@ pub fn canonical_aliases(name: &str) -> Vec<&'static str> {
             "AR PL UKai CN",
             "Noto Serif CJK SC",
             "SimSun",
+            "IPAPMincho",
+            "IPAMincho",
         ],
         "仿宋" | "fangsong" | "仿宋_gb2312" => {
-            vec!["FangSong", "STFangsong", "Noto Serif CJK SC", "SimSun"]
+            vec![
+                "FangSong",
+                "STFangsong",
+                "Noto Serif CJK SC",
+                "SimSun",
+                "IPAPMincho",
+                "IPAMincho",
+            ]
         }
         "ms gothic" | "ｍｓ ゴシック" => vec![
             "MS Gothic",
             "Noto Sans CJK JP",
             "Source Han Sans JP",
             "IPAGothic",
+            "IPAPGothic",
         ],
         "ms pgothic" | "ｍｓ ｐゴシック" => vec![
             "MS PGothic",
             "MS Gothic",
             "Noto Sans CJK JP",
             "Source Han Sans JP",
+            "IPAPGothic",
             "IPAGothic",
         ],
         "meiryo" | "メイリオ" => vec![
             "Meiryo",
             "Noto Sans CJK JP",
             "Source Han Sans JP",
+            "IPAPGothic",
             "IPAGothic",
         ],
         "yu gothic" | "游ゴシック" => vec![
             "Yu Gothic",
             "Noto Sans CJK JP",
             "Source Han Sans JP",
+            "IPAPGothic",
             "IPAGothic",
         ],
         "yu gothic ui" => vec![
@@ -699,6 +719,7 @@ pub fn canonical_aliases(name: &str) -> Vec<&'static str> {
             "Yu Gothic",
             "Noto Sans CJK JP",
             "Source Han Sans JP",
+            "IPAPGothic",
             "IPAGothic",
         ],
         "ms mincho" | "ｍｓ 明朝" => vec![
@@ -708,6 +729,7 @@ pub fn canonical_aliases(name: &str) -> Vec<&'static str> {
             "Noto Serif CJK JP",
             "Source Han Serif JP",
             "IPAMincho",
+            "IPAPMincho",
         ],
         "ms pmincho" | "ｍｓ ｐ明朝" => vec![
             "MS PMincho",
@@ -716,6 +738,7 @@ pub fn canonical_aliases(name: &str) -> Vec<&'static str> {
             "Yu Gothic",
             "Noto Serif CJK JP",
             "Source Han Serif JP",
+            "IPAPMincho",
             "IPAMincho",
         ],
         "yu mincho" | "游明朝" => vec![
@@ -723,6 +746,7 @@ pub fn canonical_aliases(name: &str) -> Vec<&'static str> {
             "Yu Gothic UI",
             "Noto Serif CJK JP",
             "Source Han Serif JP",
+            "IPAPMincho",
             "IPAMincho",
         ],
         "hiragino mincho pron" => vec![
@@ -732,6 +756,7 @@ pub fn canonical_aliases(name: &str) -> Vec<&'static str> {
             "Yu Gothic UI",
             "Noto Serif CJK JP",
             "Source Han Serif JP",
+            "IPAPMincho",
             "IPAMincho",
         ],
         "wingdings" | "wingdings 2" | "wingdings 3" => {

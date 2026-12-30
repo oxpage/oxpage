@@ -12,6 +12,7 @@ import {
 } from "@/data/catalog";
 import { UI_COPY, detectInitialLang, type Lang } from "@/data/i18n";
 import { assetUrl, buildLocalizedUrl, syncDocumentSeo } from "@/lib/assets";
+import { supportsLocalFontAccess, syncLocalOfficeFonts } from "@/lib/localFonts";
 
 function downloadBlob(bytes: Uint8Array, filename: string, mime: string) {
   const blob = new Blob([bytes as unknown as BlobPart], { type: mime });
@@ -60,6 +61,8 @@ export function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [timing, setTiming] = useState<{ openMs: string | null; renderMs: string } | null>(null);
   const [fontFaceCount, setFontFaceCount] = useState<number>(0);
+  const [systemFontState, setSystemFontState] = useState<"idle" | "syncing" | "synced">("idle");
+  const canSyncSystemFonts = supportsLocalFontAccess();
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
 
@@ -198,20 +201,22 @@ export function App() {
         setFontFaceCount(instance.fontFaceCount);
         setEngineReady(true);
 
-        const preload = (async () => {
-          const specs: Array<{ url: string; cssFamily: string }> = [
-            { url: assetUrl("oxpage-assets/fonts/DejaVuSans.ttf"), cssFamily: "OxPage Sans" },
-            { url: assetUrl("oxpage-assets/fonts/DroidSansFallbackFull.ttf"), cssFamily: "OxPage CJK" },
-          ];
+        const loadFontSpecs = async (
+          specs: Array<{ url: string; cssFamily?: string; cssWeight?: string }>,
+        ): Promise<number> => {
           const fetched = await Promise.all(
-            specs.map(async ({ url, cssFamily }) => {
+            specs.map(async ({ url, cssFamily, cssWeight }) => {
               try {
                 const res = await fetch(url);
                 if (!res.ok) return null;
                 const buf = new Uint8Array(await res.arrayBuffer());
-                if (typeof FontFace !== "undefined" && "fonts" in document) {
+                if (cssFamily && typeof FontFace !== "undefined" && "fonts" in document) {
                   try {
-                    const face = new FontFace(cssFamily, buf.slice().buffer);
+                    const face = new FontFace(
+                      cssFamily,
+                      buf.slice().buffer,
+                      cssWeight ? { weight: cssWeight } : undefined,
+                    );
                     await face.load();
                     document.fonts.add(face);
                   } catch {
@@ -224,20 +229,52 @@ export function App() {
               }
             }),
           );
-          if (cancelled || engineRef.current !== instance) return;
+          if (cancelled || engineRef.current !== instance) return instance.fontFaceCount;
           let total = instance.fontFaceCount;
           for (const buf of fetched) {
             if (buf) total = await instance.loadFont(buf);
           }
-          if (!cancelled) {
-            setFontFaceCount(total);
-            const prev = lastOpenedRef.current;
-            if (prev && prev.fontCount === 0 && total > 0) {
-              void openBytesRef.current?.(prev.filename, prev.bytes, prev.sampleId, prev.page);
-            }
+          return total;
+        };
+
+        // Stage 1: Core Office metric-compatible Latin + Math + CJK fallback (12 faces)
+        const stage1 = (async () => {
+          const coreTotal = await loadFontSpecs([
+            { url: assetUrl("oxpage-assets/fonts/Carlito-Regular.ttf"), cssFamily: "Carlito", cssWeight: "400" },
+            { url: assetUrl("oxpage-assets/fonts/Carlito-Bold.ttf"), cssFamily: "Carlito", cssWeight: "700" },
+            { url: assetUrl("oxpage-assets/fonts/Caladea-Regular.ttf"), cssFamily: "Caladea", cssWeight: "400" },
+            { url: assetUrl("oxpage-assets/fonts/Caladea-Bold.ttf"), cssFamily: "Caladea", cssWeight: "700" },
+            { url: assetUrl("oxpage-assets/fonts/LiberationSans-Regular.ttf"), cssFamily: "Liberation Sans", cssWeight: "400" },
+            { url: assetUrl("oxpage-assets/fonts/LiberationSans-Bold.ttf"), cssFamily: "Liberation Sans", cssWeight: "700" },
+            { url: assetUrl("oxpage-assets/fonts/LiberationSerif-Regular.ttf"), cssFamily: "Liberation Serif", cssWeight: "400" },
+            { url: assetUrl("oxpage-assets/fonts/LiberationSerif-Bold.ttf"), cssFamily: "Liberation Serif", cssWeight: "700" },
+            { url: assetUrl("oxpage-assets/fonts/LiberationMono-Regular.ttf"), cssFamily: "Liberation Mono", cssWeight: "400" },
+            { url: assetUrl("oxpage-assets/fonts/STIXTwoMath-Regular.ttf"), cssFamily: "STIX Two Math", cssWeight: "400" },
+            { url: assetUrl("oxpage-assets/fonts/DejaVuSans.ttf"), cssFamily: "OxPage Sans", cssWeight: "400" },
+            { url: assetUrl("oxpage-assets/fonts/DroidSansFallbackFull.ttf"), cssFamily: "OxPage CJK", cssWeight: "400" },
+          ]);
+          if (cancelled || engineRef.current !== instance) return;
+          setFontFaceCount(coreTotal);
+          const prevCore = lastOpenedRef.current;
+          if (prevCore && prevCore.fontCount < coreTotal) {
+            void openBytesRef.current?.(prevCore.filename, prevCore.bytes, prevCore.sampleId, prevCore.page);
           }
+
+          // Stage 2: Proportional Japanese & CJK Serif enhancement (IPAPGothic + IPAPMincho)
+          void (async () => {
+            const enhancedTotal = await loadFontSpecs([
+              { url: assetUrl("oxpage-assets/fonts/ipagp.ttf"), cssFamily: "IPAPGothic", cssWeight: "400" },
+              { url: assetUrl("oxpage-assets/fonts/ipamp.ttf"), cssFamily: "IPAPMincho", cssWeight: "400" },
+            ]);
+            if (cancelled || engineRef.current !== instance) return;
+            setFontFaceCount(enhancedTotal);
+            const prevEnh = lastOpenedRef.current;
+            if (prevEnh && prevEnh.fontCount < enhancedTotal) {
+              void openBytesRef.current?.(prevEnh.filename, prevEnh.bytes, prevEnh.sampleId, prevEnh.page);
+            }
+          })();
         })();
-        fontPreloadPromiseRef.current = preload;
+        fontPreloadPromiseRef.current = stage1;
       } catch (err) {
         if (!cancelled) {
           setLoadingMessage(null);
@@ -400,6 +437,28 @@ export function App() {
     }
   };
 
+  const handleSyncSystemFonts = async () => {
+    const engine = engineRef.current;
+    if (!engine || systemFontState === "syncing") return;
+    setSystemFontState("syncing");
+    try {
+      const res = await syncLocalOfficeFonts((bytes) => engine.loadFont(bytes));
+      const total = engine.fontFaceCount;
+      setFontFaceCount(total);
+      if (res.denied || res.loadedBlobs === 0) {
+        setSystemFontState("idle");
+        return;
+      }
+      setSystemFontState("synced");
+      const prev = lastOpenedRef.current;
+      if (prev) {
+        await openBytes(prev.filename, prev.bytes, prev.sampleId, currentPage);
+      }
+    } catch {
+      setSystemFontState("idle");
+    }
+  };
+
   const handleExportPng = async () => {
     if (!docRef.current) return;
     await ensureFontsAndRelayoutIfNeeded();
@@ -459,6 +518,9 @@ export function App() {
               errorMessage={errorMessage}
               timing={timing}
               fontFaceCount={fontFaceCount}
+              canSyncSystemFonts={canSyncSystemFonts}
+              systemFontState={systemFontState}
+              onSyncSystemFonts={() => void handleSyncSystemFonts()}
               isFullscreen={isFullscreen}
               onToggleFullscreen={handleToggleFullscreen}
               onSelectFormat={(kind: SampleKind) => void loadCatalogSample(getPrimarySampleIdForKind(kind, lang))}
