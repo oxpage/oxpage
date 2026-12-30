@@ -1,10 +1,7 @@
 import { useEffect, useRef, type ChangeEvent } from "react";
 import {
-  ArrowRight,
   ArrowUpRight,
-  Building2,
   Check,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Code2,
@@ -713,92 +710,58 @@ export function PlaygroundView({
           )}
         </div>
 
-        {/* Transparent Pure Client-Side WebAssembly Trade-Offs & Boundaries */}
-        <div className="mt-4 rounded-xl border border-amber-200/75 bg-[#fffdf7] px-4 py-3.5 text-xs text-slate-600">
+        {/* Compact Pure-WASM Boundaries Bar */}
+        <div className="mt-4 rounded-xl border border-border bg-[#fafbfd] px-4 py-3 text-xs text-slate-600">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 font-semibold text-slate-800">
               <Info className="size-3.5 shrink-0 text-amber-600" />
               <span>{c.notesTitle}</span>
             </div>
-            <button
-              type="button"
-              onClick={onGoEnterprise}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-primary hover:underline"
-            >
-              <span>{c.entCardCta}</span>
-              <ArrowUpRight className="size-3.5" />
-            </button>
-          </div>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1 leading-relaxed">
-              <div className="font-semibold text-slate-800">{c.noteFontTitle}</div>
-              <p className="m-0 text-slate-600">
-                {c.noteFontBody}{" "}
-                {canSyncSystemFonts && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={systemFontState === "syncing"}
-                      onClick={onSyncSystemFonts}
-                      className="inline cursor-pointer font-medium text-primary hover:underline"
-                    >
-                      {c.noteSystemFontAction} →
-                    </button>
-                    {" · "}
-                  </>
-                )}
+            <div className="flex flex-wrap items-center gap-3">
+              {canSyncSystemFonts && (
                 <button
                   type="button"
-                  onClick={() => fontInputRef.current?.click()}
-                  className="inline cursor-pointer font-medium text-primary hover:underline"
+                  disabled={systemFontState === "syncing"}
+                  onClick={onSyncSystemFonts}
+                  className="inline-flex cursor-pointer items-center gap-1 font-medium text-primary hover:underline"
                 >
-                  {c.noteFontAction} →
+                  <span>{c.noteSystemFontAction}</span>
                 </button>
-              </p>
-            </div>
-            <div className="space-y-1 leading-relaxed">
-              <div className="font-semibold text-slate-800">{c.notePerfTitle}</div>
-              <p className="m-0 text-slate-600">{c.notePerfBody}</p>
-            </div>
-            <div className="space-y-1 leading-relaxed">
-              <div className="font-semibold text-slate-800">{c.noteSecTitle}</div>
-              <p className="m-0 text-slate-600">{c.noteSecBody}</p>
-            </div>
-            <div className="space-y-1 leading-relaxed">
-              <div className="font-semibold text-slate-800">{c.noteScaleTitle}</div>
-              <p className="m-0 text-slate-600">{c.noteScaleBody}</p>
+              )}
+              <button
+                type="button"
+                onClick={() => fontInputRef.current?.click()}
+                className="inline-flex cursor-pointer items-center gap-1 font-medium text-slate-600 hover:text-primary hover:underline"
+              >
+                <span>{c.noteFontAction}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onGoEnterprise}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-semibold text-primary hover:underline"
+              >
+                <span>{c.entCardCta}</span>
+                <ArrowUpRight className="size-3.5" />
+              </button>
             </div>
           </div>
-        </div>
-
-        {/* Concise Client-Side WASM vs. Enterprise / Offline Comparison Teaser Card */}
-        <div className="mt-4 rounded-xl border border-primary/20 bg-gradient-to-r from-[#f6f9ff] via-white to-[#f8fafc] px-4 py-3.5 sm:px-5 sm:py-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
-            <div className="min-w-0 flex-1 basis-full sm:basis-[480px]">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="default" className="gap-1 px-2.5 py-0.5 text-[11px]">
-                  <Building2 className="size-3" />
-                  <span>{c.entCardBadge}</span>
-                </Badge>
-                <span className="text-[14px] font-bold text-foreground">{c.entCardTitle}</span>
-              </div>
-              <p className="mt-1.5 mb-0 text-[12.5px] leading-relaxed text-slate-600">
-                {c.entCardDesc}
-              </p>
-              <div className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1.5 text-[12px] text-slate-700">
-                {c.entCardPoints.map((pt) => (
-                  <span key={pt} className="inline-flex items-center gap-1.5 font-medium">
-                    <CheckCircle2 className="size-3.5 shrink-0 text-primary" />
-                    <span>{pt}</span>
-                  </span>
-                ))}
-              </div>
+          <div className="mt-2.5 grid gap-x-5 gap-y-2 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="leading-relaxed">
+              <span className="font-semibold text-slate-800">{c.noteFontTitle}{lang === "zh" ? "：" : ": "}</span>
+              <span>{c.noteFontBody}</span>
             </div>
-
-            <Button variant="default" className="shrink-0" onClick={onGoEnterprise}>
-              <span>{c.entCardCta}</span>
-              <ArrowRight className="size-4" />
-            </Button>
+            <div className="leading-relaxed">
+              <span className="font-semibold text-slate-800">{c.notePerfTitle}{lang === "zh" ? "：" : ": "}</span>
+              <span>{c.notePerfBody}</span>
+            </div>
+            <div className="leading-relaxed">
+              <span className="font-semibold text-slate-800">{c.noteSecTitle}{lang === "zh" ? "：" : ": "}</span>
+              <span>{c.noteSecBody}</span>
+            </div>
+            <div className="leading-relaxed">
+              <span className="font-semibold text-slate-800">{c.noteScaleTitle}{lang === "zh" ? "：" : ": "}</span>
+              <span>{c.noteScaleBody}</span>
+            </div>
           </div>
         </div>
       </div>

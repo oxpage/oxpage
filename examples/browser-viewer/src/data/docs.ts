@@ -39,26 +39,24 @@ export const DOCS_CONTENT: Record<Lang, DocsBundle> = {
         group: "start",
         badge: "5-Min Guide",
         shortTitle: "Quick Start",
-        title: "Quick Start with oxpage",
-        lead: "Render DOCX, PPTX, XLSX, CSV, and legacy Office files to SVG, PNG, and vector PDF in pure Rust or 100% client-side WebAssembly — no LibreOffice or AGPL dependencies.",
+        title: "Quick Start",
+        lead: "Render DOCX, PPTX, XLSX, CSV, WPS, and legacy Office to SVG, PNG, and vector PDF in pure Rust or browser WASM — no LibreOffice or AGPL.",
         sections: [
           {
             id: "why",
             title: "Why oxpage?",
             paragraphs: [
-              "Traditional server-side Office preview pipelines wrap LibreOffice headless (~600 MB external C++ suite, ~1s process startup) or AGPL-licensed web suites. oxpage replaces the entire stack with a memory-safe, #![forbid(unsafe_code)] Rust workspace dual-licensed under MIT OR Apache-2.0.",
+              "Replaces headless LibreOffice (~600 MB, ~1s startup) and AGPL suites with a #![forbid(unsafe_code)] Rust workspace under MIT OR Apache-2.0.",
             ],
             callout: {
-              title: "Single Layout Tree Across Outputs",
-              body: "SVG previews, tiny-skia PNG rasters, and pdf-writer vector PDFs all consume the exact same ScenePage IR — guaranteeing identical line breaks, charts, and pagination everywhere.",
+              title: "Single ScenePage IR",
+              body: "SVG, PNG (tiny-skia), and vector PDF 1.7 (pdf-writer) share one layout tree — identical line wraps, charts, and pagination everywhere.",
             },
           },
           {
             id: "rust-install",
-            title: "Use from Rust (3 Lines)",
-            paragraphs: [
-              "Add the top-level oxpage facade crate and render any supported file format with automatic font discovery via SharedFontManager:",
-            ],
+            title: "Rust (3 Lines)",
+            paragraphs: ["Add the oxpage crate to parse and export with automatic font loading:"],
             codeTabs: [
               {
                 label: "Rust",
@@ -101,47 +99,44 @@ for path in ["report.docx", "deck.pptx", "model.xlsx"] {
         group: "start",
         badge: "12 Input · 3 Output",
         shortTitle: "Supported Formats",
-        title: "Supported Formats & Capability Matrix",
-        lead: "Complete breakdown of every input document container, rendering backend, and explicit capability boundary supported by oxpage.",
+        title: "Supported Formats",
+        lead: "Input containers, output backends, and explicit non-goals.",
         sections: [
           {
             id: "input-matrix",
             title: "Input Formats (12 Extensions + Encrypted OOXML)",
             table: {
-              headers: ["Category", "Extensions", "Status", "Key Capabilities"],
+              headers: ["Category", "Extensions", "Status", "Capabilities"],
               rows: [
-                ["WordprocessingML", ".docx", "Production", "Styles inheritance, rustybuzz shaping, CJK kinsoku, BiDi, headers/footers, footnotes/endnotes, cross-page tables, DrawingML/VML, OMML math, dynamic fields"],
-                ["PresentationML", ".pptx", "Production", "Master/Layout/Slide inheritance, all 187 ECMA-376 preset shapes, linear-RGB tint/shade, gradients/patterns, tableStyles.xml, normAutofit, effects, EMF/WMF/SVG"],
-                ["SpreadsheetML", ".xlsx, .xlsm", "Production", "1M-row SoA grid, 120+ formulas + dynamic spill, accounting/date/CJK numFmts, data bars/color scales/icons, PivotTable caches, print pagination & virtual viewport"],
-                ["Delimited Text", ".csv, .tsv", "Production", "Automatic UTF-8 / GBK encoding detection via chardetng streamed directly into the spreadsheet layout engine"],
-                ["Encrypted OOXML", ".docx / .pptx / .xlsx", "Production", "Pure-Rust MS-OFFCRYPTO Standard & Agile AES/SHA decryption via password option"],
-                ["WPS Containers", ".wps, .et, .dps", "Preview", "Magic-byte detection routing ZIP-packaged OOXML or OLE2/CFBF payloads into the matching layout engine"],
-                ["Legacy Binary Office", ".doc, .xls, .ppt", "Preview", "Pure-Rust CFBF/OLE2 container parser covering WW8, BIFF8, and PPT97-2003 streams"],
+                ["Word", ".docx", "Production", "Styles, rustybuzz shaping, CJK kinsoku, BiDi, headers/footers, cross-page tables, DrawingML/VML, OMML math"],
+                ["Slides", ".pptx", "Production", "Master/Layout inheritance, 187 preset shapes, linear-RGB, gradients, tableStyles, normAutofit, effects, EMF/WMF/SVG"],
+                ["Sheets", ".xlsx, .xlsm", "Production", "1M-row SoA grid, 120+ formulas + spill, numFmts, data bars/scales/icons, PivotTable caches, print & viewport"],
+                ["CSV/TSV", ".csv, .tsv", "Production", "Auto UTF-8 / GBK detection into the spreadsheet layout engine"],
+                ["Encrypted", ".docx / .pptx / .xlsx", "Production", "Pure-Rust MS-OFFCRYPTO Standard & Agile AES decryption"],
+                ["WPS", ".wps, .et, .dps", "Preview", "Magic-byte routing for OOXML ZIP or OLE2 containers"],
+                ["Legacy", ".doc, .xls, .ppt", "Preview", "Pure-Rust CFBF/OLE2 decoders (WW8, BIFF8, PPT97-2003)"],
               ],
             },
           },
           {
             id: "output-matrix",
-            title: "Unified Output Backends",
-            paragraphs: [
-              "All output backends consume the exact same LayoutPage / ScenePage intermediate representation, ensuring identical line wraps, chart scales, and page counts across preview and export.",
-            ],
+            title: "Output Backends",
             table: {
               headers: ["Output", "Backend", "Use Cases"],
               rows: [
-                ["SVG", "oxpage-render (SVG)", "Zero-blur web preview with embedded media, scalable thumbnails, and sub-ms spreadsheet virtual viewport"],
-                ["PNG", "tiny-skia (36–300 DPI)", "Server-side thumbnailing, visual regression testing, and high-DPI page rasterization"],
-                ["Vector PDF 1.7", "pdf-writer", "Client-side or server-side printable vector PDF export with zero external browser or LibreOffice"],
+                ["SVG", "oxpage-render", "Crisp web preview, thumbnails, virtual spreadsheet viewport"],
+                ["PNG", "tiny-skia (36–300 DPI)", "Thumbnails, visual regression, high-DPI rasterization"],
+                ["PDF 1.7", "pdf-writer", "Client or server vector PDF export without LibreOffice"],
               ],
             },
           },
           {
             id: "boundaries",
-            title: "Explicit Non-Goals / Not Supported",
+            title: "Non-Goals",
             bullets: [
-              "PDF / OFD input parsing: oxpage exports vector PDF 1.7, and does not parse PDF/OFD files as input.",
-              "VBA macro execution: .xlsm workbooks are parsed and rendered safely without executing macros.",
-              "Real-time collaborative editing: oxpage focuses strictly on high-fidelity parsing, layout, rendering, and conversion.",
+              "PDF / OFD input parsing (exports PDF 1.7 only).",
+              "VBA macro execution (.xlsm renders safely without running macros).",
+              "Collaborative editing (focused strictly on layout & rendering).",
             ],
           },
         ],
@@ -151,12 +146,12 @@ for path in ["report.docx", "deck.pptx", "model.xlsx"] {
         group: "sdk",
         badge: "oxpage",
         shortTitle: "Browser WASM SDK",
-        title: "Zero-Backend Browser SDK (oxpage)",
-        lead: "Parse, calculate live spreadsheet formulas, render crisp SVG/PNG pages, and export pure-Rust vector PDF entirely inside the browser WebAssembly sandbox.",
+        title: "Browser WASM SDK (oxpage)",
+        lead: "Zero-backend WebAssembly engine (~2.3 MB gzip) for SVG/PNG preview and vector PDF export.",
         sections: [
           {
             id: "build",
-            title: "Build & Test Locally",
+            title: "Build & Test",
             codeTabs: [
               {
                 label: "Shell",
@@ -198,24 +193,21 @@ doc.dispose();`,
               },
             ],
             callout: {
-              title: "When to Add a Backend?",
-              body: "Pure WASM is ideal for offline viewers, privacy-first apps, and zero-cost static hosting. For DRM anti-download protection, server-side pixel watermarks, 1:1 OS fonts on mobile/Safari/Firefox, shared caching, or 50 MB+ documents, deploy the native Rust oxpage binary on your backend.",
+              title: "WASM vs. Server",
+              body: "Use WASM for zero-upload viewers and static hosting. Switch to native Rust server for DRM/watermarks, 1:1 mobile fonts, shared caching, or 50 MB+ files.",
             },
           },
           {
             id: "wasm-limitations",
-            title: "Known Limitations of Pure Client-Side WebAssembly",
-            paragraphs: [
-              "Pure client-side rendering has inherent browser sandbox trade-offs that every engineering team should evaluate before choosing WASM-only vs. server-side native Rust:",
-            ],
+            title: "Pure-WASM Limitations",
             table: {
-              headers: ["Limitation", "Why It Happens in Browsers", "When to Switch to Native Rust Server"],
+              headers: ["Limit", "Browser Constraint", "Server Advantage"],
               rows: [
-                ["Font Sandbox & Mobile Limits", "Browsers block silent OS font reads. Only desktop Chrome/Edge support opt-in Local Font Access API; iOS/Android/WeChat/Safari/Firefox only see bundled open-source fonts.", "Need 1:1 Microsoft YaHei / SimSun / corporate font fidelity on every phone & browser out of the box."],
-                ["32-Bit Memory & Bundle Size", "Single-threaded 32-bit WASM linear memory (~2.3 MB gzipped + fonts). Files > 30–50 MB or media-heavy decks can lag or OOM on mobile devices.", "Need to render 50–500 MB documents or high-DPI multi-page decks reliably on low-RAM mobile clients."],
-                ["No Anti-Download / DRM", "Raw .docx/.pptx/.xlsx bytes must be downloaded into browser memory; anyone can save the source file from DevTools Network.", "Need anti-download protection, server-baked dynamic watermarks, RBAC, or audit logs."],
-                ["No Shared Cache", "1,000 viewers reading the same document download and parse it 1,000 times independently.", "High-concurrency viewing where parsing once and serving cached pages in milliseconds matters."],
-                ["Format & Interaction Scope", "Pure WASM covers static Office/WPS preview without native C++ PDFium, OFD, CAD, full PPTX animation playback, or collaborative editing.", "Need PDF/OFD/CAD preview, PPTX animations, or Univer collaborative editing in one stack."],
+                ["Fonts", "Only desktop Chrome/Edge can opt in to OS fonts; mobile/Safari/Firefox use bundled open-source fonts.", "1:1 OS & corporate fonts on all devices."],
+                ["Memory", "32-bit single-threaded WASM (~2.3 MB gzip); > 30–50 MB files may lag on mobile.", "Stable 50–500 MB rendering at ≤ 200 MB RAM."],
+                ["Security", "Raw file bytes reach browser memory (DevTools can save source).", "Anti-download, dynamic watermarks & audit."],
+                ["Caching", "Each viewer downloads and parses the file separately.", "Parse once, serve thousands from cache."],
+                ["Scope", "Static Office/WPS preview only.", "PDF/OFD/CAD, PPTX animations & Univer editing."],
               ],
             },
           },
@@ -226,14 +218,14 @@ doc.dispose();`,
         group: "sdk",
         badge: "React · Vue · Svelte",
         shortTitle: "Framework Guides",
-        title: "Framework Integration Guides",
-        lead: "Copy-paste recipes for integrating oxpage WebAssembly into React 19, Next.js, Vue 3, Nuxt 3, Svelte 5, SvelteKit, and Vanilla TypeScript — including Vite/WASM bundler config and clean memory disposal.",
+        title: "Framework Guides",
+        lead: "Copy-paste recipes for React 19, Next.js, Vue 3, Nuxt 3, Svelte 5, SvelteKit, and Vanilla TS.",
         sections: [
           {
             id: "bundler-setup",
-            title: "Install & Bundler Setup (Vite / SSR)",
+            title: "Install & Vite Config",
             paragraphs: [
-              "Install the top-level oxpage npm package (~2.3 MB gzipped WASM). If you use Vite (React, Vue, Svelte, Nuxt, SvelteKit), add oxpage to optimizeDeps.exclude so Vite serves the adjacent .wasm binary directly instead of pre-bundling it with esbuild.",
+              "Add oxpage to optimizeDeps.exclude in Vite so the adjacent .wasm binary loads directly.",
             ],
             codeTabs: [
               {
@@ -718,26 +710,24 @@ if (queryLocalFonts) {
         group: "start",
         badge: "5 分钟上手",
         shortTitle: "快速上手",
-        title: "oxpage 快速上手指南",
-        lead: "纯 Rust、零 AGPL 跨平台 Office 文档排版渲染引擎：无需 LibreOffice 或无头浏览器，在服务端或浏览器 WebAssembly 直接将 DOCX / PPTX / XLSX / CSV / 旧版 Office 渲染为 SVG、PNG 与矢量 PDF。",
+        title: "快速上手",
+        lead: "纯 Rust、零 AGPL Office 渲染引擎：无需 LibreOffice，服务端或浏览器 WASM 直接将 DOCX / PPTX / XLSX / CSV / WPS / 旧版 Office 输出为 SVG、PNG 与矢量 PDF。",
         sections: [
           {
             id: "why",
             title: "为什么选择 oxpage？",
             paragraphs: [
-              "传统的文档预览方案往往依赖笨重的 LibreOffice 无头进程（约 600 MB 外部套件、冷启动约 1 秒）或带强传染协议的 AGPL 套件。oxpage 采用全栈纯 Rust 实现（禁止 unsafe），采用 MIT OR Apache-2.0 双协议，单二进制与浏览器 WASM 双端通吃。",
+              "替代笨重的无头 LibreOffice（~600 MB、冷启动 ~1s）与 AGPL 套件：全仓纯 Rust（禁止 unsafe），MIT OR Apache-2.0 双协议，单二进制与浏览器 WASM 通用。",
             ],
             callout: {
-              title: "同一布局树驱动所有输出后端",
-              body: "SVG 在线预览、tiny-skia PNG 栅格图与 pdf-writer 矢量 PDF 共享完全相同的 ScenePage 矢量场景树，彻底消除预览与导出 PDF 页码错位问题。",
+              title: "单一场景树驱动全输出",
+              body: "SVG、PNG（tiny-skia）与矢量 PDF 1.7（pdf-writer）共享同一 ScenePage IR，预览与导出排版严格一致。",
             },
           },
           {
             id: "rust-install",
-            title: "Rust 后端 3 行接入",
-            paragraphs: [
-              "引入顶层门面 crate oxpage，内部自动通过 SharedFontManager 复用系统或企业自定义字体库：",
-            ],
+            title: "Rust 3 行接入",
+            paragraphs: ["引入 oxpage crate，自动加载系统或目录字体："],
             codeTabs: [
               {
                 label: "Rust",
@@ -780,47 +770,44 @@ for path in ["report.docx", "deck.pptx", "model.xlsx"] {
         group: "start",
         badge: "12 种输入 · 3 种输出",
         shortTitle: "支持格式清单",
-        title: "支持格式与能力边界说明",
-        lead: "完整列出 oxpage 引擎支持的所有输入文档格式、统一输出后端以及明确的边界说明，方便技术选型评估。",
+        title: "支持格式清单",
+        lead: "输入容器、输出后端与能力边界一览。",
         sections: [
           {
             id: "input-matrix",
-            title: "支持的输入格式（12 种扩展名 + 加密 OOXML）",
+            title: "输入格式（12 种扩展名 + 加密 OOXML）",
             table: {
-              headers: ["格式类别", "扩展名", "支持级别", "核心能力"],
+              headers: ["类别", "扩展名", "状态", "核心能力"],
               rows: [
-                ["Word 文档", ".docx", "生产可用", "完整样式继承、rustybuzz 塑形、中日韩禁则、BiDi、页眉页脚、脚注尾注、跨页嵌套表、DrawingML/VML、OMML 数学公式与动态域"],
-                ["PPT 演示文稿", ".pptx", "生产可用", "母版/版式/幻灯片继承、全量 187 种预设图形、Linear-RGB 色彩管线、渐变与图案、tableStyles、normAutofit、特效滤镜与 EMF/WMF/SVG"],
-                ["Excel 电子表格", ".xlsx, .xlsm", "生产可用", "百万行列式 SoA 网格、120+ 实时公式与动态溢出、会计/日期/中文大写格式、数据条/色阶/图标集、透视表缓存、打印分页与虚拟视口"],
-                ["纯文本数据表", ".csv, .tsv", "生产可用", "通过 chardetng 自动识别 UTF-8 / GBK 编码并流式装入列式表格布局引擎"],
-                ["密码加密 OOXML", ".docx / .pptx / .xlsx", "生产可用", "内置纯 Rust MS-OFFCRYPTO Standard / Agile AES 加密解密（支持传入密码打开）"],
-                ["WPS 容器格式", ".wps, .et, .dps", "预览兼容", "自动按文件魔数识别 OOXML ZIP 封装或 OLE2/CFBF 容器并路由至对应内核"],
-                ["旧版二进制 Office", ".doc, .xls, .ppt", "预览兼容", "纯 Rust CFBF/OLE2 二进制解析器，覆盖 WW8、BIFF8 与 PPT97-2003"],
+                ["Word", ".docx", "生产可用", "样式继承、rustybuzz 塑形、CJK 禁则、BiDi、页眉页脚、跨页表、DrawingML/VML、OMML 公式"],
+                ["PPT", ".pptx", "生产可用", "母版/版式继承、187 预设图形、Linear-RGB、渐变、tableStyles、normAutofit、滤镜、EMF/WMF/SVG"],
+                ["Excel", ".xlsx, .xlsm", "生产可用", "百万行 SoA 网格、120+ 公式与溢出、数字格式、数据条/色阶/图标集、透视表缓存、分页与虚拟视口"],
+                ["CSV/TSV", ".csv, .tsv", "生产可用", "chardetng 自动识别 UTF-8 / GBK，直接进入表格排版"],
+                ["加密文档", ".docx / .pptx / .xlsx", "生产可用", "纯 Rust MS-OFFCRYPTO Standard / Agile AES 密码解密"],
+                ["WPS", ".wps, .et, .dps", "预览兼容", "按魔数自动路由 OOXML ZIP 或 OLE2 容器"],
+                ["旧版 Office", ".doc, .xls, .ppt", "预览兼容", "纯 Rust CFBF/OLE2 解码器（WW8 / BIFF8 / PPT97-2003）"],
               ],
             },
           },
           {
             id: "output-matrix",
-            title: "统一输出后端",
-            paragraphs: [
-              "所有输出后端均消费同一套 LayoutPage / ScenePage 矢量场景树，彻底保证在线 SVG 预览、PNG 截图与导出 PDF 的断行、图表刻度与页码严格一致。",
-            ],
+            title: "输出后端",
             table: {
-              headers: ["输出格式", "底层实现", "典型场景"],
+              headers: ["输出", "后端", "场景"],
               rows: [
-                ["矢量 SVG", "oxpage-render (SVG)", "无损高清网页预览（自动内嵌图片）、缩略图栏、亚毫秒级 Excel 虚拟滚动视口"],
-                ["高清 PNG", "tiny-skia (36–300 DPI)", "服务端封面缩略图、视觉回归评测与高分辨率逐页光栅化"],
-                ["矢量 PDF 1.7", "pdf-writer", "浏览器端或服务端零依赖导出可打印矢量 PDF，无需 LibreOffice 或无头浏览器"],
+                ["SVG", "oxpage-render", "无损网页预览、缩略图、Excel 虚拟滚动视口"],
+                ["PNG", "tiny-skia (36–300 DPI)", "封面缩略图、视觉回归、高分逐页光栅化"],
+                ["PDF 1.7", "pdf-writer", "浏览器或服务端零依赖导出矢量 PDF"],
               ],
             },
           },
           {
             id: "boundaries",
-            title: "明确的能力边界（不支持项）",
+            title: "明确的非目标",
             bullets: [
-              "不支持 PDF / OFD 作为输入解析：oxpage 支持导出矢量 PDF 1.7，但不负责解析 PDF 或 OFD 文档。",
-              "不执行 VBA 宏：支持安全解析与渲染 .xlsm 工作簿的表格和公式，但不会执行其中的 VBA 宏代码。",
-              "不含在线协同编辑：oxpage 专注高保真文档解析、排版、预览渲染与格式导出。",
+              "不解析 PDF / OFD 输入（仅导出矢量 PDF 1.7）。",
+              "不执行 VBA 宏（.xlsm 安全解析但不运行宏）。",
+              "不含在线协同编辑（专注排版与渲染）。",
             ],
           },
         ],
@@ -830,12 +817,12 @@ for path in ["report.docx", "deck.pptx", "model.xlsx"] {
         group: "sdk",
         badge: "oxpage",
         shortTitle: "浏览器 WASM SDK",
-        title: "零后端浏览器离线 SDK（oxpage）",
-        lead: "将整套纯 Rust 排版渲染内核编译为 WebAssembly（约 2.5 MB gzip），文件永不上传服务器，直接在浏览器内完成解析、公式求值、SVG 预览、PNG 与矢量 PDF 导出。",
+        title: "浏览器 WASM SDK（oxpage）",
+        lead: "零后端 WebAssembly 内核（~2.3 MB gzip），浏览器内完成解析、SVG/PNG 预览与矢量 PDF 导出。",
         sections: [
           {
             id: "build",
-            title: "本地构建与测试",
+            title: "构建与测试",
             codeTabs: [
               {
                 label: "Shell",
@@ -877,24 +864,21 @@ doc.dispose();`,
               },
             ],
             callout: {
-              title: "零后端 WASM 与服务端渲染如何选型？",
-              body: "零后端 WASM 适合注重隐私的本地查看器、开源工具与零成本静态托管；若涉及防下载防泄密、全端 1:1 原厂字体、多人共享缓存或超大文档，建议在服务端部署原生 Rust oxpage 引擎。",
+              title: "WASM vs. 服务端",
+              body: "零后端 WASM 适合注重隐私与零成本静态部署；防下载水印、全端 1:1 字体、共享缓存或 50 MB+ 大文件建议部署原生 Rust 服务端。",
             },
           },
           {
             id: "wasm-limitations",
-            title: "纯前端 WebAssembly 的固有局限与选型边界",
-            paragraphs: [
-              "受限于浏览器安全沙箱与运行时机制，纯前端 WASM 方案存在以下客观局限，技术选型时建议提前评估：",
-            ],
+            title: "纯前端 WASM 边界",
             table: {
-              headers: ["局限维度", "浏览器沙箱客观原因", "何时应切换原生 Rust 服务端"],
+              headers: ["维度", "浏览器限制", "服务端优势"],
               rows: [
-                ["字体沙箱与移动端受限", "浏览器禁止静默读取系统字体。仅桌面 Chrome/Edge 支持手动授权同步本机字体；手机（iOS/安卓/微信）、Safari 与 Firefox 只能用随站打包的开源替代字体。", "需要 PC 与手机全端开箱即用的 1:1 微软雅黑/宋体/企业公文字体还原。"],
-                ["浏览器内存上限与首屏包体", "WASM 运行在单线程 32 位线性内存中，且首屏需加载 ~2.3 MB（gzip）引擎与开源字体；> 30–50 MB 或多高清大图文档在手机端易卡顿甚至 OOM。", "需要稳定预览 50–500 MB 超大文档或在低配移动端秒开百页 PPT/表格。"],
-                ["无法防下载 / 防泄密", "纯前端必须将原始 .docx/.pptx/.xlsx 字节下发至浏览器内存，打开 DevTools Network 即可直接另存原文件。", "涉密/内网文档需要“只看不可下载”、服务端烧录动态防泄密水印与审计。"],
-                ["无跨用户共享缓存", "1,000 人查看同一热门文件就会在 1,000 台客户端重复下载与解析，浪费带宽与电量。", "高并发场景需要“服务端解析一次、缓存切片千人毫秒级复用”。"],
-                ["扩展格式与交互边界", "纯前端 WASM 聚焦轻量静态 Office/WPS 预览，不含原生 PDF（PDFium）、OFD、CAD、PPTX 完整动画放映与在线协同编辑。", "需要一站式覆盖 Office + WPS + PDF/OFD/CAD、PPTX 动画放映或 Univer 协同编辑。"],
+                ["字体", "仅桌面 Chrome/Edge 可授权同步系统字体；手机/微信/Safari/Firefox 仅用内置开源字体。", "全端开箱 1:1 原厂字体。"],
+                ["内存", "32 位单线程 WASM（~2.3 MB gzip），> 30–50 MB 文件在移动端易卡顿。", "≤ 200 MB 稳定渲染 50–500 MB 文档。"],
+                ["安全", "原文件字节会下发至浏览器内存（DevTools 可另存）。", "防下载、动态水印与审计。"],
+                ["缓存", "多人查看同一文件会各自重复下载与解析。", "解析一次，千人毫秒级复用。"],
+                ["范围", "仅静态 Office / WPS 预览。", "PDF/OFD/CAD、PPTX 动画与 Univer 编辑。"],
               ],
             },
           },
@@ -905,14 +889,14 @@ doc.dispose();`,
         group: "sdk",
         badge: "React · Vue · Svelte",
         shortTitle: "框架集成指南",
-        title: "前端主流框架集成指南",
-        lead: "开箱即用的 React 19、Next.js、Vue 3、Nuxt 3、Svelte 5、SvelteKit 与原生 TypeScript 完整接入示例，涵盖 Vite / WASM 打包防踩坑、SSR 客户端隔离与内存回收最佳实践。",
+        title: "框架集成指南",
+        lead: "React 19、Next.js、Vue 3、Nuxt 3、Svelte 5、SvelteKit 与原生 TS 开箱示例。",
         sections: [
           {
             id: "bundler-setup",
-            title: "安装与构建工具配置（Vite / SSR）",
+            title: "安装与 Vite 配置",
             paragraphs: [
-              "安装顶层 npm 包 oxpage（gzip 后约 2.3 MB WASM）。如果你使用 Vite（React / Vue / Svelte / Nuxt / SvelteKit），务必将 oxpage 加入 optimizeDeps.exclude，避免 esbuild 预打包破坏同目录 .wasm 文件路径。",
+              "Vite 项目需将 oxpage 加入 optimizeDeps.exclude，避免预打包破坏同目录 .wasm 路径。",
             ],
             codeTabs: [
               {
