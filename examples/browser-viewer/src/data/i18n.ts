@@ -58,6 +58,30 @@ export const UI_COPY = {
     bannerSyncedDesc: (n: number, families: string[]) =>
       `Synced ${n} native OS font families (${families.slice(0, 4).join(", ")}${families.length > 4 ? "…" : ""}) and re-laid out your document locally.`,
     dismiss: "Dismiss",
+    coachBadge: "1:1 Typography Tip",
+    coachBody:
+      "Browsers hide OS fonts by default. Click here once to sync Microsoft YaHei, SimSun, MS PGothic & Calibri locally — zero server upload.",
+    coachSyncNow: "Sync Now",
+    coachGotIt: "Got it",
+    guideBadge: "High-Fidelity Font Guide · 1-Time Setup",
+    guideTitle: "Enable OS System Fonts for 1:1 Desktop Fidelity",
+    guideFallbackTitle: "Browser Font Sandbox — Load Local Fonts for Exact Layout",
+    guideFilePrefix: "Opened local file:",
+    guidePoint1Title: "Match Native Office / CJK / Japanese Fonts",
+    guidePoint1Desc:
+      "Uses Microsoft YaHei, SimSun, KaiTi, Calibri, MS PGothic & PingFang already installed on your computer to eliminate line-wrap drift or symbol overlap.",
+    guidePoint2Title: "100% Local in Browser — Zero Server Upload",
+    guidePoint2Desc:
+      "Reads font bytes directly into your local WebAssembly sandbox via the standard browser API. Nothing ever leaves your device.",
+    guidePoint3Title: "One-Click Setup, Automatic Next Time",
+    guidePoint3Desc:
+      "Grant once and future visits sync automatically in the background without asking again.",
+    guidePrimaryBtn: "Allow & Sync OS Fonts Now",
+    guideSyncingBtn: "Syncing OS Fonts & Re-rendering...",
+    guideManualBtn: "Import .ttf / .otf Manually",
+    guideSkipBtn: "Continue with Open-Source Fonts",
+    guideDontShowAgain: "Don't show automatically next time",
+    guideReopenHint: "Always available in toolbar",
     pngLabel: "PNG",
     fullscreen: "Fullscreen",
     exitFullscreen: "Exit Fullscreen",
@@ -155,6 +179,30 @@ export const UI_COPY = {
     bannerSyncedDesc: (n: number, families: string[]) =>
       `已本地同步 ${n} 组本机原厂字体（${families.slice(0, 4).join("、")}${families.length > 4 ? " 等" : ""}）并完成精确重排。`,
     dismiss: "关闭提示",
+    coachBadge: "高保真排版引导",
+    coachBody:
+      "浏览器默认无法读取系统字体。点这里一键同步本机微软雅黑 / 宋体 / 楷体 / 日文字体，告别折行错位（全程本地零上传）。",
+    coachSyncNow: "立即同步",
+    coachGotIt: "知道了",
+    guideBadge: "高保真字体引导 · 仅需设置一次",
+    guideTitle: "启用本机系统字体，获得 1:1 桌面级排版",
+    guideFallbackTitle: "浏览器字体沙箱提示 — 导入本机字体获得精确排版",
+    guideFilePrefix: "正在预览本地文档：",
+    guidePoint1Title: "自动匹配电脑自带的原厂字体",
+    guidePoint1Desc:
+      "直接调用您系统里的微软雅黑、宋体、黑体、楷体、Calibri、MS PGothic 等字体，消除缺字引起的折行偏移与符号重叠。",
+    guidePoint2Title: "100% 本地浏览器内运行，零上传",
+    guidePoint2Desc:
+      "通过 Chrome / Edge 原生接口将字体字节送入本地 WebAssembly 沙箱，文档与字体均不会离开您的设备。",
+    guidePoint3Title: "仅需授权一次，下次自动生效",
+    guidePoint3Desc:
+      "本次同意后，后续再次打开演示站将自动静默同步，无需重复点击。",
+    guidePrimaryBtn: "一键授权并同步本机系统字体",
+    guideSyncingBtn: "正在同步本机字体并即时重排...",
+    guideManualBtn: "手动导入 .ttf / .otf",
+    guideSkipBtn: "暂不启用，继续预览",
+    guideDontShowAgain: "下次打开本地文件不再自动弹出",
+    guideReopenHint: "随时可在工具栏点击开启",
     pngLabel: "PNG",
     fullscreen: "全屏",
     exitFullscreen: "退出全屏",

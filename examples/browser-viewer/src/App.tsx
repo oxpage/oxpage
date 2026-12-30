@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createOxPage, type OxPage, type OxPageHandle } from "oxpage";
 import { DocsView } from "@/components/DocsView";
+import { FontGuideDialog } from "@/components/FontGuideDialog";
 import { Navbar, type AppView } from "@/components/Navbar";
 import { PlaygroundView } from "@/components/PlaygroundView";
 import { ShowcaseView } from "@/components/ShowcaseView";
@@ -68,7 +69,23 @@ export function App() {
   const [systemFontState, setSystemFontState] = useState<"idle" | "syncing" | "synced" | "denied">("idle");
   const [syncedFontSummary, setSyncedFontSummary] = useState<{ count: number; families: string[] } | null>(null);
   const [fontBannerDismissed, setFontBannerDismissed] = useState<boolean>(false);
+  const [showFontGuideModal, setShowFontGuideModal] = useState<boolean>(false);
+  const [fontGuideMuted, setFontGuideMuted] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("oxpage_font_guide_mute") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [coachmarkDismissed, setCoachmarkDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("oxpage_font_coach_seen") === "1";
+    } catch {
+      return false;
+    }
+  });
   const canSyncSystemFonts = supportsLocalFontAccess();
+  const manualFontTriggerRef = useRef<(() => void) | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
 
@@ -447,7 +464,11 @@ export function App() {
   const handleOpenLocalFile = async (file: File) => {
     navigate("playground");
     setPlaygroundTab("preview");
+    setFontBannerDismissed(false);
     await openBytes(file.name, new Uint8Array(await file.arrayBuffer()), "");
+    if (systemFontState !== "synced" && !fontGuideMuted) {
+      setShowFontGuideModal(true);
+    }
   };
 
   const handleLoadFonts = async (files: FileList) => {
@@ -463,11 +484,33 @@ export function App() {
     }
   };
 
+  const handleToggleFontGuideMute = () => {
+    setFontGuideMuted((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("oxpage_font_guide_mute", next ? "1" : "0");
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const handleDismissCoachmark = () => {
+    setCoachmarkDismissed(true);
+    try {
+      localStorage.setItem("oxpage_font_coach_seen", "1");
+    } catch {
+      // ignore
+    }
+  };
+
   const handleSyncSystemFonts = async () => {
     const engine = engineRef.current;
     if (!engine || systemFontState === "syncing") return;
     setSystemFontState("syncing");
     setFontBannerDismissed(false);
+    handleDismissCoachmark();
     try {
       const res = await syncLocalOfficeFonts((bytes) => engine.loadFont(bytes));
       const total = engine.fontFaceCount;
@@ -482,6 +525,7 @@ export function App() {
       }
       setSystemFontState("synced");
       setSyncedFontSummary({ count: res.matchedFamilies, families: res.familySample });
+      setShowFontGuideModal(false);
       const prev = lastOpenedRef.current;
       if (prev) {
         await openBytes(prev.filename, prev.bytes, prev.sampleId, currentPage);
@@ -555,6 +599,17 @@ export function App() {
               syncedFontSummary={syncedFontSummary}
               fontBannerDismissed={fontBannerDismissed}
               onDismissFontBanner={() => setFontBannerDismissed(true)}
+              showCoachmark={
+                canSyncSystemFonts &&
+                systemFontState !== "synced" &&
+                !coachmarkDismissed &&
+                !showFontGuideModal &&
+                engineReady
+              }
+              onDismissCoachmark={handleDismissCoachmark}
+              onRegisterFontPicker={(fn) => {
+                manualFontTriggerRef.current = fn;
+              }}
               onSyncSystemFonts={() => void handleSyncSystemFonts()}
               isFullscreen={isFullscreen}
               onToggleFullscreen={handleToggleFullscreen}
@@ -626,6 +681,19 @@ export function App() {
             </div>
           </div>
         )}
+
+        <FontGuideDialog
+          open={showFontGuideModal}
+          lang={lang}
+          filename={activeFilename}
+          canSyncSystemFonts={canSyncSystemFonts}
+          systemFontState={systemFontState}
+          dontShowAgain={fontGuideMuted}
+          onToggleDontShowAgain={handleToggleFontGuideMute}
+          onSyncSystemFonts={() => void handleSyncSystemFonts()}
+          onManualUpload={() => manualFontTriggerRef.current?.()}
+          onClose={() => setShowFontGuideModal(false)}
+        />
       </div>
     </TooltipProvider>
   );

@@ -1,4 +1,4 @@
-import { useRef, type ChangeEvent } from "react";
+import { useEffect, useRef, type ChangeEvent } from "react";
 import {
   ArrowUpRight,
   Check,
@@ -72,6 +72,9 @@ export interface PlaygroundViewProps {
   syncedFontSummary: { count: number; families: string[] } | null;
   fontBannerDismissed: boolean;
   onDismissFontBanner: () => void;
+  showCoachmark: boolean;
+  onDismissCoachmark: () => void;
+  onRegisterFontPicker: (trigger: () => void) => void;
   onSyncSystemFonts: () => void;
   isFullscreen: boolean;
   onToggleFullscreen: (el: HTMLElement | null) => void;
@@ -112,6 +115,9 @@ export function PlaygroundView({
   syncedFontSummary,
   fontBannerDismissed,
   onDismissFontBanner,
+  showCoachmark,
+  onDismissCoachmark,
+  onRegisterFontPicker,
   onSyncSystemFonts,
   isFullscreen,
   onToggleFullscreen,
@@ -127,6 +133,10 @@ export function PlaygroundView({
   const frameRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fontInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    onRegisterFontPicker(() => fontInputRef.current?.click());
+  }, [onRegisterFontPicker]);
 
   const activeEntry = SHOWCASE_CATALOG.find((item) => item.id === activeSampleId);
 
@@ -309,41 +319,95 @@ export function PlaygroundView({
               )}
 
               {canSyncSystemFonts && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant={systemFontState === "synced" ? "secondary" : "outline"}
-                      size="sm"
-                      disabled={systemFontState === "syncing"}
-                      onClick={onSyncSystemFonts}
-                      className={cn(
-                        systemFontState === "synced"
-                          ? "border-emerald-200 bg-emerald-50/80 text-emerald-700 hover:bg-emerald-100/70"
-                          : "border-primary/35 bg-primary/5 text-primary hover:bg-primary/10 hover:text-primary",
-                      )}
+                <div className="relative">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant={systemFontState === "synced" ? "secondary" : "outline"}
+                        size="sm"
+                        disabled={systemFontState === "syncing"}
+                        onClick={onSyncSystemFonts}
+                        className={cn(
+                          "relative",
+                          systemFontState === "synced"
+                            ? "border-emerald-200 bg-emerald-50/80 text-emerald-700 hover:bg-emerald-100/70"
+                            : "border-primary/40 bg-primary/8 text-primary shadow-xs hover:bg-primary/14 hover:text-primary",
+                        )}
+                      >
+                        {systemFontState !== "synced" && systemFontState !== "syncing" && (
+                          <span className="pointer-events-none absolute -top-1 -right-1 flex size-2.5">
+                            <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary opacity-75" />
+                            <span className="relative inline-flex size-2.5 rounded-full bg-primary" />
+                          </span>
+                        )}
+                        {systemFontState === "syncing" ? (
+                          <Loader2 className="animate-spin" />
+                        ) : systemFontState === "synced" ? (
+                          <Check className="text-emerald-600" />
+                        ) : (
+                          <Sparkles className="size-3.5" />
+                        )}
+                        <span>
+                          {systemFontState === "syncing"
+                            ? c.systemFontsSyncing
+                            : systemFontState === "synced"
+                              ? c.systemFontsDone(syncedFontSummary?.count ?? 0)
+                              : c.systemFonts}
+                        </span>
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-[320px]">
+                      {systemFontState === "synced"
+                        ? c.systemFontsSyncedTip(syncedFontSummary?.families ?? [])
+                        : c.systemFontsTitle}
+                    </TooltipContent>
+                  </Tooltip>
+
+                  {/* Anchored First-Visit Coachmark Popover pointing directly at the button */}
+                  {showCoachmark && (
+                    <div
+                      role="status"
+                      className="absolute right-0 top-full z-30 mt-3 w-[310px] rounded-xl border border-primary/25 bg-slate-900 p-3.5 text-left text-white shadow-xl shadow-slate-900/25"
                     >
-                      {systemFontState === "syncing" ? (
-                        <Loader2 className="animate-spin" />
-                      ) : systemFontState === "synced" ? (
-                        <Check className="text-emerald-600" />
-                      ) : (
-                        <Sparkles className="size-3.5" />
-                      )}
-                      <span>
-                        {systemFontState === "syncing"
-                          ? c.systemFontsSyncing
-                          : systemFontState === "synced"
-                            ? c.systemFontsDone(syncedFontSummary?.count ?? 0)
-                            : c.systemFonts}
-                      </span>
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent className="max-w-[320px]">
-                    {systemFontState === "synced"
-                      ? c.systemFontsSyncedTip(syncedFontSummary?.families ?? [])
-                      : c.systemFontsTitle}
-                  </TooltipContent>
-                </Tooltip>
+                      <span className="pointer-events-none absolute -top-1.5 right-6 size-3 rotate-45 border-t border-l border-primary/25 bg-slate-900" />
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-primary/25 px-2 py-0.5 text-[11px] font-semibold text-blue-200">
+                          <Sparkles className="size-3" />
+                          {c.coachBadge}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={onDismissCoachmark}
+                          aria-label={c.dismiss}
+                          className="cursor-pointer rounded p-0.5 text-slate-400 transition-colors hover:text-white"
+                        >
+                          <X className="size-3.5" />
+                        </button>
+                      </div>
+                      <p className="mt-2 text-xs leading-relaxed text-slate-200">
+                        {c.coachBody}
+                      </p>
+                      <div className="mt-3 flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={onDismissCoachmark}
+                          className="cursor-pointer px-2 py-1 text-xs text-slate-400 transition-colors hover:text-white"
+                        >
+                          {c.coachGotIt}
+                        </button>
+                        <Button
+                          variant="default"
+                          size="sm"
+                          onClick={onSyncSystemFonts}
+                          className="h-7 px-3 text-xs font-semibold"
+                        >
+                          <MonitorDown className="size-3.5" />
+                          <span>{c.coachSyncNow}</span>
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
 
               <Tooltip>
