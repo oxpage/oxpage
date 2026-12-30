@@ -34,7 +34,7 @@ const COPY = {
     badge: "Enterprise · Air-Gapped & Self-Hosted",
     title: "Client-Side WASM vs. Private Offline Edition",
     subtitle:
-      "Same pure-Rust, zero-AGPL rendering kernel — choose browser WASM for zero-backend privacy, or our offline server stack to replace LibreOffice with 1:1 fonts, Office/WPS/PDF/OFD/CAD, Univer editing, and watermarks.",
+      "Same pure-Rust, zero-AGPL rendering kernel — choose browser WASM for zero-backend privacy, or our offline server stack to replace LibreOffice with 1:1 fonts, WPS-friendly Office/PDF/OFD/CAD rendering, Univer editing, and watermarks.",
     heroCta: "Free 3-File Test & Offline POC",
     backToPlayground: "Back to Playground",
     kpis: [
@@ -71,9 +71,9 @@ const COPY = {
       },
       {
         dim: "Formats & Edit",
-        wasm: "Office & WPS: DOCX, PPTX, XLSX, CSV, WPS (.wps/.et/.dps), .doc/.xls/.ppt",
-        legacy: "Requires gluing separate tools for WPS, PDF, OFD, CAD & editing",
-        ent: "Full Office & WPS (.wps/.et/.dps) + PDF (PDFium), OFD, CAD (DXF/DWG) & Univer editing",
+        wasm: "Office & WPS-friendly: DOCX, PPTX, XLSX, CSV, .wps/.et/.dps, .doc/.xls/.ppt",
+        legacy: "Poor WPS quirk compatibility; requires separate tools for PDF, OFD, CAD & editing",
+        ent: "Full Office & WPS-friendly (.wps/.et/.dps & DISPIMG/CJK metrics) + PDF (PDFium), OFD, CAD & Univer editing",
       },
       {
         dim: "Offline & Security",
@@ -105,7 +105,7 @@ const COPY = {
     badge: "企业离线版 · 私有化部署",
     title: "开源纯前端 WASM vs. 企业离线私有化版",
     subtitle:
-      "同一套零 AGPL 纯 Rust 内核：轻量零后端直接用开源 WASM；需要替代 LibreOffice、全端开箱 1:1 字体、兼容 WPS / Office / PDF / OFD / CAD、Univer 编辑与断网防泄密，直接用企业离线版。",
+      "同一套零 AGPL 纯 Rust 内核：轻量零后端直接用开源 WASM；需要替代 LibreOffice、全端开箱 1:1 字体、WPS 友好（原生兼容 .wps/.et/.dps 与 WPS 排版特性）、PDF/OFD/CAD、Univer 编辑与断网防泄密，直接用企业离线版。",
     heroCta: "免费代测 3 份文档 & 领离线试用包",
     backToPlayground: "返回演示",
     kpis: [
@@ -142,9 +142,9 @@ const COPY = {
       },
       {
         dim: "格式编辑",
-        wasm: "Office & WPS：DOCX / PPTX / XLSX / CSV / .wps/.et/.dps / 旧版",
-        legacy: "WPS / PDF / OFD / CAD 与编辑需拼装多套开源工具",
-        ent: "全量 Office + WPS（.wps/.et/.dps）+ PDF（PDFium）/ OFD / CAD + Univer 在线编辑",
+        wasm: "Office & WPS 友好：DOCX / PPTX / XLSX / CSV / .wps/.et/.dps / 旧版",
+        legacy: "对 WPS 特性兼容差，且 PDF / OFD / CAD 与编辑需拼装多套开源工具",
+        ent: "全量 Office + WPS 友好（.wps/.et/.dps 与 DISPIMG/中式排版）+ PDF / OFD / CAD + Univer 在线编辑",
       },
       {
         dim: "离线安全",

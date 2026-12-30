@@ -141,12 +141,12 @@ export const UI_COPY = {
     noteCompatBody:
       "Legacy formats (.doc, .xls, .ppt, .wps, .et, .dps) are in preview compatibility mode. Complex animations, VBA macros, advanced SmartArt effects, or DRM-encrypted files may differ from desktop Office.",
     entCardBadge: "WASM vs. LibreOffice vs. Private Server",
-    entCardTitle: "Need 1:1 Fonts on All Devices, WPS / PDF / OFD / CAD, or Air-Gapped Server Deployment?",
+    entCardTitle: "Need 1:1 Fonts on All Devices, WPS-Friendly PDF / OFD / CAD, or Air-Gapped Server Deployment?",
     entCardDesc:
       "Replace heavy LibreOffice clusters and AGPL viewers with our pure-Rust Enterprise Offline stack — free 3-document fidelity benchmark & 7-day offline Docker POC available.",
     entCardPoints: [
       "Zero AGPL & ≤ 200 MB RAM per worker (80%+ lighter than LibreOffice)",
-      "Full OS fonts 1:1 on all browsers & mobile + WPS / PDF / OFD / CAD / Univer editing",
+      "Full OS fonts 1:1 on all devices · WPS-friendly (.wps/.et/.dps) + PDF / OFD / CAD / Univer",
       "100% air-gapped Docker package (x86_64 & ARM64) + free 3-file benchmark",
     ],
     entCardCta: "Compare & Get Offline Trial",
@@ -274,12 +274,12 @@ export const UI_COPY = {
     noteCompatBody:
       ".doc / .xls / .ppt / .wps / .et / .dps 当前为预览兼容模式；部分复杂动画、VBA 宏、高级 SmartArt 特效或加密 DRM 文档，呈现效果可能与桌面端原生 Office 存在差异。",
     entCardBadge: "WASM vs. 传统 LibreOffice vs. 私有化离线版",
-    entCardTitle: "需要全端开箱 1:1 字体、兼容 WPS / PDF / OFD / CAD 或断网内网私有化部署？",
+    entCardTitle: "需要全端开箱 1:1 字体、WPS 友好与 PDF / OFD / CAD，或断网内网私有化部署？",
     entCardDesc:
       "用零 AGPL 纯 Rust 引擎替代吃内存易崩溃的 LibreOffice 集群——现支持免费代测你的 3 份复杂业务文档，并可领取 7 天内网离线 Docker 评估包。",
     entCardPoints: [
       "零 AGPL 合规 · 单容器 ≤ 200MB（对比 LibreOffice 降本 80%+）",
-      "服务端直挂原厂字体全端 1:1 · 兼容 WPS / PDF / OFD / CAD 与 Univer 协同编辑",
+      "服务端原厂字体全端 1:1 · WPS 友好（.wps/.et/.dps）+ PDF / OFD / CAD / Univer 编辑",
       "100% 断网离线镜像包（支持 x86_64 & ARM64 信创）· 免费代测 3 份文档",
     ],
     entCardCta: "查看 3 方对比 & 领离线试用包",
