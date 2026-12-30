@@ -34,7 +34,7 @@ const COPY = {
     badge: "Enterprise · Air-Gapped & Self-Hosted",
     title: "Client-Side WASM vs. Private Offline Edition",
     subtitle:
-      "Same pure-Rust, zero-AGPL rendering kernel — choose browser WASM for zero-backend privacy, or our offline server stack to replace LibreOffice with 1:1 fonts, PDF/OFD/CAD, Univer editing, and watermarks.",
+      "Same pure-Rust, zero-AGPL rendering kernel — choose browser WASM for zero-backend privacy, or our offline server stack to replace LibreOffice with 1:1 fonts, Office/WPS/PDF/OFD/CAD, Univer editing, and watermarks.",
     heroCta: "Free 3-File Test & Offline POC",
     backToPlayground: "Back to Playground",
     kpis: [
@@ -71,9 +71,9 @@ const COPY = {
       },
       {
         dim: "Formats & Edit",
-        wasm: "Office: DOCX, PPTX, XLSX, CSV, WPS, legacy .doc/.xls/.ppt",
-        legacy: "Requires gluing separate tools for PDF, OFD, CAD & editing",
-        ent: "Full Office + PDF (PDFium), OFD, CAD (DXF/DWG) & Univer online editing",
+        wasm: "Office & WPS: DOCX, PPTX, XLSX, CSV, WPS (.wps/.et/.dps), .doc/.xls/.ppt",
+        legacy: "Requires gluing separate tools for WPS, PDF, OFD, CAD & editing",
+        ent: "Full Office & WPS (.wps/.et/.dps) + PDF (PDFium), OFD, CAD (DXF/DWG) & Univer editing",
       },
       {
         dim: "Offline & Security",
@@ -85,7 +85,7 @@ const COPY = {
     contactBadge: "Zero-Form Direct Engineering Contact",
     contactTitle: "Get a Free 3-Document Fidelity Test & 7-Day Offline Docker POC",
     contactDesc:
-      "Send us up to 3 of your trickiest files (DOCX/PPTX/XLSX/PDF/OFD) — we'll return 1:1 server-rendered results within 24h and share the offline Docker evaluation package + REST API / SDK.",
+      "Send us up to 3 of your trickiest files (DOCX/PPTX/XLSX/WPS/PDF/OFD) — we'll return 1:1 server-rendered results within 24h and share the offline Docker evaluation package + REST API / SDK.",
     offerTags: [
       "Air-Gapped Private Server",
       "Offline WASM SDK Customization",
@@ -105,7 +105,7 @@ const COPY = {
     badge: "企业离线版 · 私有化部署",
     title: "开源纯前端 WASM vs. 企业离线私有化版",
     subtitle:
-      "同一套零 AGPL 纯 Rust 内核：轻量零后端直接用开源 WASM；需要替代 LibreOffice、全端开箱 1:1 字体、PDF/OFD/CAD、Univer 编辑与断网防泄密，直接用企业离线版。",
+      "同一套零 AGPL 纯 Rust 内核：轻量零后端直接用开源 WASM；需要替代 LibreOffice、全端开箱 1:1 字体、兼容 WPS / Office / PDF / OFD / CAD、Univer 编辑与断网防泄密，直接用企业离线版。",
     heroCta: "免费代测 3 份文档 & 领离线试用包",
     backToPlayground: "返回演示",
     kpis: [
@@ -142,9 +142,9 @@ const COPY = {
       },
       {
         dim: "格式编辑",
-        wasm: "Office：DOCX / PPTX / XLSX / CSV / WPS / 旧版",
-        legacy: "PDF / OFD / CAD 与编辑需拼装多套开源工具",
-        ent: "全量 Office + PDF（PDFium）/ OFD / CAD + Univer 在线编辑",
+        wasm: "Office & WPS：DOCX / PPTX / XLSX / CSV / .wps/.et/.dps / 旧版",
+        legacy: "WPS / PDF / OFD / CAD 与编辑需拼装多套开源工具",
+        ent: "全量 Office + WPS（.wps/.et/.dps）+ PDF（PDFium）/ OFD / CAD + Univer 在线编辑",
       },
       {
         dim: "离线安全",
@@ -156,7 +156,7 @@ const COPY = {
     contactBadge: "免填表单 · 直连核心研发",
     contactTitle: "免费代测你的 3 份复杂文档 · 领取 7 天离线 Docker 试用包",
     contactDesc:
-      "发来你最头疼的 3 份内部文档（DOCX/PPTX/XLSX/PDF/OFD），24 小时内免费跑出 1:1 服务端渲染对比图；同步提供全离线 Docker 镜像包、REST API 与 React/Vue 预览 SDK。",
+      "发来你最头疼的 3 份内部文档（DOCX/PPTX/XLSX/WPS/PDF/OFD），24 小时内免费跑出 1:1 服务端渲染对比图；同步提供全离线 Docker 镜像包、REST API 与 React/Vue 预览 SDK。",
     offerTags: [
       "内网离线私有化服务端",
       "纯前端离线 SDK 定制",
