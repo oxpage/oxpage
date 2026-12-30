@@ -138,6 +138,13 @@ export function DocsView({ lang, slug, onSelectDoc, onOpenPlayground }: DocsView
                 <li key={s.id}>
                   <a
                     href={`#doc-${s.id}`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      document.getElementById(`doc-${s.id}`)?.scrollIntoView({
+                        behavior: "smooth",
+                        block: "start",
+                      });
+                    }}
                     className="-ml-px block border-l-2 border-transparent py-1.5 pl-3 text-[12.5px] text-slate-500 transition-colors hover:border-primary hover:text-primary"
                   >
                     {s.title}
