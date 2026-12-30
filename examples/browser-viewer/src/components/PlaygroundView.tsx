@@ -17,7 +17,9 @@ import {
   MonitorDown,
   Play,
   Plus,
+  Sparkles,
   Type,
+  X,
 } from "lucide-react";
 import { CodeCard } from "@/components/CodeCard";
 import { Badge } from "@/components/ui/badge";
@@ -66,7 +68,10 @@ export interface PlaygroundViewProps {
   timing: { openMs: string | null; renderMs: string } | null;
   fontFaceCount: number;
   canSyncSystemFonts: boolean;
-  systemFontState: "idle" | "syncing" | "synced";
+  systemFontState: "idle" | "syncing" | "synced" | "denied";
+  syncedFontSummary: { count: number; families: string[] } | null;
+  fontBannerDismissed: boolean;
+  onDismissFontBanner: () => void;
   onSyncSystemFonts: () => void;
   isFullscreen: boolean;
   onToggleFullscreen: (el: HTMLElement | null) => void;
@@ -104,6 +109,9 @@ export function PlaygroundView({
   fontFaceCount,
   canSyncSystemFonts,
   systemFontState,
+  syncedFontSummary,
+  fontBannerDismissed,
+  onDismissFontBanner,
   onSyncSystemFonts,
   isFullscreen,
   onToggleFullscreen,
@@ -304,28 +312,37 @@ export function PlaygroundView({
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
-                      variant={systemFontState === "synced" ? "secondary" : "ghost"}
+                      variant={systemFontState === "synced" ? "secondary" : "outline"}
                       size="sm"
                       disabled={systemFontState === "syncing"}
                       onClick={onSyncSystemFonts}
+                      className={cn(
+                        systemFontState === "synced"
+                          ? "border-emerald-200 bg-emerald-50/80 text-emerald-700 hover:bg-emerald-100/70"
+                          : "border-primary/35 bg-primary/5 text-primary hover:bg-primary/10 hover:text-primary",
+                      )}
                     >
                       {systemFontState === "syncing" ? (
                         <Loader2 className="animate-spin" />
                       ) : systemFontState === "synced" ? (
                         <Check className="text-emerald-600" />
                       ) : (
-                        <MonitorDown />
+                        <Sparkles className="size-3.5" />
                       )}
                       <span>
                         {systemFontState === "syncing"
                           ? c.systemFontsSyncing
                           : systemFontState === "synced"
-                            ? c.systemFontsDone
+                            ? c.systemFontsDone(syncedFontSummary?.count ?? 0)
                             : c.systemFonts}
                       </span>
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent className="max-w-[300px]">{c.systemFontsTitle}</TooltipContent>
+                  <TooltipContent className="max-w-[320px]">
+                    {systemFontState === "synced"
+                      ? c.systemFontsSyncedTip(syncedFontSummary?.families ?? [])
+                      : c.systemFontsTitle}
+                  </TooltipContent>
                 </Tooltip>
               )}
 
@@ -358,6 +375,95 @@ export function PlaygroundView({
               </Button>
             </div>
           </div>
+
+          {/* Smart Contextual Font Action Banner (shown right above canvas for local user files) */}
+          {activeTab === "preview" && !activeEntry && hasDoc && !fontBannerDismissed && (
+            <div
+              className={cn(
+                "flex flex-wrap items-center justify-between gap-2.5 border-b px-4 py-2.5 text-xs",
+                systemFontState === "synced"
+                  ? "border-emerald-200/80 bg-emerald-50/70 text-emerald-900"
+                  : systemFontState === "denied"
+                    ? "border-amber-200/80 bg-amber-50/70 text-amber-950"
+                    : "border-primary/15 bg-primary/[0.045] text-slate-800",
+              )}
+            >
+              <div className="flex min-w-0 flex-1 items-start gap-2 sm:items-center">
+                {systemFontState === "synced" ? (
+                  <Check className="mt-0.5 size-4 shrink-0 text-emerald-600 sm:mt-0" />
+                ) : systemFontState === "syncing" ? (
+                  <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-primary sm:mt-0" />
+                ) : (
+                  <Sparkles className="mt-0.5 size-4 shrink-0 text-primary sm:mt-0" />
+                )}
+                <div className="min-w-0 leading-relaxed">
+                  {systemFontState === "synced" ? (
+                    <span className="font-medium">
+                      {c.bannerSyncedDesc(
+                        syncedFontSummary?.count ?? 0,
+                        syncedFontSummary?.families ?? [],
+                      )}
+                    </span>
+                  ) : systemFontState === "denied" ? (
+                    <span>{c.bannerDeniedDesc}</span>
+                  ) : canSyncSystemFonts ? (
+                    <>
+                      <span className="font-semibold text-slate-900">{c.bannerPromptTitle}</span>
+                      <span className="ml-1.5 text-slate-600">{c.bannerPromptDesc}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-semibold text-slate-900">{c.bannerFallbackTitle}</span>
+                      <span className="ml-1.5 text-slate-600">{c.bannerFallbackDesc}</span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                {systemFontState !== "synced" && canSyncSystemFonts && (
+                  <Button
+                    variant="default"
+                    size="sm"
+                    disabled={systemFontState === "syncing"}
+                    onClick={onSyncSystemFonts}
+                    className="h-7 px-2.5 text-xs"
+                  >
+                    {systemFontState === "syncing" ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <MonitorDown className="size-3.5" />
+                    )}
+                    <span>
+                      {systemFontState === "syncing" ? c.systemFontsSyncing : c.bannerPromptBtn}
+                    </span>
+                  </Button>
+                )}
+
+                {systemFontState !== "synced" && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => fontInputRef.current?.click()}
+                    className="h-7 bg-white px-2.5 text-xs"
+                  >
+                    <Type className="size-3.5" />
+                    <span>{c.bannerManualBtn}</span>
+                  </Button>
+                )}
+
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={onDismissFontBanner}
+                  aria-label={c.dismiss}
+                  className="size-7 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="size-3.5" />
+                </Button>
+              </div>
+            </div>
+          )}
 
           {/* Slim Spreadsheet Sub-bar (XLSX only) */}
           {activeTab === "preview" && docKind === "xlsx" && (

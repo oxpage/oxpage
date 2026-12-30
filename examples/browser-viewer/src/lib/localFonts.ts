@@ -71,6 +71,21 @@ export function supportsLocalFontAccess(): boolean {
   return typeof window !== "undefined" && typeof (window as WindowWithLocalFonts).queryLocalFonts === "function";
 }
 
+/**
+ * Check whether the user already granted Local Font Access permission on a previous visit
+ * so returning visitors get automatic silent system-font sync with zero extra clicks.
+ */
+export async function isLocalFontAccessGranted(): Promise<boolean> {
+  if (!supportsLocalFontAccess()) return false;
+  try {
+    if (typeof navigator === "undefined" || !("permissions" in navigator)) return false;
+    const status = await navigator.permissions.query({ name: "local-fonts" as PermissionName });
+    return status.state === "granted";
+  } catch {
+    return false;
+  }
+}
+
 function isPriorityOfficeFont(fd: LocalFontData): boolean {
   const fam = fd.family.trim().toLowerCase();
   const full = fd.fullName.trim().toLowerCase();
@@ -90,6 +105,7 @@ function isPriorityOfficeFont(fd: LocalFontData): boolean {
 export interface LocalFontSyncResult {
   loadedBlobs: number;
   matchedFamilies: number;
+  familySample: string[];
   denied: boolean;
 }
 
@@ -103,18 +119,20 @@ export async function syncLocalOfficeFonts(
 ): Promise<LocalFontSyncResult> {
   const query = (window as WindowWithLocalFonts).queryLocalFonts;
   if (!query) {
-    return { loadedBlobs: 0, matchedFamilies: 0, denied: false };
+    return { loadedBlobs: 0, matchedFamilies: 0, familySample: [], denied: false };
   }
 
   let allFonts: LocalFontData[];
   try {
     allFonts = await query();
   } catch {
-    return { loadedBlobs: 0, matchedFamilies: 0, denied: true };
+    return { loadedBlobs: 0, matchedFamilies: 0, familySample: [], denied: true };
   }
 
   const matched = allFonts.filter(isPriorityOfficeFont);
-  const matchedFamilies = new Set(matched.map((f) => f.family.toLowerCase())).size;
+  const uniqueFamilies = Array.from(new Set(matched.map((f) => f.family.trim()).filter(Boolean)));
+  const matchedFamilies = uniqueFamilies.length;
+  const familySample = uniqueFamilies.slice(0, 8);
   const seenSignatures = new Set<string>();
   let loadedBlobs = 0;
   let totalBytes = 0;
@@ -144,5 +162,5 @@ export async function syncLocalOfficeFonts(
     }
   }
 
-  return { loadedBlobs, matchedFamilies, denied: false };
+  return { loadedBlobs, matchedFamilies, familySample, denied: false };
 }

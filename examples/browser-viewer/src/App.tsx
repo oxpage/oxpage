@@ -12,7 +12,11 @@ import {
 } from "@/data/catalog";
 import { UI_COPY, detectInitialLang, type Lang } from "@/data/i18n";
 import { assetUrl, buildLocalizedUrl, syncDocumentSeo } from "@/lib/assets";
-import { supportsLocalFontAccess, syncLocalOfficeFonts } from "@/lib/localFonts";
+import {
+  isLocalFontAccessGranted,
+  supportsLocalFontAccess,
+  syncLocalOfficeFonts,
+} from "@/lib/localFonts";
 
 function downloadBlob(bytes: Uint8Array, filename: string, mime: string) {
   const blob = new Blob([bytes as unknown as BlobPart], { type: mime });
@@ -61,7 +65,9 @@ export function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [timing, setTiming] = useState<{ openMs: string | null; renderMs: string } | null>(null);
   const [fontFaceCount, setFontFaceCount] = useState<number>(0);
-  const [systemFontState, setSystemFontState] = useState<"idle" | "syncing" | "synced">("idle");
+  const [systemFontState, setSystemFontState] = useState<"idle" | "syncing" | "synced" | "denied">("idle");
+  const [syncedFontSummary, setSyncedFontSummary] = useState<{ count: number; families: string[] } | null>(null);
+  const [fontBannerDismissed, setFontBannerDismissed] = useState<boolean>(false);
   const canSyncSystemFonts = supportsLocalFontAccess();
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
@@ -261,6 +267,7 @@ export function App() {
           }
 
           // Stage 2: Proportional Japanese & CJK Serif enhancement (IPAPGothic + IPAPMincho)
+          // + Automatic silent OS font sync for returning Chrome/Edge visitors who already granted permission
           void (async () => {
             const enhancedTotal = await loadFontSpecs([
               { url: assetUrl("oxpage-assets/fonts/ipagp.ttf"), cssFamily: "IPAPGothic", cssWeight: "400" },
@@ -271,6 +278,25 @@ export function App() {
             const prevEnh = lastOpenedRef.current;
             if (prevEnh && prevEnh.fontCount < enhancedTotal) {
               void openBytesRef.current?.(prevEnh.filename, prevEnh.bytes, prevEnh.sampleId, prevEnh.page);
+            }
+
+            if (await isLocalFontAccessGranted()) {
+              if (cancelled || engineRef.current !== instance) return;
+              setSystemFontState("syncing");
+              const res = await syncLocalOfficeFonts((bytes) => instance.loadFont(bytes));
+              if (cancelled || engineRef.current !== instance) return;
+              const sysTotal = instance.fontFaceCount;
+              setFontFaceCount(sysTotal);
+              if (!res.denied && res.loadedBlobs > 0) {
+                setSystemFontState("synced");
+                setSyncedFontSummary({ count: res.matchedFamilies, families: res.familySample });
+                const prevSys = lastOpenedRef.current;
+                if (prevSys && prevSys.fontCount < sysTotal) {
+                  void openBytesRef.current?.(prevSys.filename, prevSys.bytes, prevSys.sampleId, prevSys.page);
+                }
+              } else {
+                setSystemFontState("idle");
+              }
             }
           })();
         })();
@@ -441,15 +467,21 @@ export function App() {
     const engine = engineRef.current;
     if (!engine || systemFontState === "syncing") return;
     setSystemFontState("syncing");
+    setFontBannerDismissed(false);
     try {
       const res = await syncLocalOfficeFonts((bytes) => engine.loadFont(bytes));
       const total = engine.fontFaceCount;
       setFontFaceCount(total);
-      if (res.denied || res.loadedBlobs === 0) {
+      if (res.denied) {
+        setSystemFontState("denied");
+        return;
+      }
+      if (res.loadedBlobs === 0) {
         setSystemFontState("idle");
         return;
       }
       setSystemFontState("synced");
+      setSyncedFontSummary({ count: res.matchedFamilies, families: res.familySample });
       const prev = lastOpenedRef.current;
       if (prev) {
         await openBytes(prev.filename, prev.bytes, prev.sampleId, currentPage);
@@ -520,6 +552,9 @@ export function App() {
               fontFaceCount={fontFaceCount}
               canSyncSystemFonts={canSyncSystemFonts}
               systemFontState={systemFontState}
+              syncedFontSummary={syncedFontSummary}
+              fontBannerDismissed={fontBannerDismissed}
+              onDismissFontBanner={() => setFontBannerDismissed(true)}
               onSyncSystemFonts={() => void handleSyncSystemFonts()}
               isFullscreen={isFullscreen}
               onToggleFullscreen={handleToggleFullscreen}

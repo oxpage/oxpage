@@ -37,10 +37,27 @@ export const UI_COPY = {
     viewport: "Viewport",
     fonts: "Fonts",
     fontTitle: "Load local TTF/OTF/TTC fonts into WebAssembly",
-    systemFonts: "System Fonts",
+    systemFonts: "Sync OS Fonts",
     systemFontsSyncing: "Syncing OS Fonts...",
-    systemFontsDone: "OS Fonts Synced",
+    systemFontsDone: (n: number) => (n > 0 ? `OS Fonts (${n})` : "OS Fonts Synced"),
     systemFontsTitle: "Grant one-click Chrome/Edge Local Font Access to use your OS Microsoft YaHei, SimSun, Calibri, MS PGothic & PingFang locally (zero upload)",
+    systemFontsSyncedTip: (families: string[]) =>
+      families.length > 0
+        ? `Synced native OS fonts (zero upload): ${families.join(", ")}`
+        : "Native OS fonts synced locally (zero upload).",
+    bannerPromptTitle: "Improve local file typography with your OS fonts",
+    bannerPromptDesc:
+      "Using open-source fallback fonts. Allow one-click access to your system fonts (Microsoft YaHei, SimSun, MS PGothic, Calibri…) for 1:1 desktop fidelity — 100% local, zero upload.",
+    bannerPromptBtn: "Sync OS Fonts (1-Click)",
+    bannerManualBtn: "Load .ttf/.otf",
+    bannerFallbackTitle: "Using open-source fallback fonts in browser sandbox",
+    bannerFallbackDesc:
+      "This browser blocks automatic OS font discovery. If your document uses Microsoft YaHei, SimSun, or proprietary fonts, import local .ttf/.otf files for exact layout.",
+    bannerDeniedDesc:
+      "OS font permission was not granted. You can re-enable it in the browser address bar or manually import .ttf/.otf font files.",
+    bannerSyncedDesc: (n: number, families: string[]) =>
+      `Synced ${n} native OS font families (${families.slice(0, 4).join(", ")}${families.length > 4 ? "…" : ""}) and re-laid out your document locally.`,
+    dismiss: "Dismiss",
     pngLabel: "PNG",
     fullscreen: "Fullscreen",
     exitFullscreen: "Exit Fullscreen",
@@ -118,9 +135,26 @@ export const UI_COPY = {
     fonts: "加载字体",
     fontTitle: "向 WebAssembly 沙箱手动注入本地 TTF/OTF/TTC 字体",
     systemFonts: "同步系统字体",
-    systemFontsSyncing: "正在读取系统字体...",
-    systemFontsDone: "已同步系统字体",
+    systemFontsSyncing: "正在同步系统字体...",
+    systemFontsDone: (n: number) => (n > 0 ? `已同步系统字体 (${n})` : "已同步系统字体"),
     systemFontsTitle: "通过 Chrome/Edge 原生 Local Font Access 接口一键授权读取本机自带的微软雅黑、宋体、楷体、Calibri、MS PGothic 等原厂字体（全程本地，零上传）",
+    systemFontsSyncedTip: (families: string[]) =>
+      families.length > 0
+        ? `已本地同步原厂系统字体（零上传）：${families.join("、")}`
+        : "已本地同步系统字体（零上传）。",
+    bannerPromptTitle: "想让这份本地文档达到桌面端 1:1 排版效果？",
+    bannerPromptDesc:
+      "当前使用开源替代字体。授权读取您电脑自带的微软雅黑、宋体、楷体、日文字体即可即时重排（全程本地零上传，仅需点一次）。",
+    bannerPromptBtn: "一键同步本机字体",
+    bannerManualBtn: "手动导入 .ttf/.otf",
+    bannerFallbackTitle: "当前处于浏览器字体沙箱模式",
+    bannerFallbackDesc:
+      "当前浏览器不支持自动读取系统字体。如文档包含微软雅黑、宋体等专有字体出现折行偏差，可手动导入本机字体文件即时重排。",
+    bannerDeniedDesc:
+      "未获取系统字体权限（可在地址栏左侧重新开启），您也可以直接点击右侧按钮手动导入 .ttf/.otf 字体文件。",
+    bannerSyncedDesc: (n: number, families: string[]) =>
+      `已本地同步 ${n} 组本机原厂字体（${families.slice(0, 4).join("、")}${families.length > 4 ? " 等" : ""}）并完成精确重排。`,
+    dismiss: "关闭提示",
     pngLabel: "PNG",
     fullscreen: "全屏",
     exitFullscreen: "退出全屏",
