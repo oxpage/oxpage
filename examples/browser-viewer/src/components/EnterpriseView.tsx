@@ -35,7 +35,7 @@ const COPY = {
     title: "Client-Side WASM vs. Private Offline Edition",
     subtitle:
       "Same pure-Rust, zero-AGPL rendering kernel — choose browser WASM for zero-backend static preview, or our offline server stack to replace LibreOffice with 1:1 fonts, WPS-friendly Office/PDF/OFD/CAD, PPTX animation playback, Univer editing, and watermarks.",
-    heroCta: "Free 3-File Test & Offline POC",
+    heroCta: "Offline Evaluation & Contact",
     backToPlayground: "Back to Playground",
     kpis: [
       { icon: ShieldCheck, value: "Zero AGPL", label: "Audit-safe commercial license" },
@@ -45,11 +45,11 @@ const COPY = {
     ],
     colDim: "Dimension",
     colWasm: "Open-Source WASM",
-    colWasmTag: "Free · MIT/Apache",
+    colWasmTag: "MIT / Apache-2.0",
     colLegacy: "LibreOffice / AGPL",
-    colLegacyTag: "Legacy Pain",
+    colLegacyTag: "Traditional Stack",
     colEnt: "Enterprise Offline",
-    colEntTag: "Recommended",
+    colEntTag: "Self-Hosted",
     rows: [
       {
         dim: "License",
@@ -82,10 +82,10 @@ const COPY = {
         ent: "Air-gapped Docker (x86_64 & ARM64), dynamic watermarks, anti-download & audit",
       },
     ],
-    contactBadge: "Zero-Form Direct Engineering Contact",
-    contactTitle: "Get a Free 3-Document Fidelity Test & 7-Day Offline Docker POC",
+    contactBadge: "Engineering Contact · Offline Evaluation",
+    contactTitle: "Offline Docker Evaluation & Real-Document Fidelity Benchmark",
     contactDesc:
-      "Send us up to 3 of your trickiest files (DOCX/PPTX/XLSX/WPS/PDF/OFD) — we'll return 1:1 server-rendered results within 24h and share the offline Docker evaluation package + REST API / SDK.",
+      "Contact our engineering team directly with your target formats (DOCX/PPTX/XLSX/WPS/PDF/OFD) or sample templates. We provide 1:1 server-rendered comparison results and an air-gapped Docker Compose evaluation package with REST API / Viewer SDK.",
     offerTags: [
       "Air-Gapped Private Server",
       "Offline WASM SDK Customization",
@@ -97,17 +97,17 @@ const COPY = {
     sendEmail: "Send Email",
     copyEmail: "Copy",
     copied: "Copied",
-    qrTitle: "WeChat Direct Contact",
-    qrCaption: "Scan & mention \"oxpage offline\" for fast POC delivery",
+    qrTitle: "WeChat Technical Contact",
+    qrCaption: "Scan & mention \"oxpage\" for technical discussion or evaluation",
     qrAlt: "WeChat QR code for oxpage enterprise offline consultation",
-    mailSubject: "oxpage Offline POC & 3-Document Benchmark",
+    mailSubject: "oxpage Offline Evaluation & Architecture Inquiry",
   },
   zh: {
     badge: "企业离线版 · 私有化部署",
     title: "开源纯前端 WASM vs. 企业离线私有化版",
     subtitle:
       "同一套零 AGPL 纯 Rust 内核：轻量零后端静态预览直接用开源 WASM；需要替代 LibreOffice、全端开箱 1:1 字体、WPS 友好、PPTX 动画放映、PDF/OFD/CAD、Univer 编辑与断网防泄密，直接用企业离线版。",
-    heroCta: "免费代测 3 份文档 & 领离线试用包",
+    heroCta: "离线评估与技术对接",
     backToPlayground: "返回演示",
     kpis: [
       { icon: ShieldCheck, value: "零 AGPL", label: "法务与信创审计无忧" },
@@ -117,11 +117,11 @@ const COPY = {
     ],
     colDim: "对比项",
     colWasm: "开源 WASM 版",
-    colWasmTag: "免费 · MIT/Apache",
+    colWasmTag: "MIT / Apache-2.0",
     colLegacy: "传统 LibreOffice / AGPL",
-    colLegacyTag: "常见痛点",
+    colLegacyTag: "传统方案",
     colEnt: "企业离线版",
-    colEntTag: "推荐 · 内网可部署",
+    colEntTag: "私有化部署",
     rows: [
       {
         dim: "协议合规",
@@ -154,10 +154,10 @@ const COPY = {
         ent: "全离线 Docker（麒麟/统信/鲲鹏 ARM64）+ 动态水印防下载审计",
       },
     ],
-    contactBadge: "免填表单 · 直连核心研发",
-    contactTitle: "免费代测你的 3 份复杂文档 · 领取 7 天离线 Docker 试用包",
+    contactBadge: "研发直连 · 离线评估与技术对接",
+    contactTitle: "提供离线评估镜像与复杂文档 1:1 实测",
     contactDesc:
-      "发来你最头疼的 3 份内部文档（DOCX/PPTX/XLSX/WPS/PDF/OFD），24 小时内免费跑出 1:1 服务端渲染对比图；同步提供全离线 Docker 镜像包、REST API 与 React/Vue 预览 SDK。",
+      "如需评估内网断网部署或复杂文档（DOCX/PPTX/XLSX/WPS/PDF/OFD）还原效果，可直接邮件或微信联系研发团队，支持真实业务模板 1:1 服务端实测，并提供离线 Docker 评估包与 REST API / 前端 SDK 文档。",
     offerTags: [
       "内网离线私有化服务端",
       "纯前端离线 SDK 定制",
@@ -169,10 +169,10 @@ const COPY = {
     sendEmail: "发送邮件",
     copyEmail: "复制",
     copied: "已复制",
-    qrTitle: "微信扫码直连研发",
-    qrCaption: "备注「oxpage 试用」，优先发离线包并安排代测",
+    qrTitle: "微信技术对接",
+    qrCaption: "扫码备注「oxpage 离线评估」即可对接研发",
     qrAlt: "oxpage 企业离线版咨询微信二维码",
-    mailSubject: "oxpage 离线试用包与 3 份文档免费代测",
+    mailSubject: "oxpage 离线评估与私有化架构咨询",
   },
 } as const;
 

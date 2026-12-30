@@ -1728,7 +1728,7 @@ fn emit_region_cmds(
             };
 
             if !wb.disp_images.is_empty()
-                && let Some(img_id) = extract_dispimg_id(formula_expr, &display)
+                && let Some((img_id, disp_mode)) = extract_dispimg_call(formula_expr, &display)
                 && let Some(media_key) = wb.disp_images.get(img_id)
             {
                 let px = to_page_x(cell_rect[0]);
@@ -1736,10 +1736,32 @@ fn emit_region_cmds(
                 let pw = cell_rect[2] * scale_x;
                 let ph = cell_rect[3] * scale_y;
                 let pad = (1.5 * scale).min(pw * 0.15).min(ph * 0.15);
-                let bx0 = px + pad;
-                let by0 = py + pad;
-                let bx1 = (px + pw - pad).max(bx0 + 1.0);
-                let by1 = (py + ph - pad).max(by0 + 1.0);
+                let mut bx0 = px + pad;
+                let mut by0 = py + pad;
+                let mut bx1 = (px + pw - pad).max(bx0 + 1.0);
+                let mut by1 = (py + ph - pad).max(by0 + 1.0);
+                // WPS DISPIMG mode 1 (default) preserves natural aspect ratio centered inside the cell;
+                // mode 0 stretches to fill the cell rectangle.
+                if disp_mode != 0
+                    && let Some(raw_bytes) = wb.media.get(media_key)
+                    && let Some((iw, ih)) = image_dimensions_from_bytes(raw_bytes)
+                    && iw > 0
+                    && ih > 0
+                {
+                    let avail_w = bx1 - bx0;
+                    let avail_h = by1 - by0;
+                    let img_ratio = f64::from(iw) / f64::from(ih);
+                    let cell_ratio = avail_w / avail_h;
+                    let (fit_w, fit_h) = if img_ratio > cell_ratio {
+                        (avail_w, avail_w / img_ratio)
+                    } else {
+                        (avail_h * img_ratio, avail_h)
+                    };
+                    bx0 += (avail_w - fit_w) * 0.5;
+                    by0 += (avail_h - fit_h) * 0.5;
+                    bx1 = bx0 + fit_w;
+                    by1 = by0 + fit_h;
+                }
                 cmds.push(SceneCmd::DrawImage {
                     bbox_pt: [bx0, by0, bx1, by1],
                     transform: Affine2D::identity(),
@@ -2077,10 +2099,25 @@ fn emit_region_cmds(
     }
 }
 
-/// Extract image ID from Office `=DISPIMG("ID_...", 1)` or `=_xlfn.DISPIMG("ID_...", 1)` formula or text.
+/// Extract image ID from WPS/Office `=DISPIMG("ID_...", 1)`, `=_xlfn.DISPIMG("ID_...", 1)`,
+/// or WPS 2024+ `=@_xlfn.DISPIMG("ID_...", 1)` formula or text.
 pub fn extract_dispimg_id<'a>(formula: Option<&'a str>, display_text: &'a str) -> Option<&'a str> {
+    extract_dispimg_call(formula, display_text).map(|(id, _)| id)
+}
+
+/// Extract `(image_id, mode)` from WPS/Office `DISPIMG` formula or text.
+/// `mode` defaults to `1` (preserve aspect ratio fit); `0` stretches to cell bounds.
+fn extract_dispimg_call<'a>(
+    formula: Option<&'a str>,
+    display_text: &'a str,
+) -> Option<(&'a str, u8)> {
     for src in formula.into_iter().chain(std::iter::once(display_text)) {
-        let trimmed = src.trim().trim_start_matches('=').trim();
+        let trimmed = src
+            .trim()
+            .trim_start_matches('=')
+            .trim()
+            .trim_start_matches('@')
+            .trim();
         let upper_prefix = trimmed.get(..trimmed.len().min(20)).unwrap_or("");
         let up = upper_prefix.to_ascii_uppercase();
         let after_fn = if up.starts_with("_XLFN.DISPIMG") {
@@ -2100,8 +2137,75 @@ pub fn extract_dispimg_id<'a>(formula: Option<&'a str>, display_text: &'a str) -
         {
             let id = &quoted[..end_q];
             if !id.is_empty() {
-                return Some(id);
+                let tail = quoted[end_q + 1..].trim_start();
+                let mode = tail
+                    .strip_prefix(',')
+                    .and_then(|s| s.trim_start().split(')').next())
+                    .and_then(|s| s.trim().parse::<u8>().ok())
+                    .unwrap_or(1);
+                return Some((id, mode));
             }
+        }
+    }
+    None
+}
+
+/// Lightweight zero-dependency image header parser for aspect-ratio fitting of PNG, JPEG, GIF, BMP, and WebP.
+fn image_dimensions_from_bytes(bytes: &[u8]) -> Option<(u32, u32)> {
+    // PNG: 8-byte signature + IHDR chunk (width at 16..20, height at 20..24 BE)
+    if bytes.len() >= 24 && bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        return (w > 0 && h > 0).then_some((w, h));
+    }
+    // GIF: "GIF87a" / "GIF89a" (width at 6..8, height at 8..10 LE)
+    if bytes.len() >= 10 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        let w = u32::from(u16::from_le_bytes([bytes[6], bytes[7]]));
+        let h = u32::from(u16::from_le_bytes([bytes[8], bytes[9]]));
+        return (w > 0 && h > 0).then_some((w, h));
+    }
+    // BMP: "BM" + DIB header (width at 18..22, height at 22..26 LE i32)
+    if bytes.len() >= 26 && bytes.starts_with(b"BM") {
+        let w = i32::from_le_bytes([bytes[18], bytes[19], bytes[20], bytes[21]]);
+        let h = i32::from_le_bytes([bytes[22], bytes[23], bytes[24], bytes[25]]).unsigned_abs();
+        return (w > 0 && h > 0).then_some((w as u32, h));
+    }
+    // JPEG: scan SOF0..SOF3/SOF5..SOF7/SOF9..SOF11/SOF13..SOF15 markers
+    if bytes.len() >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
+        let mut i = 2usize;
+        while i + 4 <= bytes.len() {
+            if bytes[i] != 0xFF {
+                i += 1;
+                continue;
+            }
+            while i < bytes.len() && bytes[i] == 0xFF {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+            let marker = bytes[i];
+            i += 1;
+            if matches!(marker, 0xD8 | 0xD9 | 0x01 | 0xD0..=0xD7) {
+                continue;
+            }
+            if i + 2 > bytes.len() {
+                break;
+            }
+            let seg_len = usize::from(u16::from_be_bytes([bytes[i], bytes[i + 1]]));
+            if seg_len < 2 || i + seg_len > bytes.len() {
+                break;
+            }
+            if matches!(
+                marker,
+                0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF
+            ) && seg_len >= 7
+            {
+                let h = u32::from(u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]));
+                let w = u32::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
+                return (w > 0 && h > 0).then_some((w, h));
+            }
+            i += seg_len;
         }
     }
     None

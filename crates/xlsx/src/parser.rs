@@ -3095,7 +3095,12 @@ fn parse_cellimages_xml(
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => match local_name_bytes(e.name().as_ref()) {
-                b"cellImage" | b"pic" => {
+                b"cellImage" => {
+                    in_item = true;
+                    cur_name = None;
+                    cur_rid = None;
+                }
+                b"pic" if !in_item => {
                     in_item = true;
                     cur_name = None;
                     cur_rid = None;

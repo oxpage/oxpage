@@ -582,6 +582,38 @@ fn apply_table_and_pivot_styling(
     }
 }
 
+/// Resolve a `<dxf>` (Conditional Formatting / Table Style differential) fill per ECMA-376 §18.8.14.
+/// In Excel & WPS `<dxf>` solid fills, the fill color is routinely stored in `<bgColor>` while
+/// `<fgColor>` is either omitted or set to system-default (`indexed="64"` / `auto="1"`), and
+/// `patternType` may be `"solid"` or omitted.
+fn resolve_dxf_fill(fill: &FillDef, theme: &ThemePalette, indexed: &[Rgba]) -> FillStyle {
+    match fill {
+        FillDef::Pattern {
+            pattern_type,
+            fg,
+            bg,
+        } if pattern_type.is_empty() || pattern_type == "solid" => {
+            let fg_is_system_default = fg.as_ref().is_none_or(|c| {
+                c.auto || (c.rgb.is_none() && c.theme.is_none() && c.indexed == Some(64))
+            });
+            let col = if fg_is_system_default {
+                bg.as_ref()
+                    .and_then(|c| resolve_color(c, theme, indexed))
+                    .or_else(|| fg.as_ref().and_then(|c| resolve_color(c, theme, indexed)))
+            } else {
+                fg.as_ref()
+                    .and_then(|c| resolve_color(c, theme, indexed))
+                    .or_else(|| bg.as_ref().and_then(|c| resolve_color(c, theme, indexed)))
+            };
+            match col {
+                Some(c) => FillStyle::Solid(c),
+                None => FillStyle::None,
+            }
+        }
+        _ => resolve_fill(fill, theme, indexed),
+    }
+}
+
 fn apply_dxf(dxf: &DxfRecord, target: &mut ResolvedCellStyle, wb: &Workbook) {
     if let Some(ref f) = dxf.font {
         if !f.name.is_empty() {
@@ -609,7 +641,7 @@ fn apply_dxf(dxf: &DxfRecord, target: &mut ResolvedCellStyle, wb: &Workbook) {
         }
     }
     if let Some(ref fl) = dxf.fill {
-        let resolved = resolve_fill(fl, &wb.theme, &wb.styles.indexed_colors);
+        let resolved = resolve_dxf_fill(fl, &wb.theme, &wb.styles.indexed_colors);
         if !matches!(resolved, FillStyle::None) {
             target.fill = resolved;
         }

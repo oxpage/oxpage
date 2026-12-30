@@ -16,6 +16,7 @@ oxpage-pptx.workspace = true
 oxpage-xlsx.workspace = true
 chardetng.workspace = true
 encoding_rs.workspace = true
+flate2.workspace = true
 csv.workspace = true
 aes.workspace = true
 cbc.workspace = true

@@ -1851,4 +1851,159 @@ mod tests {
             matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "sparkline_stacked")
         }));
     }
+
+    #[test]
+    fn test_wps_at_dispimg_aspect_fit_and_dxf_bg_solid_fill() {
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut cursor);
+            let opts = zip::write::SimpleFileOptions::default();
+
+            z.start_file("[Content_Types].xml", opts).unwrap();
+            z.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="png" ContentType="image/png"/>
+</Types>"#,
+            )
+            .unwrap();
+
+            z.start_file("_rels/.rels", opts).unwrap();
+            z.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#,
+            )
+            .unwrap();
+
+            z.start_file("xl/workbook.xml", opts).unwrap();
+            z.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>
+</workbook>"#,
+            )
+            .unwrap();
+
+            z.start_file("xl/_rels/workbook.xml.rels", opts).unwrap();
+            z.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId3" Type="http://www.wps.cn/officeDocument/2017/cellImages" Target="cellimages.xml"/>
+</Relationships>"#,
+            )
+            .unwrap();
+
+            // dxf with fgColor indexed="64" (System Foreground) + bgColor light green #E2EFDA
+            z.start_file("xl/styles.xml", opts).unwrap();
+            z.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <fills count="1"><fill><patternFill patternType="none"/></fill></fills>
+  <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+  <cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellXfs>
+  <dxfs count="1">
+    <dxf><fill><patternFill patternType="solid"><fgColor indexed="64"/><bgColor rgb="FFE2EFDA"/></patternFill></fill></dxf>
+  </dxfs>
+</styleSheet>"#,
+            )
+            .unwrap();
+
+            z.start_file("xl/cellimages.xml", opts).unwrap();
+            z.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<etc:cellImages xmlns:etc="http://www.wps.cn/officeDocument/2017/etCustomData" xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <etc:cellImage>
+    <xdr:pic>
+      <xdr:nvPicPr><xdr:cNvPr id="1" name="ID_WPS2025"/><xdr:cNvPicPr/></xdr:nvPicPr>
+      <xdr:blipFill><a:blip r:embed="rId1"/></xdr:blipFill>
+    </xdr:pic>
+  </etc:cellImage>
+</etc:cellImages>"#,
+            )
+            .unwrap();
+
+            z.start_file("xl/_rels/cellimages.xml.rels", opts).unwrap();
+            z.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>
+</Relationships>"#,
+            )
+            .unwrap();
+
+            // Minimal valid PNG header (24 bytes) declaring a 100x200 portrait image (ratio 0.5)
+            let mut png = vec![0u8; 24];
+            png[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+            png[8..12].copy_from_slice(&13u32.to_be_bytes());
+            png[12..16].copy_from_slice(b"IHDR");
+            png[16..20].copy_from_slice(&100u32.to_be_bytes());
+            png[20..24].copy_from_slice(&200u32.to_be_bytes());
+            z.start_file("xl/media/image1.png", opts).unwrap();
+            z.write_all(&png).unwrap();
+
+            z.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+            z.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <cols><col min="1" max="2" width="24" customWidth="1"/></cols>
+  <sheetData>
+    <row r="1" ht="60" customHeight="1">
+      <c r="A1" t="str"><f>@_xlfn.DISPIMG("ID_WPS2025",1)</f><v></v></c>
+      <c r="B1"><v>99</v></c>
+    </row>
+  </sheetData>
+  <conditionalFormatting sqref="B1">
+    <cfRule type="cellIs" dxfId="0" priority="1" operator="greaterThan"><formula>50</formula></cfRule>
+  </conditionalFormatting>
+</worksheet>"#,
+            )
+            .unwrap();
+            z.finish().unwrap();
+        }
+
+        let wb = parse_xlsx_bytes(&cursor.into_inner()).expect("parse wps dispimg + dxf");
+        assert_eq!(
+            extract_dispimg_id(Some("=@_xlfn.DISPIMG(\"ID_WPS2025\",1)"), ""),
+            Some("ID_WPS2025")
+        );
+        let mut fonts = FontManager::new();
+        let res = layout_workbook_print(&wb, &mut fonts);
+        let cmds = &res.scene.pages[0].cmds;
+
+        // 1. Portrait 100x200 DISPIMG inside a wide cell must preserve aspect ratio (w/h ~ 0.5)
+        let img_bb = cmds
+            .iter()
+            .find_map(|c| match c {
+                SceneCmd::DrawImage {
+                    bbox_pt, media_key, ..
+                } if media_key.ends_with("image1.png") => Some(*bbox_pt),
+                _ => None,
+            })
+            .expect("expected WPS @DISPIMG DrawImage");
+        let drawn_w = img_bb[2] - img_bb[0];
+        let drawn_h = img_bb[3] - img_bb[1];
+        assert!(
+            ((drawn_w / drawn_h) - 0.5).abs() < 0.05,
+            "expected 0.5 portrait aspect ratio, got {drawn_w}x{drawn_h}"
+        );
+
+        // 2. Conditional formatting dxf solid fill with fgColor indexed=64 + bgColor #E2EFDA must NOT render black
+        assert!(
+            cmds.iter().any(|c| matches!(
+                c,
+                SceneCmd::FillPath {
+                    fill: FillStyle::Solid(col),
+                    ..
+                } if *col == Rgba::rgb(0xE2, 0xEF, 0xDA)
+            )),
+            "expected dxf bgColor #E2EFDA instead of black indexed=64"
+        );
+    }
 }

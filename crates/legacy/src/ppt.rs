@@ -4,12 +4,15 @@
 use crate::LegacyError;
 use crate::cfbf::CfbfArchive;
 use encoding_rs::WINDOWS_1252;
+use flate2::read::ZlibDecoder;
 use oxpage_model::{Rgba, SecurityLimits};
 use oxpage_pptx::{
-    BodyProps, ColorSpec, GeometrySpec, ParaProps, PlaceholderRef, PptxFill, PptxLine,
+    BodyProps, ColorSpec, GeometrySpec, ParaProps, PictureNode, PlaceholderRef, PptxFill, PptxLine,
     PresentationDoc, RunProps, ShapeNode, Slide, SlideElement, TextBody, TextParagraph, TextRun,
     TextStyleLevels, ThemeData, Transform2D,
 };
+use std::collections::HashMap;
+use std::io::Read;
 
 const DEFAULT_SLIDE_W_EMU: i64 = 9_144_000; // 720 pt (4:3)
 const DEFAULT_SLIDE_H_EMU: i64 = 6_858_000; // 540 pt (4:3)
@@ -24,8 +27,10 @@ const RT_STYLE_TEXT_PROP_ATOM: u16 = 0x0FA1;
 const RT_TEXT_BYTES_ATOM: u16 = 0x0FA8;
 const RT_SLIDE_LIST_WITH_TEXT: u16 = 0x0FF0;
 
+const ESCHER_BSTORE_CONTAINER: u16 = 0xF001;
 const ESCHER_SPGR_CONTAINER: u16 = 0xF003;
 const ESCHER_SP_CONTAINER: u16 = 0xF004;
+const ESCHER_FBSE: u16 = 0xF007;
 const ESCHER_SPGR: u16 = 0xF009;
 const ESCHER_OPT: u16 = 0xF00B;
 const ESCHER_CHILD_ANCHOR: u16 = 0xF00F;
@@ -44,6 +49,7 @@ pub fn parse_ppt_bytes_with_limits(
 ) -> Result<PresentationDoc, LegacyError> {
     let archive = CfbfArchive::parse_with_limits(bytes, limits)?;
     let stream = archive.read_stream_ignore_case("PowerPoint Document")?;
+    let pictures_stream = archive.read_stream_ignore_case("Pictures").ok();
 
     if stream.len() < 8 {
         return Err(LegacyError::InvalidFormat(
@@ -51,11 +57,18 @@ pub fn parse_ppt_bytes_with_limits(
         ));
     }
 
+    let mut media: HashMap<String, Vec<u8>> = HashMap::new();
+    let mut pib_to_media: HashMap<u32, String> = HashMap::new();
+    if let Some(ref pic_bytes) = pictures_stream {
+        extract_ppt_pictures(&stream, pic_bytes, &mut pib_to_media, &mut media);
+    }
+
     let mut ctx = PptParseContext {
         slide_width_emu: DEFAULT_SLIDE_W_EMU,
         slide_height_emu: DEFAULT_SLIDE_H_EMU,
         slide_containers: Vec::new(),
         slwt_slides: Vec::new(),
+        pib_to_media: &pib_to_media,
     };
 
     walk_top_level(&stream, &mut ctx, 0);
@@ -112,15 +125,17 @@ pub fn parse_ppt_bytes_with_limits(
         slide_height_emu: slide_h,
         theme: ThemeData::default(),
         slides,
+        media,
         ..PresentationDoc::default()
     })
 }
 
-struct PptParseContext {
+struct PptParseContext<'a> {
     slide_width_emu: i64,
     slide_height_emu: i64,
     slide_containers: Vec<ParsedSlideContainer>,
     slwt_slides: Vec<SlwtSlide>,
+    pib_to_media: &'a HashMap<u32, String>,
 }
 
 struct ParsedSlideContainer {
@@ -173,7 +188,7 @@ fn read_record_header(data: &[u8], pos: usize) -> Option<(RecordHeader, &[u8], u
     ))
 }
 
-fn walk_top_level(data: &[u8], ctx: &mut PptParseContext, depth: usize) {
+fn walk_top_level(data: &[u8], ctx: &mut PptParseContext<'_>, depth: usize) {
     if depth > MAX_CONTAINER_DEPTH {
         return;
     }
@@ -209,6 +224,7 @@ fn walk_top_level(data: &[u8], ctx: &mut PptParseContext, depth: usize) {
                     &mut current_text_type,
                     &mut shape_id,
                     None,
+                    ctx.pib_to_media,
                     0,
                 );
                 if !loose_texts.is_empty() {
@@ -349,6 +365,7 @@ struct EscherVisualProps {
     line_color: Option<Rgba>,
     line_width_emu: Option<i64>,
     has_line: Option<bool>,
+    pib: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -360,6 +377,7 @@ struct PptCharStyle {
     color: Option<Rgba>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn walk_slide_container(
     data: &[u8],
     elements: &mut Vec<SlideElement>,
@@ -367,6 +385,7 @@ fn walk_slide_container(
     current_text_type: &mut u32,
     shape_id: &mut u32,
     group_tf: Option<GroupCoordTransform>,
+    pib_to_media: &HashMap<u32, String>,
     depth: usize,
 ) {
     if depth > MAX_CONTAINER_DEPTH {
@@ -384,12 +403,13 @@ fn walk_slide_container(
                     current_text_type,
                     shape_id,
                     group_tf,
+                    pib_to_media,
                     depth + 1,
                 );
             }
             ESCHER_SP_CONTAINER => {
-                if let Some(shape) = parse_sp_container(payload, shape_id, group_tf) {
-                    elements.push(SlideElement::Shape(Box::new(shape)));
+                if let Some(el) = parse_sp_container(payload, shape_id, group_tf, pib_to_media) {
+                    elements.push(el);
                 }
             }
             RT_TEXT_HEADER_ATOM => {
@@ -425,6 +445,7 @@ fn walk_slide_container(
                         current_text_type,
                         shape_id,
                         group_tf,
+                        pib_to_media,
                         depth + 1,
                     );
                 }
@@ -433,6 +454,7 @@ fn walk_slide_container(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn walk_spgr_container(
     data: &[u8],
     elements: &mut Vec<SlideElement>,
@@ -440,6 +462,7 @@ fn walk_spgr_container(
     current_text_type: &mut u32,
     shape_id: &mut u32,
     parent_tf: Option<GroupCoordTransform>,
+    pib_to_media: &HashMap<u32, String>,
     depth: usize,
 ) {
     if depth > MAX_CONTAINER_DEPTH {
@@ -464,8 +487,9 @@ fn walk_spgr_container(
                         continue;
                     }
                 }
-                if let Some(shape) = parse_sp_container(payload, shape_id, cur_group_tf) {
-                    elements.push(SlideElement::Shape(Box::new(shape)));
+                if let Some(el) = parse_sp_container(payload, shape_id, cur_group_tf, pib_to_media)
+                {
+                    elements.push(el);
                 }
             }
             ESCHER_SPGR_CONTAINER => {
@@ -476,6 +500,7 @@ fn walk_spgr_container(
                     current_text_type,
                     shape_id,
                     cur_group_tf,
+                    pib_to_media,
                     depth + 1,
                 );
             }
@@ -488,6 +513,7 @@ fn walk_spgr_container(
                         current_text_type,
                         shape_id,
                         cur_group_tf,
+                        pib_to_media,
                         depth + 1,
                     );
                 }
@@ -583,7 +609,8 @@ fn parse_sp_container(
     data: &[u8],
     shape_id: &mut u32,
     group_tf: Option<GroupCoordTransform>,
-) -> Option<ShapeNode> {
+    pib_to_media: &HashMap<u32, String>,
+) -> Option<SlideElement> {
     let mut client_anchor: Option<Transform2D> = None;
     let mut child_anchor: Option<(i32, i32, i32, i32)> = None;
     let mut texts: Vec<TextBlock> = Vec::new();
@@ -602,9 +629,10 @@ fn parse_sp_container(
         0,
     );
 
+    let pic_media_key = visual.pib.and_then(|pib| pib_to_media.get(&pib)).cloned();
     let has_visible_fill = visual.has_fill == Some(true) && visual.fill_color.is_some();
     let has_visible_line = visual.has_line == Some(true) && visual.line_color.is_some();
-    if texts.is_empty() && !has_visible_fill && !has_visible_line {
+    if texts.is_empty() && pic_media_key.is_none() && !has_visible_fill && !has_visible_line {
         return None;
     }
 
@@ -630,14 +658,27 @@ fn parse_sp_container(
         default_shape_transform(is_title, DEFAULT_SLIDE_W_EMU, DEFAULT_SLIDE_H_EMU, 0)
     };
 
+    let id = *shape_id;
+    *shape_id += 1;
+
+    if let Some(media_key) = pic_media_key
+        && texts.is_empty()
+    {
+        return Some(SlideElement::Picture(Box::new(PictureNode {
+            id: id.to_string(),
+            name: format!("LegacyPicture {id}"),
+            xfrm,
+            media_key,
+            ..PictureNode::default()
+        })));
+    }
+
     let combined = texts
         .iter()
         .map(|b| b.text.as_str())
         .collect::<Vec<_>>()
         .join("\r");
 
-    let id = *shape_id;
-    *shape_id += 1;
     let mut node = build_shape_node_styled(id, first_type, &combined, xfrm, &style_runs);
     if has_visible_fill && let Some(c) = visual.fill_color {
         node.fill = Some(PptxFill::Solid(ColorSpec::srgb(c)));
@@ -656,7 +697,7 @@ fn parse_sp_container(
             ..PptxLine::default()
         });
     }
-    Some(node)
+    Some(SlideElement::Shape(Box::new(node)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -779,6 +820,12 @@ fn parse_escher_fopt(payload: &[u8], prop_count: usize, visual: &mut EscherVisua
             payload[off + 5],
         ]);
         match pid {
+            0x0104 => {
+                // pib (1-based index into OfficeArtBStoreContainer)
+                if val > 0 {
+                    visual.pib = Some(val);
+                }
+            }
             0x0181 => {
                 visual.fill_color = decode_escher_color(val);
             }
@@ -1132,6 +1179,175 @@ fn build_shape_node_styled(
     }
 }
 
+fn extract_ppt_pictures(
+    doc_stream: &[u8],
+    pictures_stream: &[u8],
+    pib_to_media: &mut HashMap<u32, String>,
+    media: &mut HashMap<String, Vec<u8>>,
+) {
+    let mut delays: Vec<Option<usize>> = Vec::new();
+    collect_bstore_delays(doc_stream, &mut delays, 0);
+
+    if !delays.is_empty() {
+        for (idx, delay_opt) in delays.into_iter().enumerate() {
+            let pib = (idx as u32) + 1;
+            if let Some(off) = delay_opt
+                && let Some((ext, bytes)) = decode_escher_blip_at(pictures_stream, off)
+            {
+                let key = format!("ppt/media/legacy_pic_{pib}.{ext}");
+                media.insert(key.clone(), bytes);
+                pib_to_media.insert(pib, key);
+            }
+        }
+        return;
+    }
+
+    // Fallback when BStoreContainer is absent: scan sequential OfficeArtBlip records in Pictures stream
+    let mut pos = 0usize;
+    let mut pib = 1u32;
+    while pos + 8 <= pictures_stream.len() && pib <= 1024 {
+        let Some((hdr, _, next_pos)) = read_record_header(pictures_stream, pos) else {
+            break;
+        };
+        if let Some((ext, bytes)) = decode_escher_blip_at(pictures_stream, pos) {
+            let key = format!("ppt/media/legacy_pic_{pib}.{ext}");
+            media.insert(key.clone(), bytes);
+            pib_to_media.insert(pib, key);
+            pib += 1;
+        }
+        if next_pos <= pos || hdr.rec_len > pictures_stream.len() {
+            break;
+        }
+        pos = next_pos;
+    }
+}
+
+fn collect_bstore_delays(data: &[u8], delays: &mut Vec<Option<usize>>, depth: usize) {
+    if depth > MAX_CONTAINER_DEPTH {
+        return;
+    }
+    let mut pos = 0usize;
+    while let Some((hdr, payload, next_pos)) = read_record_header(data, pos) {
+        pos = next_pos;
+        match hdr.rec_type {
+            ESCHER_BSTORE_CONTAINER => {
+                let mut bp = 0usize;
+                while let Some((bhdr, bpay, bnext)) = read_record_header(payload, bp) {
+                    bp = bnext;
+                    if bhdr.rec_type == ESCHER_FBSE && bpay.len() >= 36 {
+                        let fo_delay = u32::from_le_bytes([bpay[28], bpay[29], bpay[30], bpay[31]]);
+                        let c_ref = u32::from_le_bytes([bpay[24], bpay[25], bpay[26], bpay[27]]);
+                        if c_ref > 0 && fo_delay != u32::MAX {
+                            delays.push(Some(fo_delay as usize));
+                        } else {
+                            delays.push(None);
+                        }
+                    }
+                }
+            }
+            _ => {
+                if hdr.rec_ver == 0x0F && hdr.rec_len > 0 {
+                    collect_bstore_delays(payload, delays, depth + 1);
+                }
+            }
+        }
+    }
+}
+
+fn decode_escher_blip_at(pictures_stream: &[u8], off: usize) -> Option<(&'static str, Vec<u8>)> {
+    let (hdr, payload, _) = read_record_header(pictures_stream, off)?;
+    let inst = hdr.rec_instance;
+
+    // MS-ODRAW §2.2.23 OfficeArtBlip record types
+    match hdr.rec_type {
+        // Bitmap BLIPs: 16B UID (+ 16B optional UID2) + 1B tag (0xFF) + raw image bytes
+        0xF01D | 0xF02A => {
+            // JPEG (RGB / CMYK)
+            let has_uid2 = inst == 0x46B || inst == 0x6E3;
+            let skip = if has_uid2 { 33 } else { 17 };
+            let raw = payload.get(skip..)?;
+            if raw.len() >= 4 {
+                Some(("jpg", raw.to_vec()))
+            } else {
+                None
+            }
+        }
+        0xF01E => {
+            // PNG
+            let has_uid2 = inst == 0x6E1;
+            let skip = if has_uid2 { 33 } else { 17 };
+            let raw = payload.get(skip..)?;
+            if raw.len() >= 8 {
+                Some(("png", raw.to_vec()))
+            } else {
+                None
+            }
+        }
+        0xF01F => {
+            // DIB (BITMAPINFOHEADER + bits -> prepend 14-byte BM file header)
+            let has_uid2 = inst == 0x7A9;
+            let skip = if has_uid2 { 33 } else { 17 };
+            let dib = payload.get(skip..)?;
+            if dib.len() < 40 {
+                return None;
+            }
+            let hdr_size = u32::from_le_bytes([dib[0], dib[1], dib[2], dib[3]]) as usize;
+            let bit_count = u16::from_le_bytes([dib[14], dib[15]]);
+            let clr_used = u32::from_le_bytes([dib[32], dib[33], dib[34], dib[35]]) as usize;
+            let palette_entries = if clr_used > 0 {
+                clr_used
+            } else if bit_count <= 8 {
+                1usize << bit_count
+            } else {
+                0
+            };
+            let off_bits = 14usize
+                .checked_add(hdr_size)?
+                .checked_add(palette_entries.saturating_mul(4))?;
+            let total_size = 14usize.checked_add(dib.len())?;
+            let mut bmp = Vec::with_capacity(total_size);
+            bmp.extend_from_slice(b"BM");
+            bmp.extend_from_slice(&(u32::try_from(total_size).ok()?).to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&(u32::try_from(off_bits).ok()?).to_le_bytes());
+            bmp.extend_from_slice(dib);
+            Some(("bmp", bmp))
+        }
+        0xF029 => {
+            // TIFF
+            let has_uid2 = inst == 0x6E5;
+            let skip = if has_uid2 { 33 } else { 17 };
+            let raw = payload.get(skip..)?;
+            if raw.len() >= 8 {
+                Some(("tif", raw.to_vec()))
+            } else {
+                None
+            }
+        }
+        0xF01A | 0xF01B => {
+            // Metafile BLIPs: EMF (0xF01A) / WMF (0xF01B)
+            // Layout: 16B UID (+ 16B optional UID2) + 34B MetafileHeader (compression byte at +32) + data
+            let has_uid2 = (hdr.rec_type == 0xF01A && inst == 0x3D5)
+                || (hdr.rec_type == 0xF01B && inst == 0x217);
+            let uid_len = if has_uid2 { 32 } else { 16 };
+            let meta_hdr = payload.get(uid_len..uid_len + 34)?;
+            let compression = meta_hdr[32];
+            let body = payload.get(uid_len + 34..)?;
+            let ext = if hdr.rec_type == 0xF01A { "emf" } else { "wmf" };
+            if compression == 0x00 {
+                let dec = ZlibDecoder::new(body);
+                let mut out = Vec::new();
+                // Cap decompressed metafile to 32 MiB to prevent zip-bomb OOM
+                dec.take(32 * 1024 * 1024).read_to_end(&mut out).ok()?;
+                (!out.is_empty()).then_some((ext, out))
+            } else {
+                (!body.is_empty()).then_some((ext, body.to_vec()))
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Convert PowerPoint master units (576 units/inch = 8 units/pt) into EMU (914400 EMU/inch).
 #[inline]
 fn master_units_to_emu(mu: i32) -> i64 {
@@ -1297,6 +1513,65 @@ pub(crate) mod tests {
                 assert_eq!(tb.paragraphs[0].runs[0].text, "Second Slide Title");
             }
             _ => panic!("expected shape"),
+        }
+    }
+
+    #[test]
+    fn parse_legacy_ppt_pictures_stream_and_pib_picture_node() {
+        // Build a synthetic Pictures stream containing a 1-UID PNG OfficeArtBlip (0xF01E, inst 0x6E0)
+        let mut png_bytes = vec![0u8; 24];
+        png_bytes[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        png_bytes[8..12].copy_from_slice(&13u32.to_be_bytes());
+        png_bytes[12..16].copy_from_slice(b"IHDR");
+        png_bytes[16..20].copy_from_slice(&16u32.to_be_bytes());
+        png_bytes[20..24].copy_from_slice(&16u32.to_be_bytes());
+
+        let mut blip_payload = vec![0u8; 17];
+        blip_payload[16] = 0xFF;
+        blip_payload.extend_from_slice(&png_bytes);
+        let pictures_stream = make_record(0, 0x6E0, 0xF01E, &blip_payload);
+
+        // OfficeArtFBSE (0xF007): 36-byte header with cRef=1 at [24..28] and foDelay=0 at [28..32]
+        let mut fbse_pay = vec![0u8; 36];
+        fbse_pay[0] = 6; // msoblipPNG
+        fbse_pay[24..28].copy_from_slice(&1u32.to_le_bytes());
+        fbse_pay[28..32].copy_from_slice(&0u32.to_le_bytes());
+        let fbse = make_record(2, 6, ESCHER_FBSE, &fbse_pay);
+        let bstore = make_record(0x0F, 1, ESCHER_BSTORE_CONTAINER, &fbse);
+
+        // Slide SpContainer with ClientAnchor + FOPT pib=1 (0x0104)
+        let mut anchor = Vec::new();
+        for v in [100i16, 120, 600, 900] {
+            anchor.extend_from_slice(&v.to_le_bytes());
+        }
+        let client_anchor = make_record(0, 0, ESCHER_CLIENT_ANCHOR, &anchor);
+        let mut opt_pay = Vec::new();
+        opt_pay.extend_from_slice(&0x0104u16.to_le_bytes());
+        opt_pay.extend_from_slice(&1u32.to_le_bytes());
+        let fopt = make_record(3, 1, ESCHER_OPT, &opt_pay);
+        let mut sp_pay = Vec::new();
+        sp_pay.extend_from_slice(&client_anchor);
+        sp_pay.extend_from_slice(&fopt);
+        let sp = make_record(0x0F, 0, ESCHER_SP_CONTAINER, &sp_pay);
+        let slide = make_record(0x0F, 0, RT_SLIDE_CONTAINER, &sp);
+
+        let mut doc_stream = Vec::new();
+        doc_stream.extend_from_slice(&bstore);
+        doc_stream.extend_from_slice(&slide);
+
+        let cfbf = build_cfbf_v3(&[
+            ("PowerPoint Document", &doc_stream),
+            ("Pictures", &pictures_stream),
+        ]);
+        let pres = parse_ppt_bytes(&cfbf).expect("parse legacy ppt with picture");
+        assert_eq!(pres.slides.len(), 1);
+        assert_eq!(pres.media.len(), 1);
+        match &pres.slides[0].elements[0] {
+            SlideElement::Picture(pic) => {
+                assert_eq!(pic.media_key, "ppt/media/legacy_pic_1.png");
+                assert_eq!(pres.media.get(&pic.media_key).unwrap(), &png_bytes);
+            }
+            other => panic!("expected Picture element, got {other:?}"),
         }
     }
 }
