@@ -193,8 +193,14 @@ impl LoadedFont {
     }
 
     pub fn glyph_advance_pt(&self, ch: char, size_pt: f64) -> (u16, f64) {
+        let u = ch as u32;
         let fallback_adv = if is_cjk_char(ch) {
             size_pt
+        } else if matches!(u, 0x2190..=0x27FF) {
+            // Arrows, Mathematical Operators (∀, ∈, ⊆, ≤, ≥, ≠), Technical & Geometric symbols
+            // typically occupy ~0.85 em rather than narrow Latin 0.50 em; prevents overlap when
+            // a symbol glyph is missing from the loaded fallback font set.
+            size_pt * 0.85
         } else {
             size_pt * 0.5
         };
@@ -218,6 +224,39 @@ impl LoadedFont {
         size_pt: f64,
     ) -> (u16, f64) {
         let (gid, adv) = self.glyph_advance_pt(ch, size_pt);
+        let req = requested_family.trim().to_ascii_lowercase();
+        let res = self.family.trim().to_ascii_lowercase();
+        let same_group = matches!(
+            (
+                metric_equivalence_group(&req),
+                metric_equivalence_group(&res)
+            ),
+            (Some(a), Some(b)) if a == b
+        );
+        if !req.is_empty() && req != res && !same_group {
+            // Preserve authentic East Asian ASCII space advance when CJK fonts fall back
+            // to narrow Latin fonts (e.g. SimSun/KaiTi/SimHei use exact 0.50 em half-width space).
+            if ch == ' ' {
+                if is_halfwidth_space_cjk_family(&req) {
+                    return (gid, size_pt * 0.50);
+                }
+                if is_cjk_family_name(&req) {
+                    return (gid, adv.max(size_pt * 0.333));
+                }
+            }
+            // Proportional Japanese/CJK kana advance compensation when falling back to fixed
+            // 1.00 em square-grid CJK fallback faces (e.g. Droid Sans Fallback in WASM sandbox).
+            if matches!(ch as u32, 0x3040..=0x30FF) && res.contains("droid sans fallback") {
+                let kana_scale = if is_proportional_jp_family(&req) {
+                    0.86
+                } else if is_cjk_family_name(&req) {
+                    0.90
+                } else {
+                    1.0
+                };
+                return (gid, adv * kana_scale);
+            }
+        }
         let scale = metric_width_scale(requested_family, &self.family, is_cjk_char(ch));
         (gid, adv * scale)
     }
@@ -518,6 +557,52 @@ pub fn is_cjk_family_name(name: &str) -> bool {
         "ゴシック",
         "明朝",
         "メイリオ",
+        "droid sans fallback",
+    ]
+    .iter()
+    .any(|k| low.contains(k))
+}
+
+fn is_halfwidth_space_cjk_family(low: &str) -> bool {
+    [
+        "simsun",
+        "nsimsun",
+        "宋体",
+        "新宋体",
+        "simhei",
+        "黑体",
+        "kaiti",
+        "stkaiti",
+        "楷体",
+        "fangsong",
+        "stfangsong",
+        "仿宋",
+        "ms gothic",
+        "ｍｓ ゴシック",
+        "ms mincho",
+        "ｍｓ 明朝",
+        "ipagothic",
+        "ipamincho",
+    ]
+    .iter()
+    .any(|k| low.contains(k))
+}
+
+fn is_proportional_jp_family(low: &str) -> bool {
+    [
+        "ms pgothic",
+        "ｍｓ ｐゴシック",
+        "ms pmincho",
+        "ｍｓ ｐ明朝",
+        "meiryo",
+        "メイリオ",
+        "yu gothic",
+        "游ゴシック",
+        "yu mincho",
+        "游明朝",
+        "hiragino",
+        "ipapgothic",
+        "ipapmincho",
     ]
     .iter()
     .any(|k| low.contains(k))
@@ -1724,5 +1809,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn cjk_space_math_fallback_and_kana_compensation() {
+        assert!(is_cjk_family_name("Droid Sans Fallback"));
+
+        let mut empty_fm = FontManager::new_empty();
+        let synthetic = empty_fm.resolve("DejaVu Sans", false, false, false);
+        // Missing mathematical symbols (∈, ⊆, ∀) must reserve ~0.85 em to avoid overlapping next glyphs
+        let (_, elem_adv) = synthetic.glyph_advance_pt('∈', 20.0);
+        let (_, subset_adv) = synthetic.glyph_advance_pt('⊆', 20.0);
+        assert!((elem_adv - 17.0).abs() < 1e-6);
+        assert!((subset_adv - 17.0).abs() < 1e-6);
+
+        // Half-width CJK families (SimSun, KaiTi) keep exact 0.50 em ASCII space even on Latin fallback
+        let (_, simsun_sp) = synthetic.compensated_advance_pt("SimSun", ' ', 24.0);
+        let (_, kaiti_sp) = synthetic.compensated_advance_pt("楷体", ' ', 24.0);
+        assert!((simsun_sp - 12.0).abs() < 1e-6);
+        assert!((kaiti_sp - 12.0).abs() < 1e-6);
+
+        // Proportional CJK families (Microsoft YaHei) keep at least 0.333 em space
+        let (_, yahei_sp) = synthetic.compensated_advance_pt("Microsoft YaHei", ' ', 24.0);
+        assert!(yahei_sp >= 24.0 * 0.333 - 1e-6);
+
+        // Proportional Japanese kana falling back to Droid Sans Fallback scales to ~0.86 em
+        let mut droid_face = (*synthetic).clone();
+        droid_face.family = "Droid Sans Fallback".to_string();
+        droid_face.is_cjk_family = true;
+        let (_, kana_adv) = droid_face.compensated_advance_pt("MS PGothic", 'て', 30.0);
+        assert!((kana_adv - 30.0 * 0.86).abs() < 1e-6);
     }
 }

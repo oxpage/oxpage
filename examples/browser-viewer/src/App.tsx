@@ -200,7 +200,7 @@ export function App() {
 
         const preload = (async () => {
           const specs: Array<{ url: string; cssFamily: string }> = [
-            { url: assetUrl("oxpage-assets/fonts/UbuntuSans.ttf"), cssFamily: "OxPage Sans" },
+            { url: assetUrl("oxpage-assets/fonts/DejaVuSans.ttf"), cssFamily: "OxPage Sans" },
             { url: assetUrl("oxpage-assets/fonts/DroidSansFallbackFull.ttf"), cssFamily: "OxPage CJK" },
           ];
           const fetched = await Promise.all(
