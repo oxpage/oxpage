@@ -196,9 +196,9 @@ export function EnterpriseView({ lang, onOpenPlayground }: EnterpriseViewProps) 
 
   return (
     <section className="pb-10">
-      <div className="mx-auto max-w-[1160px] px-6">
+      <div className="mx-auto max-w-[1160px] px-4 sm:px-6">
         {/* 1. Compact Hero + 4 Inline KPIs */}
-        <div className="pt-7 pb-5">
+        <div className="pt-5 pb-5 sm:pt-7">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Badge className="gap-1.5 px-2.5 py-0.5 text-xs">
               <Building2 className="size-3.5" />
@@ -212,7 +212,7 @@ export function EnterpriseView({ lang, onOpenPlayground }: EnterpriseViewProps) 
 
           <div className="mt-3 flex flex-wrap items-end justify-between gap-4">
             <div className="max-w-[740px]">
-              <h1 className="text-[26px] font-bold tracking-tight text-foreground sm:text-[30px]">
+              <h1 className="text-[22px] leading-snug font-bold tracking-tight text-foreground sm:text-[30px]">
                 {t.title}
               </h1>
               <p className="mt-1.5 mb-0 text-[13.5px] leading-relaxed text-slate-600">

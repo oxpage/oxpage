@@ -53,6 +53,10 @@
   * {
     @apply border-border;
   }
+  html,
+  body {
+    overflow-x: clip;
+  }
   body {
     font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
       "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
@@ -69,8 +73,15 @@
 
 .stage-svg-host svg {
   display: block;
+  width: 100%;
   max-width: 100%;
   height: auto;
+}
+
+@media (min-width: 640px) {
+  .stage-svg-host svg {
+    width: auto;
+  }
 }
 
 .stage-svg-host svg text,

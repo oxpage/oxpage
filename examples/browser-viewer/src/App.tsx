@@ -619,6 +619,7 @@ export function App() {
               onExportPdf={() => void handleExportPdf()}
               onGoShowcase={() => navigate("showcase")}
               onGoFormatsDoc={() => navigate("docs", "formats")}
+              onGoFrameworksDoc={() => navigate("docs", "frameworks")}
               onGoEnterprise={() => navigate("enterprise")}
             />
           )}
@@ -652,12 +653,12 @@ export function App() {
         </main>
 
         {/* Minimal Univer-style Footer */}
-        <footer className="mt-12 border-t border-border bg-[#fafbfd] py-6 text-[12.5px] text-slate-500">
-          <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-3 px-6">
+        <footer className="mt-10 border-t border-border bg-[#fafbfd] py-6 text-[12.5px] text-slate-500 sm:mt-12">
+          <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-3 px-4 sm:px-6">
             <div>
               © 2026 <strong className="text-foreground">oxpage</strong> · {c.footerCopy}
             </div>
-            <div className="flex items-center gap-5">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:gap-5">
               <button type="button" onClick={() => navigate("playground")} className="cursor-pointer hover:text-foreground">
                 {c.playground}
               </button>

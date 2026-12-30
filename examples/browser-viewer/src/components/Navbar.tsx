@@ -24,14 +24,14 @@ export function Navbar({ activeView, lang, onSelectView, onChangeLang }: NavbarP
   ];
 
   return (
-    <header className="sticky top-0 z-40 h-[58px] border-b border-border bg-white/88 backdrop-blur-md">
-      <div className="mx-auto flex h-full max-w-[1280px] items-center justify-between gap-4 px-6">
+    <header className="sticky top-0 z-40 border-b border-border bg-white/92 backdrop-blur-md">
+      <div className="mx-auto flex h-[54px] max-w-[1280px] items-center justify-between gap-2 px-4 sm:px-6 md:h-[58px] md:gap-4">
         <button
           type="button"
           onClick={() => onSelectView("playground")}
-          className="inline-flex shrink-0 cursor-pointer items-center gap-2.5 text-left"
+          className="inline-flex shrink-0 cursor-pointer items-center gap-2 text-left sm:gap-2.5"
         >
-          <svg width="28" height="28" viewBox="0 0 128 128" fill="none" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 128 128" fill="none" aria-hidden="true" className="sm:size-7">
             <defs>
               <linearGradient id="nav-ox-mid" x1="24" y1="22" x2="104" y2="106" gradientUnits="userSpaceOnUse">
                 <stop offset="0%" stopColor="#3B82F6" />
@@ -52,18 +52,19 @@ export function Navbar({ activeView, lang, onSelectView, onChangeLang }: NavbarP
             <circle cx="68" cy="61" r="8.5" fill="#FFFFFF" />
             <circle cx="68" cy="61" r="3.5" fill="#274FEE" />
           </svg>
-          <span className="text-[16px] font-bold tracking-tight text-foreground">oxpage</span>
-          <Badge className="hidden sm:inline-flex">{c.brandTag}</Badge>
+          <span className="text-[15.5px] font-bold tracking-tight text-foreground sm:text-[16px]">oxpage</span>
+          <Badge className="hidden lg:inline-flex">{c.brandTag}</Badge>
         </button>
 
-        <nav className="inline-flex items-center gap-1" aria-label="Primary navigation">
+        {/* Desktop Primary Navigation */}
+        <nav className="hidden items-center gap-1 md:inline-flex" aria-label="Primary navigation">
           {navItems.map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => onSelectView(item.id)}
               className={cn(
-                "h-[34px] cursor-pointer rounded-full px-3.5 text-[13.5px] font-medium transition-colors",
+                "h-[34px] shrink-0 cursor-pointer whitespace-nowrap rounded-full px-3.5 text-[13.5px] font-medium transition-colors",
                 activeView === item.id
                   ? "bg-[#eef2f8] font-semibold text-foreground"
                   : "text-slate-600 hover:bg-secondary hover:text-foreground",
@@ -74,19 +75,19 @@ export function Navbar({ activeView, lang, onSelectView, onChangeLang }: NavbarP
           ))}
         </nav>
 
-        <div className="inline-flex shrink-0 items-center gap-2.5">
+        <div className="inline-flex shrink-0 items-center gap-1.5 sm:gap-2.5">
           <Tabs value={lang} onValueChange={(v) => onChangeLang(v as Lang)}>
             <TabsList className="h-8">
-              <TabsTrigger value="en" className="h-6.5 px-2.5 text-xs">
+              <TabsTrigger value="en" className="h-6.5 px-2 text-xs sm:px-2.5">
                 EN
               </TabsTrigger>
-              <TabsTrigger value="zh" className="h-6.5 px-2.5 text-xs">
+              <TabsTrigger value="zh" className="h-6.5 px-2 text-xs sm:px-2.5">
                 中文
               </TabsTrigger>
             </TabsList>
           </Tabs>
 
-          <Button variant="dark" size="pill" asChild>
+          <Button variant="dark" size="pill" className="h-8 px-2.5 text-xs sm:h-auto sm:px-3.5 sm:text-[13px]" asChild>
             <a href="https://github.com/oxpage/oxpage" target="_blank" rel="noreferrer">
               <span>GitHub</span>
               <ArrowUpRight className="size-3.5" />
@@ -94,6 +95,28 @@ export function Navbar({ activeView, lang, onSelectView, onChangeLang }: NavbarP
           </Button>
         </div>
       </div>
+
+      {/* Mobile Secondary Navigation Bar */}
+      <nav
+        className="flex items-center gap-1 overflow-x-auto border-t border-border/70 px-3 py-1.5 md:hidden"
+        aria-label="Mobile navigation"
+      >
+        {navItems.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => onSelectView(item.id)}
+            className={cn(
+              "h-8 shrink-0 flex-1 cursor-pointer whitespace-nowrap rounded-full px-3 text-center text-[12.5px] font-medium transition-colors",
+              activeView === item.id
+                ? "bg-[#eef2f8] font-semibold text-foreground"
+                : "text-slate-600 hover:bg-secondary hover:text-foreground",
+            )}
+          >
+            {item.label}
+          </button>
+        ))}
+      </nav>
     </header>
   );
 }

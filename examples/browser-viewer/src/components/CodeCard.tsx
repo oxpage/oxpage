@@ -47,13 +47,18 @@ interface CodeCardProps {
   tabs: CodeTab[];
   lang: Lang;
   className?: string;
+  /** Full-bleed IDE workbench mode filling parent width & height (used in Playground). */
+  fill?: boolean;
+  /** Optional secondary action rendered next to the Copy button in the header bar. */
+  headerAction?: React.ReactNode;
 }
 
-export function CodeCard({ tabs, lang, className }: CodeCardProps) {
+export function CodeCard({ tabs, lang, className, fill = false, headerAction }: CodeCardProps) {
   const [active, setActive] = useState(0);
   const [copied, setCopied] = useState(false);
   const copy = UI_COPY[lang];
   const current = tabs[active] ?? tabs[0];
+  const lines = highlightCode(current.code).split("\n");
 
   const handleCopy = async () => {
     try {
@@ -68,11 +73,14 @@ export function CodeCard({ tabs, lang, className }: CodeCardProps) {
   return (
     <div
       className={cn(
-        "overflow-hidden rounded-2xl border border-[#27303f] bg-[#0d1117] shadow-lg shadow-slate-950/20",
+        "flex flex-col overflow-hidden bg-[#0d1117]",
+        fill
+          ? "h-full w-full rounded-none border-0"
+          : "rounded-2xl border border-[#27303f] shadow-lg shadow-slate-950/20",
         className,
       )}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-[#27303f] bg-[#161b22] px-3.5 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#27303f] bg-[#161b22] px-3 py-2 sm:px-4">
         <div className="flex flex-wrap items-center gap-1">
           {tabs.map((tab, idx) => (
             <button
@@ -80,26 +88,48 @@ export function CodeCard({ tabs, lang, className }: CodeCardProps) {
               type="button"
               onClick={() => setActive(idx)}
               className={cn(
-                "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-                idx === active ? "bg-white/12 text-white" : "text-slate-400 hover:text-slate-200",
+                "shrink-0 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                idx === active ? "bg-white/14 text-white" : "text-slate-400 hover:text-slate-200",
               )}
             >
               {tab.label}
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          onClick={() => void handleCopy()}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-white/14 bg-white/5 px-2.5 py-1 text-[11.5px] font-medium text-slate-200 transition-colors hover:bg-white/12"
-        >
-          {copied ? <Check className="size-3 text-emerald-400" /> : <Copy className="size-3" />}
-          <span>{copied ? copy.copied : copy.copy}</span>
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          {headerAction}
+          <button
+            type="button"
+            onClick={() => void handleCopy()}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-white/14 bg-white/5 px-2.5 py-1 text-[11.5px] font-medium text-slate-200 transition-colors hover:bg-white/12"
+          >
+            {copied ? <Check className="size-3 text-emerald-400" /> : <Copy className="size-3" />}
+            <span>{copied ? copy.copied : copy.copy}</span>
+          </button>
+        </div>
       </div>
-      <pre className="m-0 overflow-x-auto px-5 py-4 font-mono text-[12.5px] leading-7 text-slate-200">
-        <code dangerouslySetInnerHTML={{ __html: highlightCode(current.code) }} />
-      </pre>
+
+      <div className={cn("overflow-auto bg-[#0d1117]", fill ? "min-h-0 flex-1" : "")}>
+        <div className="flex min-w-max py-4 font-mono text-[12.5px] leading-7">
+          {fill && (
+            <div
+              aria-hidden="true"
+              className="sticky left-0 shrink-0 select-none border-r border-white/8 bg-[#0d1117] px-3.5 text-right text-[11.5px] tabular-nums text-slate-600 sm:px-4"
+            >
+              {lines.map((_, idx) => (
+                <div key={idx}>{idx + 1}</div>
+              ))}
+            </div>
+          )}
+          <pre className={cn("m-0 flex-1 text-slate-200", fill ? "px-4 sm:px-6" : "px-4 sm:px-5")}>
+            <code>
+              {lines.map((html, idx) => (
+                <div key={idx} dangerouslySetInnerHTML={{ __html: html }} />
+              ))}
+            </code>
+          </pre>
+        </div>
+      </div>
     </div>
   );
 }

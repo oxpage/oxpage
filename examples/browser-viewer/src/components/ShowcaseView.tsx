@@ -39,13 +39,13 @@ export function ShowcaseView({ lang, onOpenSample }: ShowcaseViewProps) {
   return (
     <section>
       {/* Univer-style Folio Grid Hero */}
-      <div className="folio-grid border-b border-border py-12 text-center">
-        <div className="mx-auto max-w-[1280px] px-6">
+      <div className="folio-grid border-b border-border py-8 text-center sm:py-12">
+        <div className="mx-auto max-w-[1280px] px-4 sm:px-6">
           <Badge variant="outline" className="px-3.5 py-1 text-xs font-medium text-slate-600">
             {c.scBadge}
           </Badge>
-          <h1 className="mt-4 text-[36px] font-bold tracking-tight text-foreground">{c.scTitle}</h1>
-          <p className="mx-auto mt-3 max-w-[640px] text-[14.5px] leading-7 text-slate-500">{c.scSub}</p>
+          <h1 className="mt-3 text-[26px] leading-tight font-bold tracking-tight text-foreground sm:mt-4 sm:text-[36px]">{c.scTitle}</h1>
+          <p className="mx-auto mt-2.5 max-w-[640px] text-[13.5px] leading-6 text-slate-500 sm:mt-3 sm:text-[14.5px] sm:leading-7">{c.scSub}</p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs">
             {[".docx", ".pptx", ".xlsx / .xlsm", ".csv / .tsv", ".wps / .et / .dps", ".doc / .xls / .ppt"].map(
               (f) => (
@@ -62,12 +62,12 @@ export function ShowcaseView({ lang, onOpenSample }: ShowcaseViewProps) {
         </div>
       </div>
 
-      <div className="mx-auto max-w-[1280px] px-6 pt-8">
+      <div className="mx-auto max-w-[1280px] px-4 pt-6 sm:px-6 sm:pt-8">
         <div className="relative border border-border bg-white">
-          <span className="pointer-events-none absolute -top-[9px] -left-[6px] select-none font-mono text-sm leading-none text-slate-300">+</span>
-          <span className="pointer-events-none absolute -top-[9px] -right-[6px] select-none font-mono text-sm leading-none text-slate-300">+</span>
-          <span className="pointer-events-none absolute -bottom-[8px] -left-[6px] select-none font-mono text-sm leading-none text-slate-300">+</span>
-          <span className="pointer-events-none absolute -bottom-[8px] -right-[6px] select-none font-mono text-sm leading-none text-slate-300">+</span>
+          <span className="pointer-events-none hidden select-none font-mono text-sm leading-none text-slate-300 sm:block sm:absolute sm:-top-[9px] sm:-left-[6px]">+</span>
+          <span className="pointer-events-none hidden select-none font-mono text-sm leading-none text-slate-300 sm:block sm:absolute sm:-top-[9px] sm:-right-[6px]">+</span>
+          <span className="pointer-events-none hidden select-none font-mono text-sm leading-none text-slate-300 sm:block sm:absolute sm:-bottom-[8px] sm:-left-[6px]">+</span>
+          <span className="pointer-events-none hidden select-none font-mono text-sm leading-none text-slate-300 sm:block sm:absolute sm:-bottom-[8px] sm:-right-[6px]">+</span>
 
           <div className="grid grid-cols-1 md:grid-cols-[236px_minmax(0,1fr)]">
             {/* Left Category Rail (Format Filter Only; Language Automatically Follows EN / 中文) */}
@@ -101,7 +101,7 @@ export function ShowcaseView({ lang, onOpenSample }: ShowcaseViewProps) {
                   <article
                     key={item.id}
                     className={cn(
-                      "group flex flex-col border-b border-border bg-white p-6 transition-colors hover:bg-[#fafbfd]",
+                      "group flex flex-col border-b border-border bg-white p-4 transition-colors hover:bg-[#fafbfd] sm:p-6",
                       idx % 2 === 0 && "md:border-r",
                     )}
                   >

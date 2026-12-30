@@ -89,6 +89,7 @@ export interface PlaygroundViewProps {
   onExportPdf: () => void;
   onGoShowcase: () => void;
   onGoFormatsDoc: () => void;
+  onGoFrameworksDoc: () => void;
   onGoEnterprise: () => void;
 }
 
@@ -134,6 +135,7 @@ export function PlaygroundView({
   onExportPdf,
   onGoShowcase,
   onGoFormatsDoc,
+  onGoFrameworksDoc,
   onGoEnterprise,
 }: PlaygroundViewProps) {
   const c = UI_COPY[lang];
@@ -165,29 +167,31 @@ export function PlaygroundView({
 
   return (
     <section className="pb-6">
-      <div className="mx-auto max-w-[1280px] px-6">
+      <div className="mx-auto max-w-[1280px] px-3.5 sm:px-6">
         {/* Univer-style Breadcrumb & Action Header */}
-        <div className="pt-5 pb-4">
-          <div className="flex items-center gap-1.5 text-xs text-slate-400">
+        <div className="pt-4 pb-3.5 sm:pt-5 sm:pb-4">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
             <button
               type="button"
               onClick={onGoShowcase}
-              className="cursor-pointer text-slate-500 transition-colors hover:text-foreground"
+              className="shrink-0 cursor-pointer text-slate-500 transition-colors hover:text-foreground"
             >
               {c.showcase}
             </button>
             <span>›</span>
-            <span className="uppercase">{docKind || "PPTX"}</span>
+            <span className="shrink-0 uppercase">{docKind || "PPTX"}</span>
             <span>›</span>
-            <span className="font-medium text-foreground">{activeFilename || "oxpage-launch-deck-zh.pptx"}</span>
+            <span className="min-w-0 truncate font-medium text-foreground">
+              {activeFilename || "oxpage-launch-deck-zh.pptx"}
+            </span>
           </div>
 
-          <div className="mt-2.5 flex flex-wrap items-end justify-between gap-4">
-            <div className="min-w-0 flex-1 basis-[420px]">
-              <h1 className="m-0 text-[26px] font-bold tracking-tight text-foreground">
+          <div className="mt-2 flex flex-wrap items-end justify-between gap-3 sm:mt-2.5 sm:gap-4">
+            <div className="min-w-0 flex-1 basis-full sm:basis-[420px]">
+              <h1 className="m-0 text-[20px] leading-snug font-bold tracking-tight text-foreground sm:text-[26px]">
                 {activeEntry ? activeEntry[lang].title : activeFilename || c.playground}
               </h1>
-              <p className="mt-1.5 text-[13.5px] leading-relaxed text-slate-500">
+              <p className="mt-1 text-[13px] leading-relaxed text-slate-500 sm:mt-1.5 sm:text-[13.5px]">
                 {activeEntry ? activeEntry[lang].desc : c.localDesc}
               </p>
             </div>
@@ -271,13 +275,13 @@ export function PlaygroundView({
             isFullscreen && "flex h-screen flex-col border-0",
           )}
         >
-          <span className="pointer-events-none absolute -top-[9px] -left-[6px] select-none font-mono text-sm leading-none text-slate-300">+</span>
-          <span className="pointer-events-none absolute -top-[9px] -right-[6px] select-none font-mono text-sm leading-none text-slate-300">+</span>
-          <span className="pointer-events-none absolute -bottom-[8px] -left-[6px] select-none font-mono text-sm leading-none text-slate-300">+</span>
-          <span className="pointer-events-none absolute -bottom-[8px] -right-[6px] select-none font-mono text-sm leading-none text-slate-300">+</span>
+          <span className="pointer-events-none hidden select-none font-mono text-sm leading-none text-slate-300 sm:block sm:absolute sm:-top-[9px] sm:-left-[6px]">+</span>
+          <span className="pointer-events-none hidden select-none font-mono text-sm leading-none text-slate-300 sm:block sm:absolute sm:-top-[9px] sm:-right-[6px]">+</span>
+          <span className="pointer-events-none hidden select-none font-mono text-sm leading-none text-slate-300 sm:block sm:absolute sm:-bottom-[8px] sm:-left-[6px]">+</span>
+          <span className="pointer-events-none hidden select-none font-mono text-sm leading-none text-slate-300 sm:block sm:absolute sm:-bottom-[8px] sm:-right-[6px]">+</span>
 
           {/* Inner Univer Tab & Tool Bar */}
-          <div className="flex min-h-[48px] flex-wrap items-center justify-between gap-2.5 border-b border-border bg-[#fafbfd]/90 px-4">
+          <div className="flex min-h-[44px] flex-wrap items-center justify-between gap-2 border-b border-border bg-[#fafbfd]/90 px-3 sm:min-h-[48px] sm:gap-2.5 sm:px-4">
             <div className="flex items-center gap-1" role="tablist">
               <button
                 type="button"
@@ -376,11 +380,11 @@ export function PlaygroundView({
                     </TooltipContent>
                   </Tooltip>
 
-                  {/* Anchored First-Visit Coachmark Popover pointing directly at the button */}
-                  {showCoachmark && (
+                  {/* Anchored First-Visit Coachmark Popover pointing directly at the button (desktop preview only) */}
+                  {showCoachmark && activeTab === "preview" && (
                     <div
                       role="status"
-                      className="absolute right-0 top-full z-30 mt-3 w-[310px] rounded-xl border border-primary/25 bg-slate-900 p-3.5 text-left text-white shadow-xl shadow-slate-900/25"
+                      className="absolute right-0 top-full z-30 mt-3 hidden w-[310px] rounded-xl border border-primary/25 bg-slate-900 p-3.5 text-left text-white shadow-xl shadow-slate-900/25 md:block"
                     >
                       <span className="pointer-events-none absolute -top-1.5 right-6 size-3 rotate-45 border-t border-l border-primary/25 bg-slate-900" />
                       <div className="flex items-start justify-between gap-2">
@@ -586,7 +590,7 @@ export function PlaygroundView({
                 "relative flex bg-[#f4f6fa]",
                 isFullscreen
                   ? "min-h-0 flex-1"
-                  : "h-[clamp(620px,calc(100vh-215px),880px)] min-h-[580px]",
+                  : "h-[clamp(360px,58vh,540px)] min-h-[340px] md:h-[clamp(620px,calc(100vh-215px),880px)] md:min-h-[580px]",
               )}
             >
               {showThumbRail && (
@@ -607,7 +611,7 @@ export function PlaygroundView({
                 </ScrollArea>
               )}
 
-              <div className="relative flex min-w-0 flex-1 flex-col items-center overflow-auto px-7 pt-7 pb-24">
+              <div className="relative flex min-w-0 flex-1 flex-col items-center overflow-auto px-3 pt-3 pb-16 sm:px-7 sm:pt-7 sm:pb-24">
                 {loadingMessage || errorMessage ? (
                   <div
                     className={cn(
@@ -619,7 +623,7 @@ export function PlaygroundView({
                   </div>
                 ) : (
                   <div
-                    className="stage-svg-host shrink-0 max-w-full origin-top rounded-lg border border-slate-900/8 bg-white shadow-xl shadow-slate-900/10"
+                    className="stage-svg-host w-full max-w-full shrink-0 origin-top rounded-lg border border-slate-900/8 bg-white shadow-xl shadow-slate-900/10 sm:w-auto"
                     style={{ transform: `scale(${zoom})` }}
                     dangerouslySetInnerHTML={{ __html: svgHtml }}
                   />
@@ -678,11 +682,28 @@ export function PlaygroundView({
               )}
             </div>
           ) : (
-            <div className="min-h-[580px] bg-[#fafbfd] p-7">
+            <div
+              className={cn(
+                "flex bg-[#0d1117]",
+                isFullscreen
+                  ? "min-h-0 flex-1"
+                  : "h-[clamp(400px,62vh,560px)] min-h-[380px] md:h-[clamp(620px,calc(100vh-215px),880px)] md:min-h-[580px]",
+              )}
+            >
               <CodeCard
+                fill
                 tabs={getSnippetForFile(activeFilename || `oxpage-launch-deck-${lang}.pptx`, lang)}
                 lang={lang}
-                className="mx-auto max-w-[840px]"
+                headerAction={
+                  <button
+                    type="button"
+                    onClick={onGoFrameworksDoc}
+                    className="hidden cursor-pointer items-center gap-1 rounded-md border border-blue-400/25 bg-blue-500/12 px-2.5 py-1 text-[11.5px] font-medium text-blue-300 transition-colors hover:bg-blue-500/22 sm:inline-flex"
+                  >
+                    <span>{lang === "zh" ? "完整框架集成指南" : "Full Framework Guides"}</span>
+                    <ArrowUpRight className="size-3" />
+                  </button>
+                }
               />
             </div>
           )}
@@ -733,9 +754,9 @@ export function PlaygroundView({
         </div>
 
         {/* Concise Client-Side WASM vs. Enterprise / Offline Comparison Teaser Card */}
-        <div className="mt-4 rounded-xl border border-primary/20 bg-gradient-to-r from-[#f6f9ff] via-white to-[#f8fafc] px-5 py-4">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="min-w-0 flex-1 basis-[480px]">
+        <div className="mt-4 rounded-xl border border-primary/20 bg-gradient-to-r from-[#f6f9ff] via-white to-[#f8fafc] px-4 py-3.5 sm:px-5 sm:py-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+            <div className="min-w-0 flex-1 basis-full sm:basis-[480px]">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="default" className="gap-1 px-2.5 py-0.5 text-[11px]">
                   <Building2 className="size-3" />

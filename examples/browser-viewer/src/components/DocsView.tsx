@@ -21,16 +21,16 @@ export function DocsView({ lang, slug, onSelectDoc, onOpenPlayground }: DocsView
 
   return (
     <section>
-      <div className="mx-auto max-w-[1280px] px-6">
-        <div className="grid grid-cols-1 gap-10 py-8 md:grid-cols-[224px_minmax(0,1fr)] lg:grid-cols-[244px_minmax(0,1fr)_216px]">
+      <div className="mx-auto max-w-[1280px] px-4 sm:px-6">
+        <div className="grid grid-cols-1 gap-6 py-5 sm:gap-10 sm:py-8 md:grid-cols-[224px_minmax(0,1fr)] lg:grid-cols-[244px_minmax(0,1fr)_216px]">
           {/* Left Sticky Sidebar */}
           <aside className="border-b border-border pb-4 md:sticky md:top-[82px] md:self-start md:border-b-0 md:pb-0">
             {bundle.groups.map((group, gIdx) => (
-              <div key={group.id} className={gIdx > 0 ? "mt-5" : ""}>
-                <div className="mb-1.5 px-2.5 text-[11px] font-bold tracking-wider uppercase text-slate-400">
+              <div key={group.id} className={gIdx > 0 ? "mt-3.5 md:mt-5" : ""}>
+                <div className="mb-1.5 px-1 text-[11px] font-bold tracking-wider uppercase text-slate-400 md:px-2.5">
                   {group.label}
                 </div>
-                <div className="flex flex-col gap-0.5">
+                <div className="flex flex-wrap gap-1 md:flex-col md:gap-0.5">
                   {bundle.pages
                     .filter((p) => p.group === group.id)
                     .map((p) => (
@@ -39,10 +39,10 @@ export function DocsView({ lang, slug, onSelectDoc, onOpenPlayground }: DocsView
                         type="button"
                         onClick={() => onSelectDoc(p.slug)}
                         className={cn(
-                          "w-full cursor-pointer rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors",
+                          "cursor-pointer rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors md:w-full",
                           p.slug === page.slug
                             ? "bg-accent font-semibold text-primary"
-                            : "text-slate-600 hover:bg-secondary hover:text-foreground",
+                            : "bg-secondary/70 text-slate-600 hover:bg-secondary hover:text-foreground md:bg-transparent",
                         )}
                       >
                         {p.shortTitle}
@@ -55,10 +55,10 @@ export function DocsView({ lang, slug, onSelectDoc, onOpenPlayground }: DocsView
 
           {/* Center Article */}
           <article className="min-w-0">
-            <header className="border-b border-border pb-5">
+            <header className="border-b border-border pb-4 sm:pb-5">
               <Badge>{page.badge}</Badge>
-              <h1 className="mt-3 text-[32px] font-bold tracking-tight text-foreground">{page.title}</h1>
-              <p className="mt-2.5 text-[15px] leading-7 text-slate-500">{page.lead}</p>
+              <h1 className="mt-2.5 text-[24px] leading-tight font-bold tracking-tight text-foreground sm:mt-3 sm:text-[32px]">{page.title}</h1>
+              <p className="mt-2 text-[14px] leading-6 text-slate-500 sm:mt-2.5 sm:text-[15px] sm:leading-7">{page.lead}</p>
             </header>
 
             {page.sections.map((sec) => (
