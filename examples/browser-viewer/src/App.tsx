@@ -61,7 +61,9 @@ export function App() {
   const [sheetMode, setSheetMode] = useState<"print" | "viewport">("print");
   const [zoom, setZoom] = useState<number>(1.0);
   const [svgHtml, setSvgHtml] = useState<string>("");
-  const [thumbnails, setThumbnails] = useState<string[]>([]);
+  const [thumbnails, setThumbnails] = useState<Record<number, string>>({});
+  const thumbnailsRef = useRef<Record<number, string>>({});
+  thumbnailsRef.current = thumbnails;
   const [loadingMessage, setLoadingMessage] = useState<string | null>(() => UI_COPY[lang].initLoading);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [timing, setTiming] = useState<{ openMs: string | null; renderMs: string } | null>(null);
@@ -150,14 +152,18 @@ export function App() {
         setSheetMode("print");
         setZoom(1.0);
 
-        const maxThumbs = Math.min(doc.pageCount, 12);
-        const thumbs: string[] = [];
-        if (maxThumbs > 1) {
-          for (let i = 0; i < maxThumbs; i++) {
-            thumbs.push(doc.renderPageSvg(i));
+        const initialThumbs: Record<number, string> = {};
+        if (doc.pageCount > 1) {
+          const preloadEnd = Math.min(doc.pageCount, 12);
+          for (let i = 0; i < preloadEnd; i++) {
+            initialThumbs[i] = doc.renderPageSvg(i);
+          }
+          if (targetPage >= preloadEnd && targetPage < doc.pageCount) {
+            initialThumbs[targetPage] = doc.renderPageSvg(targetPage);
           }
         }
-        setThumbnails(thumbs);
+        thumbnailsRef.current = initialThumbs;
+        setThumbnails(initialThumbs);
         renderPageFromDoc(doc, targetPage, 0, "print", openMs);
         setLoadingMessage(null);
       } catch (err) {
@@ -429,9 +435,23 @@ export function App() {
     }
   };
 
+  const handleRequestThumbnail = useCallback((pageIdx: number) => {
+    const doc = docRef.current;
+    if (!doc || pageIdx < 0 || pageIdx >= doc.pageCount) return;
+    if (thumbnailsRef.current[pageIdx] !== undefined) return;
+    const svg = doc.renderPageSvg(pageIdx);
+    setThumbnails((prev) => {
+      if (prev[pageIdx] !== undefined) return prev;
+      const next = { ...prev, [pageIdx]: svg };
+      thumbnailsRef.current = next;
+      return next;
+    });
+  }, []);
+
   const handleSelectPage = (idx: number) => {
     if (!docRef.current) return;
     setCurrentPage(idx);
+    handleRequestThumbnail(idx);
     renderPageFromDoc(docRef.current, idx, currentSheet, sheetMode);
   };
 
@@ -563,6 +583,7 @@ export function App() {
               onZoomChange={setZoom}
               svgHtml={svgHtml}
               thumbnails={thumbnails}
+              onRequestThumbnail={handleRequestThumbnail}
               loadingMessage={loadingMessage}
               errorMessage={errorMessage}
               timing={timing}

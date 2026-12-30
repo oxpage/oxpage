@@ -62,7 +62,8 @@ export interface PlaygroundViewProps {
   zoom: number;
   onZoomChange: (nextZoom: number) => void;
   svgHtml: string;
-  thumbnails: string[];
+  thumbnails: Record<number, string>;
+  onRequestThumbnail: (pageIndex: number) => void;
   loadingMessage: string | null;
   errorMessage: string | null;
   timing: { openMs: string | null; renderMs: string } | null;
@@ -106,6 +107,7 @@ export function PlaygroundView({
   onZoomChange,
   svgHtml,
   thumbnails,
+  onRequestThumbnail,
   loadingMessage,
   errorMessage,
   timing,
@@ -142,7 +144,7 @@ export function PlaygroundView({
 
   const hasDoc = pageCount > 0 && !loadingMessage && !errorMessage;
   const isViewport = docKind === "xlsx" && sheetMode === "viewport";
-  const showThumbRail = hasDoc && pageCount > 1 && !isViewport && thumbnails.length > 1;
+  const showThumbRail = hasDoc && pageCount > 1 && !isViewport;
   const currentKind = activeEntry?.kind ?? "";
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -257,7 +259,13 @@ export function PlaygroundView({
         </div>
 
         {/* Hairline Master Frame with + Corner Crosshairs */}
-        <div ref={frameRef} className="relative border border-border bg-white">
+        <div
+          ref={frameRef}
+          className={cn(
+            "relative border border-border bg-white",
+            isFullscreen && "flex h-screen flex-col border-0",
+          )}
+        >
           <span className="pointer-events-none absolute -top-[9px] -left-[6px] select-none font-mono text-sm leading-none text-slate-300">+</span>
           <span className="pointer-events-none absolute -top-[9px] -right-[6px] select-none font-mono text-sm leading-none text-slate-300">+</span>
           <span className="pointer-events-none absolute -bottom-[8px] -left-[6px] select-none font-mono text-sm leading-none text-slate-300">+</span>
@@ -568,30 +576,27 @@ export function PlaygroundView({
 
           {/* Tab A: Live WASM Canvas */}
           {activeTab === "preview" ? (
-            <div className="relative flex h-[clamp(620px,calc(100vh-215px),880px)] min-h-[580px] bg-[#f4f6fa]">
+            <div
+              className={cn(
+                "relative flex bg-[#f4f6fa]",
+                isFullscreen
+                  ? "min-h-0 flex-1"
+                  : "h-[clamp(620px,calc(100vh-215px),880px)] min-h-[580px]",
+              )}
+            >
               {showThumbRail && (
                 <ScrollArea className="hidden w-[180px] shrink-0 border-r border-border bg-white lg:block">
                   <div className="flex flex-col gap-2.5 p-3">
-                    {thumbnails.map((thumbSvg, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => onSelectPage(idx)}
-                        className={cn(
-                          "cursor-pointer rounded-lg border-[1.5px] bg-secondary p-1.5 text-left transition-all",
-                          idx === currentPage
-                            ? "border-primary ring-2 ring-primary/15"
-                            : "border-border hover:border-slate-300",
-                        )}
-                      >
-                        <div
-                          className="thumb-svg-host flex items-center justify-center overflow-hidden rounded border border-slate-900/5 bg-white"
-                          dangerouslySetInnerHTML={{ __html: thumbSvg }}
-                        />
-                        <div className="mt-1.5 text-center text-[11px] font-semibold text-slate-600">
-                          {docKind === "pptx" ? c.slideWord(idx + 1) : c.pageWord(idx + 1)}
-                        </div>
-                      </button>
+                    {Array.from({ length: pageCount }, (_, idx) => (
+                      <LazyThumbnailItem
+                        key={`${activeFilename}-${idx}`}
+                        pageIndex={idx}
+                        active={idx === currentPage}
+                        svgHtml={thumbnails[idx]}
+                        label={docKind === "pptx" ? c.slideWord(idx + 1) : c.pageWord(idx + 1)}
+                        onSelect={() => onSelectPage(idx)}
+                        onVisible={onRequestThumbnail}
+                      />
                     ))}
                   </div>
                 </ScrollArea>
@@ -723,5 +728,79 @@ export function PlaygroundView({
         </div>
       </div>
     </section>
+  );
+}
+
+interface LazyThumbnailItemProps {
+  pageIndex: number;
+  active: boolean;
+  svgHtml?: string;
+  label: string;
+  onSelect: () => void;
+  onVisible: (pageIndex: number) => void;
+}
+
+function LazyThumbnailItem({
+  pageIndex,
+  active,
+  svgHtml,
+  label,
+  onSelect,
+  onVisible,
+}: LazyThumbnailItemProps) {
+  const btnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (svgHtml !== undefined) return;
+    const el = btnRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      onVisible(pageIndex);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          onVisible(pageIndex);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "320px 0px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [pageIndex, svgHtml, onVisible]);
+
+  useEffect(() => {
+    if (active && btnRef.current) {
+      btnRef.current.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [active]);
+
+  return (
+    <button
+      ref={btnRef}
+      type="button"
+      onClick={onSelect}
+      className={cn(
+        "cursor-pointer rounded-lg border-[1.5px] bg-secondary p-1.5 text-left transition-all",
+        active
+          ? "border-primary ring-2 ring-primary/15"
+          : "border-border hover:border-slate-300",
+      )}
+    >
+      {svgHtml !== undefined ? (
+        <div
+          className="thumb-svg-host flex items-center justify-center overflow-hidden rounded border border-slate-900/5 bg-white"
+          dangerouslySetInnerHTML={{ __html: svgHtml }}
+        />
+      ) : (
+        <div className="flex h-[84px] items-center justify-center rounded border border-slate-900/5 bg-white text-[11px] font-medium text-slate-300">
+          {pageIndex + 1}
+        </div>
+      )}
+      <div className="mt-1.5 text-center text-[11px] font-semibold text-slate-600">
+        {label}
+      </div>
+    </button>
   );
 }
