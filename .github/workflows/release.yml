@@ -102,6 +102,11 @@ jobs:
             exit 0
           fi
           cd packages/wasm
+          PKG_VER=$(node -p "require('./package.json').version")
+          if npm view "oxpage@${PKG_VER}" version >/dev/null 2>&1; then
+            echo "::notice::oxpage@${PKG_VER} is already published on npm; skipping."
+            exit 0
+          fi
           npm publish --access public --provenance
 
   publish-crates:
@@ -118,7 +123,7 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
-      - name: Publish workspace crates in topological order (with 429 cooldown retry)
+      - name: Publish workspace crates in topological order (idempotent with 429 cooldown retry)
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
@@ -127,46 +132,99 @@ jobs:
             exit 0
           fi
 
-          MAX_ATTEMPTS=20
-          attempt=1
-          while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
-            echo "==> crates.io publish attempt ${attempt}/${MAX_ATTEMPTS}"
-            LOG="$(mktemp)"
-            set +e
-            cargo publish --workspace 2>&1 | tee "$LOG"
-            STATUS=${PIPESTATUS[0]}
-            set -e
+          VERSION=$(python3 - <<'PY'
+          import re
+          txt = open("Cargo.toml", "r", encoding="utf-8").read()
+          m = re.search(r'(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"', txt)
+          assert m, "could not parse workspace.package.version"
+          print(m.group(1))
+          PY
+          )
 
-            if [ "$STATUS" -eq 0 ]; then
-              rm -f "$LOG"
-              echo "==> All workspace crates published to crates.io!"
-              exit 0
+          CRATES=(
+            oxpage-font
+            oxpage-model
+            oxpage-chart
+            oxpage-docx
+            oxpage-drawing
+            oxpage-math
+            oxpage-render
+            oxpage-shaping
+            oxpage-layout
+            oxpage-pptx
+            oxpage-xlsx
+            oxpage-legacy
+            oxpage-table
+            oxpage-pagination
+            oxpage
+            oxpage-cli
+          )
+
+          echo "==> Publishing ${#CRATES[@]} crates at version ${VERSION} in topological order"
+
+          for crate in "${CRATES[@]}"; do
+            if curl -sf -A "oxpage-release/1.0" "https://crates.io/api/v1/crates/${crate}/${VERSION}" >/dev/null 2>&1; then
+              echo "==> Skipping ${crate}@${VERSION} (already published on crates.io)"
+              continue
             fi
 
-            if grep -qiE "429 Too Many Requests|published too many new crates|rate limit" "$LOG"; then
-              WAIT_SECS=$(python3 - "$LOG" <<'PY'
+            attempt=1
+            max_attempts=12
+            while [ "$attempt" -le "$max_attempts" ]; do
+              echo "==> Publishing ${crate}@${VERSION} (attempt ${attempt}/${max_attempts})"
+              LOG="$(mktemp)"
+              set +e
+              cargo publish -p "${crate}" 2>&1 | tee "$LOG"
+              STATUS=${PIPESTATUS[0]}
+              set -e
+
+              if [ "$STATUS" -eq 0 ]; then
+                rm -f "$LOG"
+                echo "==> Published ${crate}@${VERSION}"
+                sleep 3
+                break
+              fi
+
+              if grep -qiE "already uploaded|already exists" "$LOG"; then
+                rm -f "$LOG"
+                echo "==> ${crate}@${VERSION} already exists on crates.io; continuing"
+                break
+              fi
+
+              if grep -qiE "429 Too Many Requests|published too many new crates|rate limit" "$LOG"; then
+                WAIT_SECS=$(python3 - "$LOG" <<'PY'
           import datetime, email.utils, re, sys
           txt = open(sys.argv[1], "r", encoding="utf-8", errors="ignore").read()
           m = re.search(r"try again after ([A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT)", txt)
           if m:
               target = email.utils.parsedate_to_datetime(m.group(1))
               now = datetime.datetime.now(datetime.timezone.utc)
-              diff = int((target - now).total_seconds()) + 20
+              diff = int((target - now).total_seconds()) + 25
               print(max(60, min(diff, 900)))
           else:
-              print(620)
+              print(625)
           PY
-              )
-              rm -f "$LOG"
-              echo "::notice::Hit crates.io new-crate rate limit (attempt ${attempt}/${MAX_ATTEMPTS}). Sleeping ${WAIT_SECS}s before retrying..."
-              sleep "$WAIT_SECS"
-              attempt=$((attempt + 1))
-            else
-              rm -f "$LOG"
-              echo "::error::cargo publish failed with a non-rate-limit error (exit ${STATUS})."
-              exit "$STATUS"
+                )
+                rm -f "$LOG"
+                echo "::notice::Hit crates.io rate limit on ${crate}@${VERSION}. Sleeping ${WAIT_SECS}s before retrying..."
+                sleep "$WAIT_SECS"
+                attempt=$((attempt + 1))
+              elif grep -qiE "no matching package named|failed to select a version for the requirement" "$LOG"; then
+                rm -f "$LOG"
+                echo "::notice::Waiting 20s for crates.io sparse index propagation before retrying ${crate}@${VERSION}..."
+                sleep 20
+                attempt=$((attempt + 1))
+              else
+                rm -f "$LOG"
+                echo "::error::cargo publish -p ${crate} failed with a non-retryable error (exit ${STATUS})."
+                exit "$STATUS"
+              fi
+            done
+
+            if [ "$attempt" -gt "$max_attempts" ]; then
+              echo "::error::Exceeded maximum retry attempts for ${crate}@${VERSION}."
+              exit 1
             fi
           done
 
-          echo "::error::Exceeded maximum crates.io retry attempts (${MAX_ATTEMPTS})."
-          exit 1
+          echo "==> All ${#CRATES[@]} oxpage crates published at version ${VERSION}!"
