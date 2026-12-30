@@ -205,6 +205,424 @@ doc.dispose();`,
         ],
       },
       {
+        slug: "frameworks",
+        group: "sdk",
+        badge: "React · Vue · Svelte",
+        shortTitle: "Framework Guides",
+        title: "Framework Integration Guides",
+        lead: "Copy-paste recipes for integrating oxpage WebAssembly into React 19, Next.js, Vue 3, Nuxt 3, Svelte 5, SvelteKit, and Vanilla TypeScript — including Vite/WASM bundler config and clean memory disposal.",
+        sections: [
+          {
+            id: "bundler-setup",
+            title: "Install & Bundler Setup (Vite / SSR)",
+            paragraphs: [
+              "Install the top-level oxpage npm package (~2.3 MB gzipped WASM). If you use Vite (React, Vue, Svelte, Nuxt, SvelteKit), add oxpage to optimizeDeps.exclude so Vite serves the adjacent .wasm binary directly instead of pre-bundling it with esbuild.",
+            ],
+            codeTabs: [
+              {
+                label: "Install",
+                code: `npm install oxpage
+# or
+pnpm add oxpage`,
+              },
+              {
+                label: "vite.config.ts",
+                code: `import { defineConfig } from "vite";
+
+export default defineConfig({
+  optimizeDeps: {
+    // Required so wasm-bindgen can resolve oxpage_wasm_bg.wasm cleanly
+    exclude: ["oxpage"],
+  },
+  build: {
+    target: "es2022",
+  },
+});`,
+              },
+            ],
+            callout: {
+              title: "Best Practice: Reuse One Engine & Always Dispose Handles",
+              body: "Keep a single OxPage instance alive per page/session so loaded TTF/OTF fonts stay cached across documents, and call doc.dispose() whenever switching files or unmounting the component to immediately free WASM heap memory.",
+            },
+          },
+          {
+            id: "react-nextjs",
+            title: "React 19 & Next.js (App Router)",
+            paragraphs: [
+              "For React SPA apps (Vite), initialize createOxPage() inside useEffect with a cancellation flag (safe under React StrictMode double-mount). In Next.js App Router, mark the component with \"use client\" and dynamically import oxpage inside useEffect so SSR never evaluates WebAssembly on the server.",
+            ],
+            codeTabs: [
+              {
+                label: "React 19 (Vite)",
+                code: `import { useEffect, useRef, useState } from "react";
+import { createOxPage, type OxPage, type OxPageHandle } from "oxpage";
+
+export function OfficeViewer() {
+  const engineRef = useRef<OxPage | null>(null);
+  const docRef = useRef<OxPageHandle | null>(null);
+  const [svg, setSvg] = useState("");
+  const [page, setPage] = useState(0);
+  const [pageCount, setPageCount] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    createOxPage().then((engine) => {
+      if (active) engineRef.current = engine;
+      else engine.dispose();
+    });
+    return () => {
+      active = false;
+      docRef.current?.dispose();
+      engineRef.current?.dispose();
+    };
+  }, []);
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !engineRef.current) return;
+    docRef.current?.dispose();
+    const doc = await engineRef.current.openFile(file);
+    docRef.current = doc;
+    setPage(0);
+    setPageCount(doc.pageCount);
+    setSvg(doc.renderPageSvg(0));
+  };
+
+  const goTo = (next: number) => {
+    if (!docRef.current) return;
+    setPage(next);
+    setSvg(docRef.current.renderPageSvg(next));
+  };
+
+  const downloadPdf = () => {
+    if (!docRef.current) return;
+    const blob = new Blob([docRef.current.exportPdf()], { type: "application/pdf" });
+    const url = URL.createObjectURL(blob);
+    Object.assign(document.createElement("a"), { href: url, download: "output.pdf" }).click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div>
+      <input type="file" accept=".docx,.pptx,.xlsx,.csv,.wps,.doc,.xls,.ppt" onChange={handleFile} />
+      {pageCount > 0 && (
+        <div>
+          <button disabled={page <= 0} onClick={() => goTo(page - 1)}>Prev</button>
+          <span>{page + 1} / {pageCount}</span>
+          <button disabled={page + 1 >= pageCount} onClick={() => goTo(page + 1)}>Next</button>
+          <button onClick={downloadPdf}>Export PDF</button>
+        </div>
+      )}
+      <div dangerouslySetInnerHTML={{ __html: svg }} />
+    </div>
+  );
+}`,
+              },
+              {
+                label: "Next.js (App Router)",
+                code: `"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { OxPage, OxPageHandle } from "oxpage";
+
+export default function NextOfficeViewer() {
+  const engineRef = useRef<OxPage | null>(null);
+  const docRef = useRef<OxPageHandle | null>(null);
+  const [svg, setSvg] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    // Dynamic import guarantees oxpage WASM only loads in the browser
+    import("oxpage").then(async ({ createOxPage }) => {
+      const engine = await createOxPage();
+      if (active) engineRef.current = engine;
+      else engine.dispose();
+    });
+    return () => {
+      active = false;
+      docRef.current?.dispose();
+      engineRef.current?.dispose();
+    };
+  }, []);
+
+  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !engineRef.current) return;
+    docRef.current?.dispose();
+    docRef.current = await engineRef.current.openFile(file);
+    setSvg(docRef.current.renderPageSvg(0));
+  };
+
+  return (
+    <section>
+      <input type="file" accept=".docx,.pptx,.xlsx,.csv" onChange={onFile} />
+      <div dangerouslySetInnerHTML={{ __html: svg }} />
+    </section>
+  );
+}`,
+              },
+            ],
+          },
+          {
+            id: "vue-nuxt",
+            title: "Vue 3 (<script setup>) & Nuxt 3",
+            paragraphs: [
+              "Store OxPage and OxPageHandle in shallowRef (never reactive/ref) so Vue does not wrap WASM class instances in a Proxy. Dispose handles in onBeforeUnmount.",
+            ],
+            codeTabs: [
+              {
+                label: "Vue 3 (<script setup>)",
+                code: `<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { createOxPage, type OxPage, type OxPageHandle } from "oxpage";
+
+const engine = shallowRef<OxPage | null>(null);
+const doc = shallowRef<OxPageHandle | null>(null);
+const svg = ref("");
+const page = ref(0);
+const pageCount = ref(0);
+
+onMounted(async () => {
+  engine.value = await createOxPage();
+});
+
+async function onFileChange(event: Event) {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (!file || !engine.value) return;
+  doc.value?.dispose();
+  const handle = await engine.value.openFile(file);
+  doc.value = handle;
+  page.value = 0;
+  pageCount.value = handle.pageCount;
+  svg.value = handle.renderPageSvg(0);
+}
+
+function goTo(next: number) {
+  if (!doc.value) return;
+  page.value = next;
+  svg.value = doc.value.renderPageSvg(next);
+}
+
+function exportPdf() {
+  if (!doc.value) return;
+  const blob = new Blob([doc.value.exportPdf()], { type: "application/pdf" });
+  const url = URL.createObjectURL(blob);
+  Object.assign(document.createElement("a"), { href: url, download: "output.pdf" }).click();
+  URL.revokeObjectURL(url);
+}
+
+onBeforeUnmount(() => {
+  doc.value?.dispose();
+  engine.value?.dispose();
+});
+</script>
+
+<template>
+  <div>
+    <input type="file" accept=".docx,.pptx,.xlsx,.csv,.wps,.doc,.xls,.ppt" @change="onFileChange" />
+    <div v-if="pageCount > 0">
+      <button :disabled="page <= 0" @click="goTo(page - 1)">Prev</button>
+      <span>{{ page + 1 }} / {{ pageCount }}</span>
+      <button :disabled="page + 1 >= pageCount" @click="goTo(page + 1)">Next</button>
+      <button @click="exportPdf">Export PDF</button>
+    </div>
+    <div v-html="svg" />
+  </div>
+</template>`,
+              },
+              {
+                label: "Nuxt 3",
+                code: `<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import type { OxPage, OxPageHandle } from "oxpage";
+
+const engine = shallowRef<OxPage | null>(null);
+const doc = shallowRef<OxPageHandle | null>(null);
+const svg = ref("");
+
+onMounted(async () => {
+  // Load WASM strictly on client after hydration
+  const { createOxPage } = await import("oxpage");
+  engine.value = await createOxPage();
+});
+
+async function onFile(e: Event) {
+  const file = (e.target as HTMLInputElement).files?.[0];
+  if (!file || !engine.value) return;
+  doc.value?.dispose();
+  doc.value = await engine.value.openFile(file);
+  svg.value = doc.value.renderPageSvg(0);
+}
+
+onBeforeUnmount(() => {
+  doc.value?.dispose();
+  engine.value?.dispose();
+});
+</script>
+
+<template>
+  <ClientOnly>
+    <input type="file" accept=".docx,.pptx,.xlsx,.csv" @change="onFile" />
+    <div v-html="svg" />
+  </ClientOnly>
+</template>`,
+              },
+            ],
+          },
+          {
+            id: "svelte-sveltekit",
+            title: "Svelte 5 (Runes) & SvelteKit",
+            paragraphs: [
+              "In Svelte 5, initialize oxpage inside $effect (or guard with browser from $app/environment in SvelteKit) and return a cleanup function that disposes both OxPageHandle and OxPage.",
+            ],
+            codeTabs: [
+              {
+                label: "Svelte 5 (Runes)",
+                code: `<script lang="ts">
+  import { createOxPage, type OxPage, type OxPageHandle } from "oxpage";
+
+  let engine: OxPage | null = null;
+  let doc: OxPageHandle | null = null;
+  let svg = $state("");
+  let page = $state(0);
+  let pageCount = $state(0);
+
+  $effect(() => {
+    let active = true;
+    createOxPage().then((instance) => {
+      if (active) engine = instance;
+      else instance.dispose();
+    });
+    return () => {
+      active = false;
+      doc?.dispose();
+      engine?.dispose();
+    };
+  });
+
+  async function onFile(e: Event) {
+    const file = (e.currentTarget as HTMLInputElement).files?.[0];
+    if (!file || !engine) return;
+    doc?.dispose();
+    doc = await engine.openFile(file);
+    page = 0;
+    pageCount = doc.pageCount;
+    svg = doc.renderPageSvg(0);
+  }
+
+  function goTo(next: number) {
+    if (!doc) return;
+    page = next;
+    svg = doc.renderPageSvg(next);
+  }
+
+  function exportPdf() {
+    if (!doc) return;
+    const blob = new Blob([doc.exportPdf()], { type: "application/pdf" });
+    const url = URL.createObjectURL(blob);
+    Object.assign(document.createElement("a"), { href: url, download: "output.pdf" }).click();
+    URL.revokeObjectURL(url);
+  }
+</script>
+
+<input type="file" accept=".docx,.pptx,.xlsx,.csv,.wps,.doc,.xls,.ppt" onchange={onFile} />
+{#if pageCount > 0}
+  <div>
+    <button disabled={page <= 0} onclick={() => goTo(page - 1)}>Prev</button>
+    <span>{page + 1} / {pageCount}</span>
+    <button disabled={page + 1 >= pageCount} onclick={() => goTo(page + 1)}>Next</button>
+    <button onclick={exportPdf}>Export PDF</button>
+  </div>
+{/if}
+<div>{@html svg}</div>`,
+              },
+              {
+                label: "SvelteKit (SSR-Safe)",
+                code: `<script lang="ts">
+  import { browser } from "$app/environment";
+  import type { OxPage, OxPageHandle } from "oxpage";
+
+  let engine: OxPage | null = null;
+  let doc: OxPageHandle | null = null;
+  let svg = $state("");
+
+  $effect(() => {
+    if (!browser) return;
+    let active = true;
+    import("oxpage").then(async ({ createOxPage }) => {
+      const instance = await createOxPage();
+      if (active) engine = instance;
+      else instance.dispose();
+    });
+    return () => {
+      active = false;
+      doc?.dispose();
+      engine?.dispose();
+    };
+  });
+
+  async function onFile(e: Event) {
+    const file = (e.currentTarget as HTMLInputElement).files?.[0];
+    if (!file || !engine) return;
+    doc?.dispose();
+    doc = await engine.openFile(file);
+    svg = doc.renderPageSvg(0);
+  }
+</script>
+
+<input type="file" accept=".docx,.pptx,.xlsx,.csv" onchange={onFile} />
+<div>{@html svg}</div>`,
+              },
+            ],
+          },
+          {
+            id: "vanilla-fonts",
+            title: "Vanilla TypeScript & Custom / Local OS Fonts",
+            paragraphs: [
+              "Because browser WASM cannot read OS fonts silently, pass open-source TTF/OTF font URLs to createOxPage({ fonts }) or let Chrome/Edge users opt in via window.queryLocalFonts() for 1:1 native desktop typography with zero server upload.",
+            ],
+            codeTabs: [
+              {
+                label: "Vanilla TS",
+                code: `import { createOxPage } from "oxpage";
+
+const engine = await createOxPage({
+  // Optional: preload commercial-safe open-source fonts for CJK / Office metrics
+  fonts: ["/fonts/Carlito-Regular.ttf", "/fonts/DroidSansFallbackFull.ttf"],
+});
+
+const input = document.querySelector<HTMLInputElement>("#file")!;
+const stage = document.querySelector<HTMLDivElement>("#stage")!;
+let currentDoc: Awaited<ReturnType<typeof engine.openFile>> | null = null;
+
+input.addEventListener("change", async () => {
+  const file = input.files?.[0];
+  if (!file) return;
+  currentDoc?.dispose();
+  currentDoc = await engine.openFile(file);
+  stage.innerHTML = currentDoc.renderPageSvg(0);
+});`,
+              },
+              {
+                label: "Local OS Font Sync (Chrome/Edge)",
+                code: `// Optional: load user-approved OS fonts (e.g., Microsoft YaHei, SimSun, Calibri)
+// 100% locally inside browser memory via the W3C Local Font Access API.
+const queryLocalFonts = (window as unknown as {
+  queryLocalFonts?: () => Promise<Array<{ family: string; blob: () => Promise<Blob> }>>;
+}).queryLocalFonts;
+
+if (queryLocalFonts) {
+  const localFonts = await queryLocalFonts();
+  for (const font of localFonts.filter((f) => /yahei|simsun|calibri|arial/i.test(f.family))) {
+    await engine.loadFont(await font.blob());
+  }
+}`,
+              },
+            ],
+          },
+        ],
+      },
+      {
         slug: "cli-reference",
         group: "sdk",
         badge: "CLI",
@@ -445,6 +863,423 @@ doc.dispose();`,
               title: "零后端 WASM 与服务端渲染如何选型？",
               body: "零后端 WASM 适合注重隐私的本地查看器、开源工具与零成本 GitHub Pages 静态托管；如果业务需要防下载防泄密水印、超大文档服务端缓存秒开或全量中文字体免客户端下载，可在服务端直接运行原生 Rust oxpage 引擎。",
             },
+          },
+        ],
+      },
+      {
+        slug: "frameworks",
+        group: "sdk",
+        badge: "React · Vue · Svelte",
+        shortTitle: "框架集成指南",
+        title: "前端主流框架集成指南",
+        lead: "开箱即用的 React 19、Next.js、Vue 3、Nuxt 3、Svelte 5、SvelteKit 与原生 TypeScript 完整接入示例，涵盖 Vite / WASM 打包防踩坑、SSR 客户端隔离与内存回收最佳实践。",
+        sections: [
+          {
+            id: "bundler-setup",
+            title: "安装与构建工具配置（Vite / SSR）",
+            paragraphs: [
+              "安装顶层 npm 包 oxpage（gzip 后约 2.3 MB WASM）。如果你使用 Vite（React / Vue / Svelte / Nuxt / SvelteKit），务必将 oxpage 加入 optimizeDeps.exclude，避免 esbuild 预打包破坏同目录 .wasm 文件路径。",
+            ],
+            codeTabs: [
+              {
+                label: "安装",
+                code: `npm install oxpage
+# 或
+pnpm add oxpage`,
+              },
+              {
+                label: "vite.config.ts",
+                code: `import { defineConfig } from "vite";
+
+export default defineConfig({
+  optimizeDeps: {
+    // 关键配置：避免 Vite 预打包破坏 oxpage_wasm_bg.wasm 相对路径
+    exclude: ["oxpage"],
+  },
+  build: {
+    target: "es2022",
+  },
+});`,
+              },
+            ],
+            callout: {
+              title: "最佳实践：单引擎复用 + 及时释放 doc.dispose()",
+              body: "建议整个页面/会话只创建一个 OxPage 实例以复用已加载字体；切换文档或组件卸载时务必调用 doc.dispose()，立即归还 WebAssembly 堆内存。",
+            },
+          },
+          {
+            id: "react-nextjs",
+            title: "React 19 与 Next.js（App Router）",
+            paragraphs: [
+              "在 React SPA（Vite）中配合取消标志位初始化 createOxPage()，可安全兼容 React StrictMode 双重挂载；在 Next.js App Router 中需声明 \"use client\" 并在 useEffect 内动态 import(\"oxpage\")，避免服务端渲染阶段加载 WASM。",
+            ],
+            codeTabs: [
+              {
+                label: "React 19 (Vite)",
+                code: `import { useEffect, useRef, useState } from "react";
+import { createOxPage, type OxPage, type OxPageHandle } from "oxpage";
+
+export function OfficeViewer() {
+  const engineRef = useRef<OxPage | null>(null);
+  const docRef = useRef<OxPageHandle | null>(null);
+  const [svg, setSvg] = useState("");
+  const [page, setPage] = useState(0);
+  const [pageCount, setPageCount] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    createOxPage().then((engine) => {
+      if (active) engineRef.current = engine;
+      else engine.dispose();
+    });
+    return () => {
+      active = false;
+      docRef.current?.dispose();
+      engineRef.current?.dispose();
+    };
+  }, []);
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !engineRef.current) return;
+    docRef.current?.dispose();
+    const doc = await engineRef.current.openFile(file);
+    docRef.current = doc;
+    setPage(0);
+    setPageCount(doc.pageCount);
+    setSvg(doc.renderPageSvg(0));
+  };
+
+  const goTo = (next: number) => {
+    if (!docRef.current) return;
+    setPage(next);
+    setSvg(docRef.current.renderPageSvg(next));
+  };
+
+  const downloadPdf = () => {
+    if (!docRef.current) return;
+    const blob = new Blob([docRef.current.exportPdf()], { type: "application/pdf" });
+    const url = URL.createObjectURL(blob);
+    Object.assign(document.createElement("a"), { href: url, download: "output.pdf" }).click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div>
+      <input type="file" accept=".docx,.pptx,.xlsx,.csv,.wps,.doc,.xls,.ppt" onChange={handleFile} />
+      {pageCount > 0 && (
+        <div>
+          <button disabled={page <= 0} onClick={() => goTo(page - 1)}>上一页</button>
+          <span>{page + 1} / {pageCount}</span>
+          <button disabled={page + 1 >= pageCount} onClick={() => goTo(page + 1)}>下一页</button>
+          <button onClick={downloadPdf}>导出矢量 PDF</button>
+        </div>
+      )}
+      <div dangerouslySetInnerHTML={{ __html: svg }} />
+    </div>
+  );
+}`,
+              },
+              {
+                label: "Next.js (App Router)",
+                code: `"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { OxPage, OxPageHandle } from "oxpage";
+
+export default function NextOfficeViewer() {
+  const engineRef = useRef<OxPage | null>(null);
+  const docRef = useRef<OxPageHandle | null>(null);
+  const [svg, setSvg] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    // 动态导入确保 WASM 仅在浏览器端加载，跳过 SSR
+    import("oxpage").then(async ({ createOxPage }) => {
+      const engine = await createOxPage();
+      if (active) engineRef.current = engine;
+      else engine.dispose();
+    });
+    return () => {
+      active = false;
+      docRef.current?.dispose();
+      engineRef.current?.dispose();
+    };
+  }, []);
+
+  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !engineRef.current) return;
+    docRef.current?.dispose();
+    docRef.current = await engineRef.current.openFile(file);
+    setSvg(docRef.current.renderPageSvg(0));
+  };
+
+  return (
+    <section>
+      <input type="file" accept=".docx,.pptx,.xlsx,.csv" onChange={onFile} />
+      <div dangerouslySetInnerHTML={{ __html: svg }} />
+    </section>
+  );
+}`,
+              },
+            ],
+          },
+          {
+            id: "vue-nuxt",
+            title: "Vue 3（<script setup>）与 Nuxt 3",
+            paragraphs: [
+              "请使用 shallowRef 保存 OxPage 与 OxPageHandle 实例（不要使用 ref/reactive），避免 Vue Proxy 代理破坏底层 WASM 类的私有字段；并在 onBeforeUnmount 中释放句柄。",
+            ],
+            codeTabs: [
+              {
+                label: "Vue 3 (<script setup>)",
+                code: `<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { createOxPage, type OxPage, type OxPageHandle } from "oxpage";
+
+const engine = shallowRef<OxPage | null>(null);
+const doc = shallowRef<OxPageHandle | null>(null);
+const svg = ref("");
+const page = ref(0);
+const pageCount = ref(0);
+
+onMounted(async () => {
+  engine.value = await createOxPage();
+});
+
+async function onFileChange(event: Event) {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (!file || !engine.value) return;
+  doc.value?.dispose();
+  const handle = await engine.value.openFile(file);
+  doc.value = handle;
+  page.value = 0;
+  pageCount.value = handle.pageCount;
+  svg.value = handle.renderPageSvg(0);
+}
+
+function goTo(next: number) {
+  if (!doc.value) return;
+  page.value = next;
+  svg.value = doc.value.renderPageSvg(next);
+}
+
+function exportPdf() {
+  if (!doc.value) return;
+  const blob = new Blob([doc.value.exportPdf()], { type: "application/pdf" });
+  const url = URL.createObjectURL(blob);
+  Object.assign(document.createElement("a"), { href: url, download: "output.pdf" }).click();
+  URL.revokeObjectURL(url);
+}
+
+onBeforeUnmount(() => {
+  doc.value?.dispose();
+  engine.value?.dispose();
+});
+</script>
+
+<template>
+  <div>
+    <input type="file" accept=".docx,.pptx,.xlsx,.csv,.wps,.doc,.xls,.ppt" @change="onFileChange" />
+    <div v-if="pageCount > 0">
+      <button :disabled="page <= 0" @click="goTo(page - 1)">上一页</button>
+      <span>{{ page + 1 }} / {{ pageCount }}</span>
+      <button :disabled="page + 1 >= pageCount" @click="goTo(page + 1)">下一页</button>
+      <button @click="exportPdf">导出矢量 PDF</button>
+    </div>
+    <div v-html="svg" />
+  </div>
+</template>`,
+              },
+              {
+                label: "Nuxt 3",
+                code: `<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import type { OxPage, OxPageHandle } from "oxpage";
+
+const engine = shallowRef<OxPage | null>(null);
+const doc = shallowRef<OxPageHandle | null>(null);
+const svg = ref("");
+
+onMounted(async () => {
+  // 仅在客户端挂载后动态加载 WASM
+  const { createOxPage } = await import("oxpage");
+  engine.value = await createOxPage();
+});
+
+async function onFile(e: Event) {
+  const file = (e.target as HTMLInputElement).files?.[0];
+  if (!file || !engine.value) return;
+  doc.value?.dispose();
+  doc.value = await engine.value.openFile(file);
+  svg.value = doc.value.renderPageSvg(0);
+}
+
+onBeforeUnmount(() => {
+  doc.value?.dispose();
+  engine.value?.dispose();
+});
+</script>
+
+<template>
+  <ClientOnly>
+    <input type="file" accept=".docx,.pptx,.xlsx,.csv" @change="onFile" />
+    <div v-html="svg" />
+  </ClientOnly>
+</template>`,
+              },
+            ],
+          },
+          {
+            id: "svelte-sveltekit",
+            title: "Svelte 5（Runes）与 SvelteKit",
+            paragraphs: [
+              "在 Svelte 5 中通过 $effect 初始化引擎并在清理函数中释放内存；在 SvelteKit 中结合 $app/environment 的 browser 标志跳过服务端执行。",
+            ],
+            codeTabs: [
+              {
+                label: "Svelte 5 (Runes)",
+                code: `<script lang="ts">
+  import { createOxPage, type OxPage, type OxPageHandle } from "oxpage";
+
+  let engine: OxPage | null = null;
+  let doc: OxPageHandle | null = null;
+  let svg = $state("");
+  let page = $state(0);
+  let pageCount = $state(0);
+
+  $effect(() => {
+    let active = true;
+    createOxPage().then((instance) => {
+      if (active) engine = instance;
+      else instance.dispose();
+    });
+    return () => {
+      active = false;
+      doc?.dispose();
+      engine?.dispose();
+    };
+  });
+
+  async function onFile(e: Event) {
+    const file = (e.currentTarget as HTMLInputElement).files?.[0];
+    if (!file || !engine) return;
+    doc?.dispose();
+    doc = await engine.openFile(file);
+    page = 0;
+    pageCount = doc.pageCount;
+    svg = doc.renderPageSvg(0);
+  }
+
+  function goTo(next: number) {
+    if (!doc) return;
+    page = next;
+    svg = doc.renderPageSvg(next);
+  }
+
+  function exportPdf() {
+    if (!doc) return;
+    const blob = new Blob([doc.exportPdf()], { type: "application/pdf" });
+    const url = URL.createObjectURL(blob);
+    Object.assign(document.createElement("a"), { href: url, download: "output.pdf" }).click();
+    URL.revokeObjectURL(url);
+  }
+</script>
+
+<input type="file" accept=".docx,.pptx,.xlsx,.csv,.wps,.doc,.xls,.ppt" onchange={onFile} />
+{#if pageCount > 0}
+  <div>
+    <button disabled={page <= 0} onclick={() => goTo(page - 1)}>上一页</button>
+    <span>{page + 1} / {pageCount}</span>
+    <button disabled={page + 1 >= pageCount} onclick={() => goTo(page + 1)}>下一页</button>
+    <button onclick={exportPdf}>导出矢量 PDF</button>
+  </div>
+{/if}
+<div>{@html svg}</div>`,
+              },
+              {
+                label: "SvelteKit (SSR 安全)",
+                code: `<script lang="ts">
+  import { browser } from "$app/environment";
+  import type { OxPage, OxPageHandle } from "oxpage";
+
+  let engine: OxPage | null = null;
+  let doc: OxPageHandle | null = null;
+  let svg = $state("");
+
+  $effect(() => {
+    if (!browser) return;
+    let active = true;
+    import("oxpage").then(async ({ createOxPage }) => {
+      const instance = await createOxPage();
+      if (active) engine = instance;
+      else instance.dispose();
+    });
+    return () => {
+      active = false;
+      doc?.dispose();
+      engine?.dispose();
+    };
+  });
+
+  async function onFile(e: Event) {
+    const file = (e.currentTarget as HTMLInputElement).files?.[0];
+    if (!file || !engine) return;
+    doc?.dispose();
+    doc = await engine.openFile(file);
+    svg = doc.renderPageSvg(0);
+  }
+</script>
+
+<input type="file" accept=".docx,.pptx,.xlsx,.csv" onchange={onFile} />
+<div>{@html svg}</div>`,
+              },
+            ],
+          },
+          {
+            id: "vanilla-fonts",
+            title: "原生 TypeScript 与字体加载（含本机字体同步）",
+            paragraphs: [
+              "由于浏览器沙箱禁止静默读取系统字体，推荐通过 createOxPage({ fonts }) 预加载开源商用安全字体；在 Chrome / Edge 中还可接入 W3C Local Font Access API，让用户授权将本机微软雅黑、宋体等直接喂给本地 WASM 内存（零上传）。",
+            ],
+            codeTabs: [
+              {
+                label: "Vanilla TS",
+                code: `import { createOxPage } from "oxpage";
+
+const engine = await createOxPage({
+  // 可选：预加载开源中英字体，确保离线中文排版与矢量 PDF 导出清晰完整
+  fonts: ["/fonts/Carlito-Regular.ttf", "/fonts/DroidSansFallbackFull.ttf"],
+});
+
+const input = document.querySelector<HTMLInputElement>("#file")!;
+const stage = document.querySelector<HTMLDivElement>("#stage")!;
+let currentDoc: Awaited<ReturnType<typeof engine.openFile>> | null = null;
+
+input.addEventListener("change", async () => {
+  const file = input.files?.[0];
+  if (!file) return;
+  currentDoc?.dispose();
+  currentDoc = await engine.openFile(file);
+  stage.innerHTML = currentDoc.renderPageSvg(0);
+});`,
+              },
+              {
+                label: "同步本机系统字体 (Chrome/Edge)",
+                code: `// 可选：通过 W3C Local Font Access API 本地加载系统自带微软雅黑/宋体/Calibri（全程零上传）
+const queryLocalFonts = (window as unknown as {
+  queryLocalFonts?: () => Promise<Array<{ family: string; blob: () => Promise<Blob> }>>;
+}).queryLocalFonts;
+
+if (queryLocalFonts) {
+  const localFonts = await queryLocalFonts();
+  for (const font of localFonts.filter((f) => /yahei|simsun|calibri|arial/i.test(f.family))) {
+    await engine.loadFont(await font.blob());
+  }
+}`,
+              },
+            ],
           },
         ],
       },

@@ -106,6 +106,8 @@ cargo build --release -p oxpage-cli
 
 ### 浏览器 WebAssembly 离线预览（`oxpage`）
 
+> 查看 **React 19、Next.js、Vue 3、Nuxt 3、Svelte 5、SvelteKit 与原生 TypeScript** 完整复制即用示例（含 Vite / SSR 防踩坑配置）：[框架集成指南 →](https://oxpage.cc/zh-CN/#docs/frameworks)
+
 ```ts
 import { createOxPage } from "oxpage";
 

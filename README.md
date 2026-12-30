@@ -108,6 +108,8 @@ cargo build --release -p oxpage-cli
 
 ### Browser & WebAssembly (`oxpage`)
 
+> Full copy-paste integration guides for **React 19, Next.js, Vue 3, Nuxt 3, Svelte 5, SvelteKit & Vanilla TS** (including Vite `optimizeDeps.exclude` setup): [Framework Guides →](https://oxpage.cc/#docs/frameworks)
+
 ```ts
 import { createOxPage } from "oxpage";
 
