@@ -129,6 +129,11 @@ function oxpageStaticAssetsPlugin(): Plugin {
       }
       writeFileSync(path.join(outDir, ".nojekyll"), "");
       writeFileSync(path.join(outDir, "CNAME"), `${CUSTOM_DOMAIN}\n`);
+      // Immutable cache headers for Cloudflare Pages / EdgeOne Pages / Netlify edge CDNs
+      writeFileSync(
+        path.join(outDir, "_headers"),
+        `/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/oxpage-assets/fonts/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/samples/*\n  Cache-Control: public, max-age=604800\n`,
+      );
       writeFileSync(
         path.join(outDir, "robots.txt"),
         `User-agent: *\nAllow: /\n\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n`,

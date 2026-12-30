@@ -13,6 +13,7 @@ import {
   type SampleKind,
 } from "@/data/catalog";
 import { UI_COPY, detectInitialLang, type Lang } from "@/data/i18n";
+import { fetchCachedBytes } from "@/lib/assetCache";
 import { assetUrl, buildLocalizedUrl, syncDocumentSeo } from "@/lib/assets";
 import {
   isLocalFontAccessGranted,
@@ -48,7 +49,10 @@ export function App() {
 
   const engineRef = useRef<OxPage | null>(null);
   const docRef = useRef<OxPageHandle | null>(null);
-  const fontPreloadPromiseRef = useRef<Promise<void> | null>(null);
+  const coreFontsPromiseRef = useRef<Promise<void> | null>(null);
+  const extendedFontsPromiseRef = useRef<Promise<void> | null>(null);
+  const loadedFontUrlsRef = useRef<Set<string>>(new Set());
+  const initialSampleBytesRef = useRef<Promise<Uint8Array | null> | null>(null);
   const lastOpenedRef = useRef<{ filename: string; bytes: Uint8Array; sampleId: string; page: number; fontCount: number } | null>(null);
   const dragDepthRef = useRef(0);
 
@@ -183,12 +187,16 @@ export function App() {
   const loadCatalogSample = useCallback(
     async (sampleId: string) => {
       const entry = SHOWCASE_CATALOG.find((item) => item.id === sampleId) ?? SHOWCASE_CATALOG[0];
-      const res = await fetch(assetUrl(`samples/${entry.file}`));
-      if (!res.ok) return;
-      const bytes = new Uint8Array(await res.arrayBuffer());
+      const prefetched =
+        initialSampleBytesRef.current && sampleId === getPrimarySampleIdForKind("pptx", lang)
+          ? initialSampleBytesRef.current
+          : null;
+      if (prefetched) initialSampleBytesRef.current = null;
+      const bytes = (prefetched ? await prefetched : null) ?? (await fetchCachedBytes(assetUrl(`samples/${entry.file}`)));
+      if (!bytes) return;
       await openBytes(entry.file, bytes, entry.id, entry.initialPage);
     },
-    [openBytes],
+    [lang, openBytes],
   );
 
   // Sync <html lang>, <title>, <meta description>, OG tags, and canonical URL for EN / zh-CN SEO
@@ -210,9 +218,123 @@ export function App() {
     });
   }, [lang, activeView, docSlug]);
 
-  // Boot WASM engine once + preload bundled open-source Latin + CJK fonts for crisp PDF & PNG export
+  const loadFontSpecsIntoEngine = useCallback(
+    async (
+      specs: Array<{ url: string; cssFamily?: string; cssWeight?: string }>,
+    ): Promise<number> => {
+      const instance = engineRef.current;
+      if (!instance) return 0;
+      const pending = specs.filter((s) => !loadedFontUrlsRef.current.has(s.url));
+      if (pending.length === 0) return instance.fontFaceCount;
+
+      const fetched = await Promise.all(
+        pending.map(async ({ url, cssFamily, cssWeight }) => {
+          const buf = await fetchCachedBytes(url);
+          if (!buf) return null;
+          if (cssFamily && typeof FontFace !== "undefined" && "fonts" in document) {
+            try {
+              const face = new FontFace(
+                cssFamily,
+                buf.slice().buffer,
+                cssWeight ? { weight: cssWeight } : undefined,
+              );
+              await face.load();
+              document.fonts.add(face);
+            } catch {
+              // ignore restricted CSS font registration
+            }
+          }
+          return { url, buf };
+        }),
+      );
+      if (engineRef.current !== instance) return instance.fontFaceCount;
+      let total = instance.fontFaceCount;
+      for (const item of fetched) {
+        if (item && !loadedFontUrlsRef.current.has(item.url)) {
+          loadedFontUrlsRef.current.add(item.url);
+          total = await instance.loadFont(item.buf);
+        }
+      }
+      setFontFaceCount(total);
+      return total;
+    },
+    [],
+  );
+
+  // Stage 1 (Idle after first paint): Core Office Latin + Math + CJK fallback (~8.5 MB, cached permanently)
+  const ensureCoreFontsLoaded = useCallback((): Promise<void> => {
+    if (coreFontsPromiseRef.current) return coreFontsPromiseRef.current;
+    const job = (async () => {
+      const total = await loadFontSpecsIntoEngine([
+        { url: assetUrl("oxpage-assets/fonts/Carlito-Regular.ttf"), cssFamily: "Carlito", cssWeight: "400" },
+        { url: assetUrl("oxpage-assets/fonts/Carlito-Bold.ttf"), cssFamily: "Carlito", cssWeight: "700" },
+        { url: assetUrl("oxpage-assets/fonts/Caladea-Regular.ttf"), cssFamily: "Caladea", cssWeight: "400" },
+        { url: assetUrl("oxpage-assets/fonts/Caladea-Bold.ttf"), cssFamily: "Caladea", cssWeight: "700" },
+        { url: assetUrl("oxpage-assets/fonts/LiberationSans-Regular.ttf"), cssFamily: "Liberation Sans", cssWeight: "400" },
+        { url: assetUrl("oxpage-assets/fonts/LiberationSans-Bold.ttf"), cssFamily: "Liberation Sans", cssWeight: "700" },
+        { url: assetUrl("oxpage-assets/fonts/LiberationSerif-Regular.ttf"), cssFamily: "Liberation Serif", cssWeight: "400" },
+        { url: assetUrl("oxpage-assets/fonts/LiberationSerif-Bold.ttf"), cssFamily: "Liberation Serif", cssWeight: "700" },
+        { url: assetUrl("oxpage-assets/fonts/LiberationMono-Regular.ttf"), cssFamily: "Liberation Mono", cssWeight: "400" },
+        { url: assetUrl("oxpage-assets/fonts/STIXTwoMath-Regular.ttf"), cssFamily: "STIX Two Math", cssWeight: "400" },
+        { url: assetUrl("oxpage-assets/fonts/DejaVuSans.ttf"), cssFamily: "OxPage Sans", cssWeight: "400" },
+        { url: assetUrl("oxpage-assets/fonts/DroidSansFallbackFull.ttf"), cssFamily: "OxPage CJK", cssWeight: "400" },
+      ]);
+      const prev = lastOpenedRef.current;
+      if (prev && prev.fontCount < total) {
+        await openBytesRef.current?.(prev.filename, prev.bytes, prev.sampleId, prev.page);
+      }
+
+      // Automatic silent OS font sync for returning desktop Chrome/Edge visitors who already granted permission
+      const instance = engineRef.current;
+      if (instance && (await isLocalFontAccessGranted())) {
+        setSystemFontState("syncing");
+        const res = await syncLocalOfficeFonts((bytes) => instance.loadFont(bytes));
+        if (engineRef.current !== instance) return;
+        const sysTotal = instance.fontFaceCount;
+        setFontFaceCount(sysTotal);
+        if (!res.denied && res.loadedBlobs > 0) {
+          setSystemFontState("synced");
+          setSyncedFontSummary({ count: res.matchedFamilies, families: res.familySample });
+          const prevSys = lastOpenedRef.current;
+          if (prevSys && prevSys.fontCount < sysTotal) {
+            await openBytesRef.current?.(prevSys.filename, prevSys.bytes, prevSys.sampleId, prevSys.page);
+          }
+        } else {
+          setSystemFontState("idle");
+        }
+      }
+    })();
+    coreFontsPromiseRef.current = job;
+    return job;
+  }, [loadFontSpecsIntoEngine]);
+
+  // Stage 2 (On-demand ONLY for local user files): Proportional Japanese & CJK Serif fonts (13.7 MB)
+  // Skipped on initial demo load to save 13.7 MB of first-visit bandwidth.
+  const ensureExtendedCjkFontsLoaded = useCallback((): Promise<void> => {
+    if (extendedFontsPromiseRef.current) return extendedFontsPromiseRef.current;
+    const job = (async () => {
+      await ensureCoreFontsLoaded();
+      const total = await loadFontSpecsIntoEngine([
+        { url: assetUrl("oxpage-assets/fonts/ipagp.ttf"), cssFamily: "IPAPGothic", cssWeight: "400" },
+        { url: assetUrl("oxpage-assets/fonts/ipamp.ttf"), cssFamily: "IPAPMincho", cssWeight: "400" },
+      ]);
+      const prev = lastOpenedRef.current;
+      if (prev && prev.fontCount < total) {
+        await openBytesRef.current?.(prev.filename, prev.bytes, prev.sampleId, prev.page);
+      }
+    })();
+    extendedFontsPromiseRef.current = job;
+    return job;
+  }, [ensureCoreFontsLoaded, loadFontSpecsIntoEngine]);
+
+  // Boot WASM engine + prefetch initial sample in parallel for fastest possible First Paint
   useEffect(() => {
     let cancelled = false;
+    const initialEntry =
+      SHOWCASE_CATALOG.find((item) => item.id === getPrimarySampleIdForKind("pptx", lang)) ??
+      SHOWCASE_CATALOG[0];
+    initialSampleBytesRef.current = fetchCachedBytes(assetUrl(`samples/${initialEntry.file}`));
+
     (async () => {
       try {
         const instance = await createOxPage();
@@ -223,101 +345,6 @@ export function App() {
         engineRef.current = instance;
         setFontFaceCount(instance.fontFaceCount);
         setEngineReady(true);
-
-        const loadFontSpecs = async (
-          specs: Array<{ url: string; cssFamily?: string; cssWeight?: string }>,
-        ): Promise<number> => {
-          const fetched = await Promise.all(
-            specs.map(async ({ url, cssFamily, cssWeight }) => {
-              try {
-                const res = await fetch(url);
-                if (!res.ok) return null;
-                const buf = new Uint8Array(await res.arrayBuffer());
-                if (cssFamily && typeof FontFace !== "undefined" && "fonts" in document) {
-                  try {
-                    const face = new FontFace(
-                      cssFamily,
-                      buf.slice().buffer,
-                      cssWeight ? { weight: cssWeight } : undefined,
-                    );
-                    await face.load();
-                    document.fonts.add(face);
-                  } catch {
-                    // ignore restricted CSS font registration
-                  }
-                }
-                return buf;
-              } catch {
-                return null;
-              }
-            }),
-          );
-          if (cancelled || engineRef.current !== instance) return instance.fontFaceCount;
-          let total = instance.fontFaceCount;
-          for (const buf of fetched) {
-            if (buf) total = await instance.loadFont(buf);
-          }
-          return total;
-        };
-
-        // Stage 1: Core Office metric-compatible Latin + Math + CJK fallback (12 faces)
-        const stage1 = (async () => {
-          const coreTotal = await loadFontSpecs([
-            { url: assetUrl("oxpage-assets/fonts/Carlito-Regular.ttf"), cssFamily: "Carlito", cssWeight: "400" },
-            { url: assetUrl("oxpage-assets/fonts/Carlito-Bold.ttf"), cssFamily: "Carlito", cssWeight: "700" },
-            { url: assetUrl("oxpage-assets/fonts/Caladea-Regular.ttf"), cssFamily: "Caladea", cssWeight: "400" },
-            { url: assetUrl("oxpage-assets/fonts/Caladea-Bold.ttf"), cssFamily: "Caladea", cssWeight: "700" },
-            { url: assetUrl("oxpage-assets/fonts/LiberationSans-Regular.ttf"), cssFamily: "Liberation Sans", cssWeight: "400" },
-            { url: assetUrl("oxpage-assets/fonts/LiberationSans-Bold.ttf"), cssFamily: "Liberation Sans", cssWeight: "700" },
-            { url: assetUrl("oxpage-assets/fonts/LiberationSerif-Regular.ttf"), cssFamily: "Liberation Serif", cssWeight: "400" },
-            { url: assetUrl("oxpage-assets/fonts/LiberationSerif-Bold.ttf"), cssFamily: "Liberation Serif", cssWeight: "700" },
-            { url: assetUrl("oxpage-assets/fonts/LiberationMono-Regular.ttf"), cssFamily: "Liberation Mono", cssWeight: "400" },
-            { url: assetUrl("oxpage-assets/fonts/STIXTwoMath-Regular.ttf"), cssFamily: "STIX Two Math", cssWeight: "400" },
-            { url: assetUrl("oxpage-assets/fonts/DejaVuSans.ttf"), cssFamily: "OxPage Sans", cssWeight: "400" },
-            { url: assetUrl("oxpage-assets/fonts/DroidSansFallbackFull.ttf"), cssFamily: "OxPage CJK", cssWeight: "400" },
-          ]);
-          if (cancelled || engineRef.current !== instance) return;
-          setFontFaceCount(coreTotal);
-          const prevCore = lastOpenedRef.current;
-          if (prevCore && prevCore.fontCount < coreTotal) {
-            void openBytesRef.current?.(prevCore.filename, prevCore.bytes, prevCore.sampleId, prevCore.page);
-          }
-
-          // Stage 2: Proportional Japanese & CJK Serif enhancement (IPAPGothic + IPAPMincho)
-          // + Automatic silent OS font sync for returning Chrome/Edge visitors who already granted permission
-          void (async () => {
-            const enhancedTotal = await loadFontSpecs([
-              { url: assetUrl("oxpage-assets/fonts/ipagp.ttf"), cssFamily: "IPAPGothic", cssWeight: "400" },
-              { url: assetUrl("oxpage-assets/fonts/ipamp.ttf"), cssFamily: "IPAPMincho", cssWeight: "400" },
-            ]);
-            if (cancelled || engineRef.current !== instance) return;
-            setFontFaceCount(enhancedTotal);
-            const prevEnh = lastOpenedRef.current;
-            if (prevEnh && prevEnh.fontCount < enhancedTotal) {
-              void openBytesRef.current?.(prevEnh.filename, prevEnh.bytes, prevEnh.sampleId, prevEnh.page);
-            }
-
-            if (await isLocalFontAccessGranted()) {
-              if (cancelled || engineRef.current !== instance) return;
-              setSystemFontState("syncing");
-              const res = await syncLocalOfficeFonts((bytes) => instance.loadFont(bytes));
-              if (cancelled || engineRef.current !== instance) return;
-              const sysTotal = instance.fontFaceCount;
-              setFontFaceCount(sysTotal);
-              if (!res.denied && res.loadedBlobs > 0) {
-                setSystemFontState("synced");
-                setSyncedFontSummary({ count: res.matchedFamilies, families: res.familySample });
-                const prevSys = lastOpenedRef.current;
-                if (prevSys && prevSys.fontCount < sysTotal) {
-                  void openBytesRef.current?.(prevSys.filename, prevSys.bytes, prevSys.sampleId, prevSys.page);
-                }
-              } else {
-                setSystemFontState("idle");
-              }
-            }
-          })();
-        })();
-        fontPreloadPromiseRef.current = stage1;
       } catch (err) {
         if (!cancelled) {
           setLoadingMessage(null);
@@ -335,24 +362,36 @@ export function App() {
   }, []);
 
   const ensureFontsAndRelayoutIfNeeded = useCallback(async () => {
-    if (fontPreloadPromiseRef.current) {
-      await fontPreloadPromiseRef.current;
-    }
+    await ensureCoreFontsLoaded();
     const engine = engineRef.current;
     const prev = lastOpenedRef.current;
-    if (engine && prev && prev.fontCount === 0 && engine.fontFaceCount > 0) {
+    if (engine && prev && prev.fontCount < engine.fontFaceCount) {
       await openBytes(prev.filename, prev.bytes, prev.sampleId, currentPage);
     }
-  }, [currentPage, openBytes]);
+  }, [currentPage, ensureCoreFontsLoaded, openBytes]);
 
-  // Load initial sample once WASM engine is ready
+  // Load initial sample immediately once WASM engine is ready, THEN preload core fonts during idle time
   const initialLoadedRef = useRef(false);
   useEffect(() => {
     if (engineReady && !initialLoadedRef.current) {
       initialLoadedRef.current = true;
-      void loadCatalogSample(getPrimarySampleIdForKind("pptx", lang));
+      void (async () => {
+        await loadCatalogSample(getPrimarySampleIdForKind("pptx", lang));
+        // Defer background font warm-up until after first slide is painted on screen
+        const kickOff = () => {
+          void ensureCoreFontsLoaded();
+        };
+        if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+          (window as unknown as { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback(
+            kickOff,
+            { timeout: 1200 },
+          );
+        } else {
+          setTimeout(kickOff, 350);
+        }
+      })();
     }
-  }, [engineReady, lang, loadCatalogSample]);
+  }, [engineReady, ensureCoreFontsLoaded, lang, loadCatalogSample]);
 
   // Hash navigation listener
   useEffect(() => {
@@ -479,6 +518,7 @@ export function App() {
     setFontBannerDismissed(false);
     await openBytes(file.name, new Uint8Array(await file.arrayBuffer()), "");
     if (systemFontState !== "synced" && !customFontsUploaded) {
+      void ensureExtendedCjkFontsLoaded();
       setShowFontGuideModal(true);
     }
   };
