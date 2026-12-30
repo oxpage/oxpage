@@ -1314,7 +1314,8 @@ impl LabelPlacer {
 
         for (dx, dy) in shifts {
             let x = (pref_x + dx).clamp(self.bounds[0], (self.bounds[2] - w).max(self.bounds[0]));
-            let y_base = (pref_y_base + dy).clamp(self.bounds[1] + h, self.bounds[3]);
+            let y_lo = (self.bounds[1] + h).min(self.bounds[3]);
+            let y_base = (pref_y_base + dy).clamp(y_lo, self.bounds[3]);
             let box_rect = [x, y_base - h, x + w, y_base];
             if !self.collides(box_rect) {
                 self.placed.push(box_rect);
@@ -1322,6 +1323,17 @@ impl LabelPlacer {
             }
         }
         None
+    }
+}
+
+fn clamp_finite(val: f64, lo: f64, hi: f64) -> f64 {
+    if !val.is_finite() {
+        return lo.min(hi).max(0.0);
+    }
+    if hi <= lo {
+        hi.max(0.0)
+    } else {
+        val.clamp(lo, hi)
     }
 }
 
@@ -2018,7 +2030,7 @@ pub fn render_chart_to_scene_with_options(
             .iter()
             .map(|(lbl, _, _, _, _)| measure_label(lbl, base_fs, false, fonts) + swatch_w + 14.0)
             .fold(54.0_f64, f64::max);
-        max_lw.clamp(58.0, bw * 0.30)
+        clamp_finite(max_lw, 58.0, bw * 0.30)
     } else {
         0.0
     };
@@ -2052,7 +2064,7 @@ pub fn render_chart_to_scene_with_options(
                         .fold(0.0_f64, f64::max)
                 })
                 .unwrap_or(28.0);
-            (max_cat_w + 21.5).clamp(38.0, bw * 0.32)
+            clamp_finite(max_cat_w + 21.5, 38.0, bw * 0.32)
         }
         _ => {
             let max_tick_w = prim_scale
@@ -2063,7 +2075,7 @@ pub fn render_chart_to_scene_with_options(
                     measure_label(&s, base_fs, false, fonts)
                 })
                 .fold(10.0_f64, f64::max);
-            (max_tick_w + 21.0).clamp(28.0, bw * 0.25)
+            clamp_finite(max_tick_w + 21.0, 28.0, bw * 0.25)
         }
     };
     if y_ax_title.is_some() {
@@ -2079,7 +2091,7 @@ pub fn render_chart_to_scene_with_options(
                 measure_label(&s, base_fs, false, fonts)
             })
             .fold(16.0_f64, f64::max);
-        (max_sec_w + 21.0).clamp(34.0, bw * 0.22)
+        clamp_finite(max_sec_w + 21.0, 34.0, bw * 0.22)
     } else {
         0.0
     };
@@ -3771,5 +3783,42 @@ mod tests {
         // Odd-pixel gridline width (0.75 pt = 1 px @ 96 DPI) snaps to half-pixel (k+0.5)*0.75
         let s1 = snap_axis_pt(92.1, 0.75);
         assert!((s1 - 91.875).abs() < 1e-6, "got {s1}");
+    }
+
+    #[test]
+    fn test_narrow_bar_chart_and_tiny_bounds_no_panic() {
+        let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+  <c:chart>
+    <c:plotArea>
+      <c:barChart>
+        <c:barDir val="bar"/><c:grouping val="clustered"/>
+        <c:dLbls><c:showVal val="1"/></c:dLbls>
+        <c:ser>
+          <c:tx><c:v>Series A</c:v></c:tx>
+          <c:cat><c:strLit><c:pt idx="0"><c:v>Category 1</c:v></c:pt><c:pt idx="1"><c:v>Category 2</c:v></c:pt></c:strLit></c:cat>
+          <c:val><c:numLit><c:pt idx="0"><c:v>42</c:v></c:pt><c:pt idx="1"><c:v>88</c:v></c:pt></c:numLit></c:val>
+        </c:ser>
+      </c:barChart>
+      <c:valAx><c:axId val="1"/><c:axPos val="b"/></c:valAx>
+      <c:valAx><c:axId val="2"/><c:axPos val="r"/></c:valAx>
+    </c:plotArea>
+    <c:legend><c:legendPos val="r"/></c:legend>
+  </c:chart>
+</c:chartSpace>"#;
+        let model = parse_chart_xml(xml).expect("parse narrow bar chart");
+        let mut fonts = FontManager::new();
+        // Narrow bounds where bw * 0.30 < 58.0 and bw * 0.32 < 38.0 previously panicked in f64::clamp
+        for bounds in [
+            [0.0, 0.0, 60.0, 40.0],
+            [0.0, 0.0, 100.0, 18.0],
+            [0.0, 0.0, 12.0, 12.0],
+        ] {
+            let cmds = render_chart_to_scene(&model, bounds, &mut fonts);
+            assert!(
+                !cmds.is_empty(),
+                "narrow chart bounds {bounds:?} should render without panicking"
+            );
+        }
     }
 }

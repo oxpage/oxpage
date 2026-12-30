@@ -11,7 +11,7 @@
     clippy::print_stderr
 )]
 
-use crate::emf_wmf::{decode_metafile_to_scene, is_emf, is_wmf};
+use crate::emf_wmf::{decode_metafile_to_scene, extract_emf_bitmap_png, is_emf, is_wmf};
 use crate::scene_render::{
     apply_color_modifiers_to_cmds, compute_image_crop_and_dst, is_svg_bytes,
     rasterize_effect_sublayer_rgba, rasterize_svg_to_rgba,
@@ -1538,6 +1538,7 @@ fn emit_scene_cmds_pdf(
                 if nest_depth < MAX_PDF_NEST_DEPTH
                     && (is_emf(raw) || is_wmf(raw))
                     && let Some(mut sub_cmds) = decode_metafile_to_scene(raw, dst_bbox, *transform)
+                    && !sub_cmds.is_empty()
                 {
                     apply_color_modifiers_to_cmds(&mut sub_cmds, *alpha, *grayscale);
                     content.save_state();
@@ -1570,6 +1571,12 @@ fn emit_scene_cmds_pdf(
                     content.restore_state();
                     continue;
                 }
+                let emf_bitmap = if is_emf(raw) {
+                    extract_emf_bitmap_png(raw)
+                } else {
+                    None
+                };
+                let raw: &[u8] = emf_bitmap.as_deref().unwrap_or(raw.as_slice());
 
                 let Some(img_name) = state.get_or_add_image(
                     media_key,

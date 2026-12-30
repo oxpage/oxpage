@@ -2310,42 +2310,10 @@ pub fn build_preset_shape_ops(name: &str, guides: &[(String, i64)], w: f64, h: f
         "accentBorderCallout1" => build_line_callout(w, h, guides, 1, true, true),
         "accentBorderCallout2" => build_line_callout(w, h, guides, 2, true, true),
         "accentBorderCallout3" => build_line_callout(w, h, guides, 3, true, true),
-        "wedgeRectCallout" => {
-            let tx = w * (0.5 + adj_frac(guides, "adj1", -20833, -2.0, 2.0));
-            let ty = h * (0.5 + adj_frac(guides, "adj2", 62500, -2.0, 2.0));
-            polygon_ops(&[
-                (0.0, 0.0),
-                (w, 0.0),
-                (w, h),
-                (w * 0.42, h),
-                (tx, ty),
-                (w * 0.22, h),
-                (0.0, h),
-            ])
-        }
+        "wedgeRectCallout" => build_wedge_callout(w, h, 0.0, guides),
         "wedgeRoundRectCallout" => {
             let r = min_side * adj_frac(guides, "adj3", 16667, 0.0, 0.35);
-            let k = r * KAPPA;
-            let tx = w * (0.5 + adj_frac(guides, "adj1", -20833, -2.0, 2.0));
-            let ty = h * (0.5 + adj_frac(guides, "adj2", 62500, -2.0, 2.0));
-            let base_w = (w * 0.20).min((w - 2.0 * r).max(4.0));
-            let base_l = (tx - base_w * 0.5).clamp(r, (w - r - base_w).max(r));
-            let base_r = (base_l + base_w).min(w - r).max(base_l + 4.0);
-            vec![
-                PathOp::MoveTo(r, 0.0),
-                PathOp::LineTo(w - r, 0.0),
-                PathOp::CubicTo(w - r + k, 0.0, w, r - k, w, r),
-                PathOp::LineTo(w, h - r),
-                PathOp::CubicTo(w, h - r + k, w - r + k, h, w - r, h),
-                PathOp::LineTo(base_r, h),
-                PathOp::LineTo(tx, ty),
-                PathOp::LineTo(base_l, h),
-                PathOp::LineTo(r, h),
-                PathOp::CubicTo(r - k, h, 0.0, h - r + k, 0.0, h - r),
-                PathOp::LineTo(0.0, r),
-                PathOp::CubicTo(0.0, r - k, r - k, 0.0, r, 0.0),
-                PathOp::Close,
-            ]
+            build_wedge_callout(w, h, r, guides)
         }
         "wedgeEllipseCallout" => {
             let cx = w * 0.5;
@@ -2935,4 +2903,101 @@ pub fn build_preset_shape_ops(name: &str, guides: &[(String, i64)], w: f64, h: f
         // Unknown custom/future preset fallback
         _ => rect_path_ops(0.0, 0.0, w, h),
     }
+}
+
+/// Build `wedgeRectCallout` (`r == 0`) or `wedgeRoundRectCallout` (`r > 0`) per ECMA-376,
+/// attaching the pointer tail to whichever of the 4 edges (`top`, `right`, `bottom`, `left`)
+/// the callout target `(tx, ty)` lies outside of.
+fn build_wedge_callout(w: f64, h: f64, raw_r: f64, guides: &[(String, i64)]) -> Vec<PathOp> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum TailEdge {
+        None,
+        Top,
+        Right,
+        Bottom,
+        Left,
+    }
+
+    let r = raw_r.clamp(0.0, w.min(h) * 0.5);
+    let k = r * KAPPA;
+    let tx = w * (0.5 + adj_frac(guides, "adj1", -20833, -2.0, 2.0));
+    let ty = h * (0.5 + adj_frac(guides, "adj2", 62500, -2.0, 2.0));
+
+    let edge = if tx >= 0.0 && tx <= w && ty >= 0.0 && ty <= h {
+        TailEdge::None
+    } else {
+        let dx_n = (tx - w * 0.5) / w.max(1e-6);
+        let dy_n = (ty - h * 0.5) / h.max(1e-6);
+        if dy_n.abs() >= dx_n.abs() {
+            if dy_n < 0.0 {
+                TailEdge::Top
+            } else {
+                TailEdge::Bottom
+            }
+        } else if dx_n > 0.0 {
+            TailEdge::Right
+        } else {
+            TailEdge::Left
+        }
+    };
+
+    let span_h = (w - 2.0 * r).max(0.0);
+    let base_w = (w * 0.20).min(span_h);
+    let base_l = (tx - base_w * 0.5).clamp(r, r + (span_h - base_w).max(0.0));
+    let base_r = base_l + base_w;
+
+    let span_v = (h - 2.0 * r).max(0.0);
+    let base_h = (h * 0.20).min(span_v);
+    let base_t = (ty - base_h * 0.5).clamp(r, r + (span_v - base_h).max(0.0));
+    let base_b = base_t + base_h;
+
+    let mut ops = Vec::with_capacity(20);
+    ops.push(PathOp::MoveTo(r, 0.0));
+
+    // Top edge: left -> right
+    if edge == TailEdge::Top && base_w > 1e-3 {
+        ops.push(PathOp::LineTo(base_l, 0.0));
+        ops.push(PathOp::LineTo(tx, ty));
+        ops.push(PathOp::LineTo(base_r, 0.0));
+    }
+    ops.push(PathOp::LineTo(w - r, 0.0));
+    if r > 1e-4 {
+        ops.push(PathOp::CubicTo(w - r + k, 0.0, w, r - k, w, r));
+    }
+
+    // Right edge: top -> bottom
+    if edge == TailEdge::Right && base_h > 1e-3 {
+        ops.push(PathOp::LineTo(w, base_t));
+        ops.push(PathOp::LineTo(tx, ty));
+        ops.push(PathOp::LineTo(w, base_b));
+    }
+    ops.push(PathOp::LineTo(w, h - r));
+    if r > 1e-4 {
+        ops.push(PathOp::CubicTo(w, h - r + k, w - r + k, h, w - r, h));
+    }
+
+    // Bottom edge: right -> left
+    if edge == TailEdge::Bottom && base_w > 1e-3 {
+        ops.push(PathOp::LineTo(base_r, h));
+        ops.push(PathOp::LineTo(tx, ty));
+        ops.push(PathOp::LineTo(base_l, h));
+    }
+    ops.push(PathOp::LineTo(r, h));
+    if r > 1e-4 {
+        ops.push(PathOp::CubicTo(r - k, h, 0.0, h - r + k, 0.0, h - r));
+    }
+
+    // Left edge: bottom -> top
+    if edge == TailEdge::Left && base_h > 1e-3 {
+        ops.push(PathOp::LineTo(0.0, base_b));
+        ops.push(PathOp::LineTo(tx, ty));
+        ops.push(PathOp::LineTo(0.0, base_t));
+    }
+    ops.push(PathOp::LineTo(0.0, r));
+    if r > 1e-4 {
+        ops.push(PathOp::CubicTo(0.0, r - k, r - k, 0.0, r, 0.0));
+    }
+
+    ops.push(PathOp::Close);
+    ops
 }

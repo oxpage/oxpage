@@ -71,6 +71,151 @@ pub fn decode_metafile_to_scene(
     }
 }
 
+/// Extract the primary embedded raster DIB/JPEG/PNG bitmap from an Enhanced Metafile (EMF)
+/// (`EMR_STRETCHDIBITS` = 81, `EMR_SETDIBITSTODEVICE` = 80, `EMR_BITBLT` = 76, `EMR_STRETCHBLT` = 77)
+/// and encode it as PNG bytes so raster-wrapped EMFs render identically in SVG, PNG, and PDF.
+pub fn extract_emf_bitmap_png(bytes: &[u8]) -> Option<Vec<u8>> {
+    if !is_emf(bytes) {
+        return None;
+    }
+    let s = LeSlice::new(bytes);
+    let mut off = 0usize;
+    let mut records = 0usize;
+
+    while off + 8 <= bytes.len() && records < MAX_METAFILE_RECORDS {
+        let rtype = s.u32_at(off)?;
+        let rsize = s.u32_at(off + 4)? as usize;
+        if rsize < 8 || off.checked_add(rsize)? > bytes.len() {
+            break;
+        }
+        let rec = &bytes[off..off + rsize];
+        let rs = LeSlice::new(rec);
+
+        // Extract (off_bmi, cb_bmi, off_bits, cb_bits) per MS-EMF record layout
+        let dib_offsets: Option<(usize, usize, usize, usize)> = match rtype {
+            // EMR_SETDIBITSTODEVICE (80) / EMR_STRETCHDIBITS (81)
+            80 | 81 if rsize >= 64 => Some((
+                rs.u32_at(48)? as usize,
+                rs.u32_at(52)? as usize,
+                rs.u32_at(56)? as usize,
+                rs.u32_at(60)? as usize,
+            )),
+            // EMR_BITBLT (76) / EMR_STRETCHBLT (77)
+            76 | 77 if rsize >= 100 => Some((
+                rs.u32_at(84)? as usize,
+                rs.u32_at(88)? as usize,
+                rs.u32_at(92)? as usize,
+                rs.u32_at(96)? as usize,
+            )),
+            _ => None,
+        };
+
+        if let Some((off_bmi, cb_bmi, off_bits, cb_bits)) = dib_offsets
+            && cb_bmi >= 40
+            && cb_bits > 0
+            && let Some(bmi) = rs.subslice(off_bmi, cb_bmi)
+            && let Some(bits) = rs.subslice(off_bits, cb_bits)
+            && let Some(png) = decode_dib_to_png(bmi, bits)
+        {
+            return Some(png);
+        }
+
+        off += rsize;
+        records += 1;
+        if rtype == 14 {
+            break;
+        }
+    }
+    None
+}
+
+fn decode_dib_to_png(bmi: &[u8], bits: &[u8]) -> Option<Vec<u8>> {
+    const MAX_DIM: u32 = 8192;
+    const MAX_PIXELS: u64 = 33_554_432;
+
+    if bmi.len() < 40 || bits.is_empty() {
+        return None;
+    }
+    let bs = LeSlice::new(bmi);
+    let bi_width = bs.i32_at(4)?;
+    let bi_height = bs.i32_at(8)?;
+    let bi_bit_count = bs.u16_at(14)?;
+    let bi_comp = bs.u32_at(16)?;
+
+    // BI_JPEG (4) or BI_PNG (5): payload is already JPEG or PNG
+    if bi_comp == 5 && bits.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some(bits.to_vec());
+    }
+    if bi_comp == 4 || bi_comp == 5 {
+        let img = image::load_from_memory(bits).ok()?;
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).ok()?;
+        return Some(out.into_inner());
+    }
+
+    let w = u32::try_from(bi_width).ok()?;
+    let h = bi_height.unsigned_abs();
+    if w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM || u64::from(w) * u64::from(h) > MAX_PIXELS {
+        return None;
+    }
+
+    // Fast path for Windows GDI 32bpp BI_RGB (BGRA / BGRX where alpha byte is commonly all 0x00)
+    if bi_comp == 0 && bi_bit_count == 32 {
+        let row_bytes = (w as usize).checked_mul(4)?;
+        let expected = row_bytes.checked_mul(h as usize)?;
+        if bits.len() >= expected {
+            let bottom_up = bi_height > 0;
+            let all_alpha_zero = bits[..expected]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|px| px[3] == 0);
+            let mut rgba = Vec::with_capacity(expected);
+            for y in 0..h as usize {
+                let src_y = if bottom_up { (h as usize) - 1 - y } else { y };
+                let row = &bits[src_y * row_bytes..(src_y + 1) * row_bytes];
+                for px in row.as_chunks::<4>().0 {
+                    rgba.push(px[2]);
+                    rgba.push(px[1]);
+                    rgba.push(px[0]);
+                    rgba.push(if all_alpha_zero { 255 } else { px[3] });
+                }
+            }
+            let img = image::RgbaImage::from_raw(w, h, rgba)?;
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgba8(img)
+                .write_to(&mut out, image::ImageFormat::Png)
+                .ok()?;
+            return Some(out.into_inner());
+        }
+    }
+
+    // General DIB path (1/4/8/16/24/32bpp, RLE4/RLE8, BI_BITFIELDS): prepend 14-byte BM header
+    let total_len = 14usize.checked_add(bmi.len())?.checked_add(bits.len())?;
+    let bf_size = u32::try_from(total_len).ok()?;
+    let bf_off_bits = u32::try_from(14usize.checked_add(bmi.len())?).ok()?;
+    let mut bmp = Vec::with_capacity(total_len);
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&bf_size.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&bf_off_bits.to_le_bytes());
+    bmp.extend_from_slice(bmi);
+    bmp.extend_from_slice(bits);
+
+    let img = image::load_from_memory_with_format(&bmp, image::ImageFormat::Bmp).ok()?;
+    let mut rgba = img.to_rgba8();
+    if bi_bit_count == 32 && rgba.pixels().all(|p| p.0[3] == 0) {
+        for p in rgba.pixels_mut() {
+            p.0[3] = 255;
+        }
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(rgba)
+        .write_to(&mut out, image::ImageFormat::Png)
+        .ok()?;
+    Some(out.into_inner())
+}
+
 #[derive(Clone, Copy)]
 struct LeSlice<'a> {
     data: &'a [u8],

@@ -9,7 +9,7 @@
 )]
 
 use crate::effects::{build_outer_effect_pixmap, composite_effect_layer};
-use crate::emf_wmf::{decode_metafile_to_scene, is_emf, is_wmf};
+use crate::emf_wmf::{decode_metafile_to_scene, extract_emf_bitmap_png, is_emf, is_wmf};
 use base64::Engine as _;
 use oxpage_font::FontManager;
 use oxpage_model::{
@@ -693,6 +693,7 @@ fn emit_svg_cmds(
                 if nest_depth < MAX_METAFILE_NEST_DEPTH
                     && (is_emf(raw) || is_wmf(raw))
                     && let Some(mut sub_cmds) = decode_metafile_to_scene(raw, dst_bbox, *transform)
+                    && !sub_cmds.is_empty()
                 {
                     apply_color_modifiers_to_cmds(&mut sub_cmds, *alpha, *grayscale);
                     svg.push_str("  <g data-metafile=\"vector\">\n");
@@ -700,6 +701,12 @@ fn emit_svg_cmds(
                     svg.push_str("  </g>\n");
                     continue;
                 }
+                let emf_bitmap = if is_emf(raw) {
+                    extract_emf_bitmap_png(raw)
+                } else {
+                    None
+                };
+                let raw: &[u8] = emf_bitmap.as_deref().unwrap_or(raw.as_slice());
 
                 let has_crop = src_crop.iter().any(|&v| v > 1e-4);
                 let direct_mime = if raw.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -720,7 +727,7 @@ fn emit_svg_cmds(
                     && !*grayscale
                     && let Some(m) = direct_mime
                 {
-                    (m, std::borrow::Cow::Borrowed(raw.as_slice()))
+                    (m, std::borrow::Cow::Borrowed(raw))
                 } else {
                     let decoded = if is_svg_bytes(raw) {
                         let tw = ((dst_bbox[2] - dst_bbox[0]).max(1.0) * 2.0).ceil() as u32;
@@ -1418,6 +1425,7 @@ fn render_cmds_to_pixmap(
                 if nest_depth < MAX_METAFILE_NEST_DEPTH
                     && (is_emf(raw) || is_wmf(raw))
                     && let Some(mut sub_cmds) = decode_metafile_to_scene(raw, dst_bbox, *transform)
+                    && !sub_cmds.is_empty()
                 {
                     apply_color_modifiers_to_cmds(&mut sub_cmds, *alpha, *grayscale);
                     let pushed_clip = clip_ops.is_none() && *transform == Affine2D::identity();
@@ -1450,6 +1458,12 @@ fn render_cmds_to_pixmap(
                     }
                     continue;
                 }
+                let emf_bitmap = if is_emf(raw) {
+                    extract_emf_bitmap_png(raw)
+                } else {
+                    None
+                };
+                let raw: &[u8] = emf_bitmap.as_deref().unwrap_or(raw.as_slice());
 
                 let dst_x = dst_bbox[0] as f32 * scale;
                 let dst_y = dst_bbox[1] as f32 * scale;

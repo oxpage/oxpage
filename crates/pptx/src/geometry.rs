@@ -84,7 +84,24 @@ pub fn shape_text_to_slide(parent_tf: Affine2D, xfrm: &Transform2D) -> Affine2D 
 
     let local = Affine2D::around_center(x + w * 0.5, y + h * 0.5, rot_deg, false, false)
         .multiply(Affine2D::translate(x, y));
-    parent_tf.multiply(local)
+    let combined = parent_tf.multiply(local);
+
+    // Per ECMA-376 / PowerPoint, `flipH`/`flipV` on a parent group flips shape geometry but
+    // never mirrors text glyphs backwards. When the combined transform has a negative determinant
+    // (an odd number of reflections inherited from ancestor groups), un-mirror the text frame
+    // around its center so glyphs remain upright and readable inside the exact same bounds.
+    let det = combined.a * combined.d - combined.b * combined.c;
+    if det < 0.0 {
+        let unflip_x = combined.a.abs() >= combined.b.abs() && combined.a < 0.0;
+        let cancel = if unflip_x {
+            Affine2D::around_center(w * 0.5, h * 0.5, 0.0, true, false)
+        } else {
+            Affine2D::around_center(w * 0.5, h * 0.5, 0.0, false, true)
+        };
+        combined.multiply(cancel)
+    } else {
+        combined
+    }
 }
 
 /// Transform every `PathOp` by `m`.

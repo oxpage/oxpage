@@ -415,6 +415,14 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
                         drw.rot_deg = (rot as f64) / 60000.0;
                     }
                 }
+                b"blip" => {
+                    drw.rid = attr_str(e, b"embed").or_else(|| attr_str(e, b"link"));
+                }
+                b"srcRect" => {
+                    if let Some(l) = attr_i64(e, b"l") {
+                        drw.crop_left = (l as f64) / 100000.0;
+                    }
+                }
                 b"txbxContent" => {
                     textbox_blocks = parse_blocks_until(r, b"txbxContent");
                 }

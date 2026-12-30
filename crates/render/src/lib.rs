@@ -13,7 +13,7 @@ pub mod emf_wmf;
 pub mod pdf_export;
 pub mod scene_render;
 pub use effects::gaussian_blur_pixmap;
-pub use emf_wmf::{decode_metafile_to_scene, is_emf, is_wmf};
+pub use emf_wmf::{decode_metafile_to_scene, extract_emf_bitmap_png, is_emf, is_wmf};
 pub use pdf_export::{layout_page_to_scene, render_layout_pages_pdf, render_scene_pages_pdf};
 pub use scene_render::{
     render_scene_png, render_scene_svg, render_scene_svg_with_media, svg_to_pixmap,
@@ -1464,5 +1464,95 @@ mod tests {
         ));
         assert!(!svg.contains(r#"textLength="32.00""#));
         assert!(!svg.contains(r#"textLength="500.00""#));
+    }
+
+    #[test]
+    fn emf_stretchdibits_32bpp_bgrx_decodes_to_opaque_png_svg_and_pdf() {
+        let mut emf = Vec::new();
+        // 1. EMR_HEADER
+        let mut hdr = vec![0u8; 80];
+        hdr[8..12].copy_from_slice(&4i32.to_le_bytes());
+        hdr[12..16].copy_from_slice(&4i32.to_le_bytes());
+        hdr[24..28].copy_from_slice(&1000i32.to_le_bytes());
+        hdr[28..32].copy_from_slice(&1000i32.to_le_bytes());
+        hdr[32..36].copy_from_slice(&0x464D_4520u32.to_le_bytes());
+        push_emf_record(&mut emf, 1, &hdr);
+
+        // 2. EMR_STRETCHDIBITS (type 81): 80-byte record header = 8 + 72 payload before BMI + bits
+        let mut payload = vec![0u8; 72];
+        let off_bmi: u32 = 80;
+        let cb_bmi: u32 = 40;
+        let off_bits: u32 = 120;
+        let cb_bits: u32 = 4 * 4 * 4;
+        // Record offsets 48..64 correspond to payload offsets 40..56
+        payload[40..44].copy_from_slice(&off_bmi.to_le_bytes());
+        payload[44..48].copy_from_slice(&cb_bmi.to_le_bytes());
+        payload[48..52].copy_from_slice(&off_bits.to_le_bytes());
+        payload[52..56].copy_from_slice(&cb_bits.to_le_bytes());
+
+        // BITMAPINFOHEADER (40 bytes): 4x4 bottom-up, 32bpp BI_RGB
+        let mut bmi = vec![0u8; 40];
+        bmi[0..4].copy_from_slice(&40u32.to_le_bytes());
+        bmi[4..8].copy_from_slice(&4i32.to_le_bytes());
+        bmi[8..12].copy_from_slice(&4i32.to_le_bytes());
+        bmi[12..14].copy_from_slice(&1u16.to_le_bytes());
+        bmi[14..16].copy_from_slice(&32u16.to_le_bytes());
+        bmi[16..20].copy_from_slice(&0u32.to_le_bytes());
+        payload.extend_from_slice(&bmi);
+
+        // 4x4 BGRX pixels (B=30, G=160, R=240, X=0 -> Windows GDI opaque orange-red)
+        for _ in 0..16 {
+            payload.extend_from_slice(&[30, 160, 240, 0]);
+        }
+        push_emf_record(&mut emf, 81, &payload);
+        push_emf_record(&mut emf, 14, &[0u8; 12]); // EMR_EOF
+
+        assert!(is_emf(&emf));
+        let extracted = extract_emf_bitmap_png(&emf).expect("extract embedded DIB");
+        let img = image::load_from_memory(&extracted)
+            .expect("decode extracted png")
+            .to_rgba8();
+        assert_eq!((img.width(), img.height()), (4, 4));
+        assert_eq!(img.get_pixel(0, 0).0, [240, 160, 30, 255]);
+
+        // Verify full render pipeline (PNG, SVG with media, PDF) falls through empty vector EMF to raster bitmap
+        let mut media = HashMap::new();
+        media.insert("photo.emf".to_string(), emf);
+        let page = ScenePage {
+            page_index: 0,
+            name: "EMF Raster".to_string(),
+            width_pt: 100.0,
+            height_pt: 100.0,
+            cmds: vec![SceneCmd::DrawImage {
+                bbox_pt: [10.0, 10.0, 90.0, 90.0],
+                transform: Affine2D::identity(),
+                crop: [0.0; 4],
+                alpha: 1.0,
+                grayscale: false,
+                clip_ops: None,
+                media_key: "photo.emf".to_string(),
+            }],
+        };
+
+        let svg = render_scene_svg_with_media(&page, &media);
+        assert!(
+            svg.contains("data:image/png;base64,"),
+            "raster EMF must emit embedded PNG data URI in SVG"
+        );
+
+        let mut fonts = FontManager::new();
+        let png = render_scene_png(&page, &media, 72.0, &mut fonts).expect("png ok");
+        let rendered = image::load_from_memory(&png)
+            .expect("decode png")
+            .to_rgba8();
+        let center = rendered.get_pixel(50, 50);
+        assert!(
+            center[0] > 220 && center[1] > 140 && center[2] < 60,
+            "expected opaque orange-red raster EMF in PNG, got {center:?}"
+        );
+
+        let pdf = render_scene_pages_pdf(&[page], &media, &mut fonts).expect("pdf ok");
+        assert!(pdf.starts_with(b"%PDF-1.7"));
+        assert!(String::from_utf8_lossy(&pdf).contains("/XObject"));
     }
 }

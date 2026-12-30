@@ -2680,4 +2680,84 @@ mod tests {
             other => panic!("unexpected diagonal path ops: {other:?}"),
         }
     }
+
+    #[test]
+    fn test_wedge_callout_four_edges_and_flipped_group_text_upright() {
+        // 1. Top-edge wedgeRoundRectCallout (adj2 < -50000 points above top edge y < 0)
+        let top_ops = build_geometry_ops(
+            &GeometrySpec::Preset {
+                name: "wedgeRoundRectCallout".to_string(),
+                guides: vec![
+                    ("adj1".to_string(), -22423),
+                    ("adj2".to_string(), -104682),
+                    ("adj3".to_string(), 16667),
+                ],
+            },
+            200.0,
+            100.0,
+        );
+        let top_bb = compute_path_bbox(&top_ops);
+        assert!(
+            top_bb[1] < -50.0,
+            "top-edge callout tip must protrude above y=0, got bbox {top_bb:?}"
+        );
+        assert!(
+            (top_bb[3] - 100.0).abs() < 1e-3,
+            "top-edge callout must not protrude below bottom edge, got bbox {top_bb:?}"
+        );
+
+        // 2. Right-edge wedgeRectCallout (adj1 > 50000)
+        let right_ops = build_geometry_ops(
+            &GeometrySpec::Preset {
+                name: "wedgeRectCallout".to_string(),
+                guides: vec![("adj1".to_string(), 90000), ("adj2".to_string(), 0)],
+            },
+            200.0,
+            100.0,
+        );
+        let right_bb = compute_path_bbox(&right_ops);
+        assert!(
+            right_bb[2] > 250.0,
+            "right-edge callout tip must protrude right of x=200, got bbox {right_bb:?}"
+        );
+
+        // 3. Flipped parent group (flipH) must keep shape_text_to_slide un-mirrored (det > 0)
+        let grp_xfrm = Transform2D {
+            off_x: 100 * 12700,
+            off_y: 50 * 12700,
+            ext_cx: 300 * 12700,
+            ext_cy: 150 * 12700,
+            ch_off_x: Some(0),
+            ch_off_y: Some(0),
+            ch_ext_cx: Some(300 * 12700),
+            ch_ext_cy: Some(150 * 12700),
+            flip_h: true,
+            ..Transform2D::default()
+        };
+        let parent_tf = group_child_transform(Affine2D::identity(), &grp_xfrm);
+        let child_xfrm = Transform2D {
+            off_x: 20 * 12700,
+            off_y: 10 * 12700,
+            ext_cx: 100 * 12700,
+            ext_cy: 40 * 12700,
+            has_off: true,
+            has_ext: true,
+            ..Transform2D::default()
+        };
+        let text_tf = shape_text_to_slide(parent_tf, &child_xfrm);
+        let det = text_tf.a * text_tf.d - text_tf.b * text_tf.c;
+        assert!(
+            det > 0.0,
+            "text transform inside flipH group must have positive det, got {det} ({text_tf:?})"
+        );
+        assert!(
+            text_tf.a > 0.0,
+            "text horizontal axis must remain left-to-right, got a={}",
+            text_tf.a
+        );
+        // Center of child text box (50, 20) still maps to mirrored group position (100 + (300 - 70), 50 + 30) = (330, 80)
+        let (cx, cy) = text_tf.transform_point(50.0, 20.0);
+        assert!((cx - 330.0).abs() < 1e-4, "expected cx=330, got {cx}");
+        assert!((cy - 80.0).abs() < 1e-4, "expected cy=80, got {cy}");
+    }
 }

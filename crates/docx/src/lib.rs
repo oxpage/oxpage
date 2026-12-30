@@ -3003,4 +3003,54 @@ mod tests {
         assert_eq!(tbl.rows[0].height_twips, Some(720));
         assert_eq!(tbl.rows[0].height_rule, LineSpacingRule::AtLeast);
     }
+
+    #[test]
+    fn parse_non_empty_blip_with_extlst_and_src_rect() {
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+            xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+            xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+  <w:body>
+    <w:p>
+      <w:r>
+        <w:drawing>
+          <wp:inline>
+            <wp:extent cx="3810000" cy="2540000"/>
+            <a:graphic><a:graphicData>
+              <pic:pic>
+                <pic:blipFill>
+                  <a:blip r:embed="rIdAerial">
+                    <a:extLst><a:ext uri="{28A0092B-C50C-407E-A947-70E740481C1C}"/></a:extLst>
+                  </a:blip>
+                  <a:srcRect l="10000"></a:srcRect>
+                </pic:blipFill>
+              </pic:pic>
+            </a:graphicData></a:graphic>
+          </wp:inline>
+        </w:drawing>
+      </w:r>
+    </w:p>
+  </w:body>
+</w:document>"#;
+        let bytes = build_docx_zip(&[("word/document.xml", doc_xml.as_bytes())]);
+        let doc = parse_docx_bytes(&bytes).expect("parse docx");
+        let Block::Paragraph(p) = &doc.sections[0].blocks[0] else {
+            panic!("expected paragraph");
+        };
+        let drawing = p
+            .items
+            .iter()
+            .find_map(|it| match it {
+                ParaItem::Run(Run {
+                    content: RunContent::Drawing(d),
+                    ..
+                }) => Some(d),
+                _ => None,
+            })
+            .expect("expected simple drawing with embedded blip");
+        assert_eq!(drawing.rid.as_deref(), Some("rIdAerial"));
+        assert!((drawing.crop_left - 0.1).abs() < 1e-6);
+    }
 }
