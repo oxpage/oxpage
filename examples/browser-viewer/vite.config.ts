@@ -108,6 +108,10 @@ function oxpageStaticAssetsPlugin(): Plugin {
       if (existsSync(socialSrc)) {
         copyFileSync(socialSrc, path.join(outAssets, "social-preview.png"));
       }
+      const demoGifSrc = path.join(assetsDir, "oxpage-demo.gif");
+      if (existsSync(demoGifSrc)) {
+        copyFileSync(demoGifSrc, path.join(outAssets, "oxpage-demo.gif"));
+      }
       const fontsSrcDir = path.join(assetsDir, "fonts");
       if (existsSync(fontsSrcDir)) {
         const outFonts = path.join(outAssets, "fonts");
