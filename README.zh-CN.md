@@ -29,6 +29,14 @@
 > - **预览兼容输入**：`.wps` · `.et` · `.dps`（自动识别 OOXML / OLE2 容器）· 旧版二进制 Office（`.doc` · `.xls` · `.ppt`）
 > - **统一输出后端**：**SVG**（内嵌图片矢量预览）· **PNG**（`tiny-skia`，36–300 DPI）· **矢量 PDF 1.7**（`pdf-writer`）· **XLSX 虚拟视口**
 
+<p align="center">
+  <a href="https://oxpage.cc/zh-CN/">
+    <img src="./assets/oxpage-demo.gif" alt="oxpage 浏览器 WebAssembly 离线预览演示 — PPTX / XLSX / DOCX 实时渲染与集成代码" width="100%" />
+  </a>
+  <br/>
+  <sub><strong>100% 浏览器 WebAssembly 零上传离线演示（<a href="https://oxpage.cc/zh-CN/">oxpage.cc</a>）</strong> — PPTX / XLSX / DOCX 毫秒级矢量渲染，点击直接体验。</sub>
+</p>
+
 ---
 
 ## 真实渲染效果（由 `oxpage` 自身实时渲染）
