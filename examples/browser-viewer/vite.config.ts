@@ -1,4 +1,5 @@
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
@@ -11,6 +12,24 @@ const samplesDir = path.resolve(repoRoot, "examples/samples");
 const assetsDir = path.resolve(repoRoot, "assets");
 const SITE_ORIGIN = "https://oxpage.cc";
 const CUSTOM_DOMAIN = "oxpage.cc";
+
+function computeStaticAssetsHash(): string {
+  const hash = createHash("sha256");
+  const dirs = [path.join(assetsDir, "fonts"), samplesDir];
+  for (const dir of dirs) {
+    if (!existsSync(dir)) continue;
+    for (const file of readdirSync(dir).sort()) {
+      const full = path.join(dir, file);
+      if (statSync(full).isFile()) {
+        hash.update(file);
+        hash.update(readFileSync(full));
+      }
+    }
+  }
+  return hash.digest("hex").slice(0, 10);
+}
+
+const ASSETS_CONTENT_HASH = computeStaticAssetsHash();
 
 const MIME: Record<string, string> = {
   ".svg": "image/svg+xml",
@@ -145,6 +164,9 @@ function oxpageStaticAssetsPlugin(): Plugin {
 
 export default defineConfig({
   base: "./",
+  define: {
+    __OXPAGE_ASSETS_HASH__: JSON.stringify(ASSETS_CONTENT_HASH),
+  },
   plugins: [react(), tailwindcss(), oxpageStaticAssetsPlugin()],
   resolve: {
     alias: {
