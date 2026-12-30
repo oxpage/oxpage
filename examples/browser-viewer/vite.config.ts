@@ -99,6 +99,10 @@ function oxpageStaticAssetsPlugin(): Plugin {
       if (existsSync(logoSrc)) {
         copyFileSync(logoSrc, path.join(outAssets, "oxpage-logo.svg"));
       }
+      const qrSrc = path.join(assetsDir, "wechat-qr.png");
+      if (existsSync(qrSrc)) {
+        copyFileSync(qrSrc, path.join(outAssets, "wechat-qr.png"));
+      }
       const fontsSrcDir = path.join(assetsDir, "fonts");
       if (existsSync(fontsSrcDir)) {
         const outFonts = path.join(outAssets, "fonts");

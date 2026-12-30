@@ -5,7 +5,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UI_COPY, type Lang } from "@/data/i18n";
 import { cn } from "@/lib/utils";
 
-export type AppView = "playground" | "showcase" | "docs";
+export type AppView = "playground" | "showcase" | "docs" | "enterprise";
 
 interface NavbarProps {
   activeView: AppView;
@@ -20,6 +20,7 @@ export function Navbar({ activeView, lang, onSelectView, onChangeLang }: NavbarP
     { id: "playground", label: c.playground },
     { id: "showcase", label: c.showcase },
     { id: "docs", label: c.docs },
+    { id: "enterprise", label: c.enterprise },
   ];
 
   return (

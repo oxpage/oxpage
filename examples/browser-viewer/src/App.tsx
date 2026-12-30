@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createOxPage, type OxPage, type OxPageHandle } from "oxpage";
 import { DocsView } from "@/components/DocsView";
+import { EnterpriseView } from "@/components/EnterpriseView";
 import { FontGuideDialog } from "@/components/FontGuideDialog";
 import { Navbar, type AppView } from "@/components/Navbar";
 import { PlaygroundView } from "@/components/PlaygroundView";
@@ -34,6 +35,7 @@ function parseHash(): { view: AppView; docSlug: string } {
   if (hash.startsWith("docs/")) return { view: "docs", docSlug: hash.slice(5) || "quick-start" };
   if (hash === "docs") return { view: "docs", docSlug: "quick-start" };
   if (hash === "showcase") return { view: "showcase", docSlug: "quick-start" };
+  if (hash === "enterprise" || hash === "offline") return { view: "enterprise", docSlug: "quick-start" };
   return { view: "playground", docSlug: "quick-start" };
 }
 
@@ -196,7 +198,9 @@ export function App() {
         ? copy.showcaseTitle
         : activeView === "docs"
           ? copy.docsTitle
-          : copy.pageTitle;
+          : activeView === "enterprise"
+            ? copy.enterpriseTitle
+            : copy.pageTitle;
     syncDocumentSeo({
       lang,
       title,
@@ -615,6 +619,7 @@ export function App() {
               onExportPdf={() => void handleExportPdf()}
               onGoShowcase={() => navigate("showcase")}
               onGoFormatsDoc={() => navigate("docs", "formats")}
+              onGoEnterprise={() => navigate("enterprise")}
             />
           )}
 
@@ -637,6 +642,13 @@ export function App() {
               onOpenPlayground={() => navigate("playground")}
             />
           )}
+
+          {activeView === "enterprise" && (
+            <EnterpriseView
+              lang={lang}
+              onOpenPlayground={() => navigate("playground")}
+            />
+          )}
         </main>
 
         {/* Minimal Univer-style Footer */}
@@ -654,6 +666,9 @@ export function App() {
               </button>
               <button type="button" onClick={() => navigate("docs", "quick-start")} className="cursor-pointer hover:text-foreground">
                 {c.docs}
+              </button>
+              <button type="button" onClick={() => navigate("enterprise")} className="cursor-pointer hover:text-foreground">
+                {c.enterprise}
               </button>
               <a
                 href="https://github.com/oxpage/oxpage"

@@ -24,10 +24,12 @@ export const UI_COPY = {
       "Zero-AGPL, pure-Rust Office document layout & rendering engine in WebAssembly. Preview DOCX, PPTX, XLSX, XLSM, CSV, TSV, WPS & legacy Office and export vector PDF directly in the browser.",
     showcaseTitle: "oxpage Showcase — Live Rendered DOCX, PPTX, XLSX & CSV Templates",
     docsTitle: "oxpage Developer Docs — Rust, CLI, WebAssembly SDK & Supported Formats",
+    enterpriseTitle: "oxpage Enterprise & Offline Deployment — Client-Side WASM vs. Private Server",
     brandTag: "Pure Rust · WASM",
     playground: "Playground",
     showcase: "Showcase",
     docs: "Docs",
+    enterprise: "Enterprise / Offline",
     downloadSample: "Download Source",
     openFile: "Open Local File",
     exportPdf: "Export Vector PDF",
@@ -138,6 +140,16 @@ export const UI_COPY = {
     noteCompatTitle: "3. Legacy & Advanced Document Features",
     noteCompatBody:
       "Legacy formats (.doc, .xls, .ppt, .wps, .et, .dps) are in preview compatibility mode. Complex animations, VBA macros, advanced SmartArt effects, or DRM-encrypted files may differ from desktop Office.",
+    entCardBadge: "WASM vs. Private Server",
+    entCardTitle: "Need 1:1 Fonts on All Devices, PDF/OFD/CAD, or Air-Gapped Server Deployment?",
+    entCardDesc:
+      "This playground runs 100% client-side in WebAssembly (zero server, zero upload). Our Enterprise / Offline edition runs the exact same pure-Rust kernel on your intranet server with full OS fonts, PDFium/OFD/CAD, Univer editing, watermarks, and caching.",
+    entCardPoints: [
+      "1:1 native typography on all browsers & mobile (no font permission prompt)",
+      "Extended PDF / OFD / CAD preview + Univer collaborative editing",
+      "Air-gapped intranet deployment, dynamic watermarks & high-concurrency caching",
+    ],
+    entCardCta: "Compare Editions & Contact",
   },
   zh: {
     pageTitle: "oxpage — 纯 Rust 跨平台 Office 文档渲染引擎（DOCX / PPTX / XLSX → SVG / PNG / 矢量 PDF）",
@@ -145,10 +157,12 @@ export const UI_COPY = {
       "纯 Rust、零 AGPL 开源 Office 文档排版与渲染引擎：无需 LibreOffice，支持服务端原生及 100% 浏览器 WebAssembly 离线预览 DOCX、PPTX、XLSX、XLSM、CSV、WPS 及旧版 Office，并导出 SVG、PNG 与矢量 PDF 1.7。",
     showcaseTitle: "oxpage 案例展示 — 双语 DOCX / PPTX / XLSX / CSV 在线预览模板",
     docsTitle: "oxpage 开发文档 — Rust / CLI / 浏览器 WASM SDK 与支持格式清单",
+    enterpriseTitle: "oxpage 企业离线与私有化方案 — 纯前端 WASM vs. 私有化服务端对比",
     brandTag: "纯 Rust · WASM",
     playground: "在线演示",
     showcase: "案例展示",
     docs: "开发文档",
+    enterprise: "企业离线版",
     downloadSample: "下载源文件",
     openFile: "打开本地文件",
     exportPdf: "导出矢量 PDF",
@@ -259,5 +273,15 @@ export const UI_COPY = {
     noteCompatTitle: "3. 旧版格式与复杂特性边界",
     noteCompatBody:
       ".doc / .xls / .ppt / .wps / .et / .dps 当前为预览兼容模式；部分复杂动画、VBA 宏、高级 SmartArt 特效或加密 DRM 文档，呈现效果可能与桌面端原生 Office 存在差异。",
+    entCardBadge: "纯前端 WASM vs. 私有化服务端",
+    entCardTitle: "需要全端开箱 1:1 字体、PDF / OFD / CAD 或内网离线私有化部署？",
+    entCardDesc:
+      "当前演示站为纯前端零后端 WebAssembly 版（文档不出浏览器）。若需要面向多端访客免授权开箱 1:1 还原、扩展 PDF/OFD/CAD 预览、Univer 在线编辑、防泄密水印或断网私有化部署，可查看完整对比与企业离线方案。",
+    entCardPoints: [
+      "服务端直挂原厂字体库，所有浏览器与手机开箱 1:1 排版",
+      "扩展支持 PDF / OFD / CAD 预览与 Univer 在线协同编辑",
+      "支持内网离线部署、动态水印防泄密与高并发缓存",
+    ],
+    entCardCta: "查看对比与联系咨询",
   },
 } as const;

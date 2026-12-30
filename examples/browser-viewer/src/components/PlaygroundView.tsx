@@ -1,7 +1,10 @@
 import { useEffect, useRef, type ChangeEvent } from "react";
 import {
+  ArrowRight,
   ArrowUpRight,
+  Building2,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Code2,
@@ -86,6 +89,7 @@ export interface PlaygroundViewProps {
   onExportPdf: () => void;
   onGoShowcase: () => void;
   onGoFormatsDoc: () => void;
+  onGoEnterprise: () => void;
 }
 
 export function PlaygroundView({
@@ -130,6 +134,7 @@ export function PlaygroundView({
   onExportPdf,
   onGoShowcase,
   onGoFormatsDoc,
+  onGoEnterprise,
 }: PlaygroundViewProps) {
   const c = UI_COPY[lang];
   const frameRef = useRef<HTMLDivElement>(null);
@@ -724,6 +729,37 @@ export function PlaygroundView({
               <div className="font-semibold text-slate-700">{c.noteCompatTitle}</div>
               <p className="m-0 text-slate-500">{c.noteCompatBody}</p>
             </div>
+          </div>
+        </div>
+
+        {/* Concise Client-Side WASM vs. Enterprise / Offline Comparison Teaser Card */}
+        <div className="mt-4 rounded-xl border border-primary/20 bg-gradient-to-r from-[#f6f9ff] via-white to-[#f8fafc] px-5 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="min-w-0 flex-1 basis-[480px]">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="default" className="gap-1 px-2.5 py-0.5 text-[11px]">
+                  <Building2 className="size-3" />
+                  <span>{c.entCardBadge}</span>
+                </Badge>
+                <span className="text-[14px] font-bold text-foreground">{c.entCardTitle}</span>
+              </div>
+              <p className="mt-1.5 mb-0 text-[12.5px] leading-relaxed text-slate-600">
+                {c.entCardDesc}
+              </p>
+              <div className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1.5 text-[12px] text-slate-700">
+                {c.entCardPoints.map((pt) => (
+                  <span key={pt} className="inline-flex items-center gap-1.5 font-medium">
+                    <CheckCircle2 className="size-3.5 shrink-0 text-primary" />
+                    <span>{pt}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <Button variant="default" className="shrink-0" onClick={onGoEnterprise}>
+              <span>{c.entCardCta}</span>
+              <ArrowRight className="size-4" />
+            </Button>
           </div>
         </div>
       </div>
