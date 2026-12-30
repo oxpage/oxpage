@@ -52,10 +52,24 @@ jobs:
           fi
       - name: Deploy _site to oxpage/oxpage.github.io
         if: steps.check-key.outputs.enabled == 'true'
-        uses: peaceiris/actions-gh-pages@v4
-        with:
-          deploy_key: ${{ secrets.PAGES_DEPLOY_KEY }}
-          external_repository: oxpage/oxpage.github.io
-          publish_branch: main
-          publish_dir: ./_site
-          commit_message: "deploy: update oxpage Playground, Showcase & Docs (${{ github.sha }})"
+        env:
+          PAGES_DEPLOY_KEY: ${{ secrets.PAGES_DEPLOY_KEY }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$PAGES_DEPLOY_KEY" > ~/.ssh/pages_deploy_key
+          chmod 600 ~/.ssh/pages_deploy_key
+          ssh-keyscan -H github.com >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/pages_deploy_key -o IdentitiesOnly=yes"
+          TMP_DEPLOY="$(mktemp -d)"
+          git clone --depth 1 git@github.com:oxpage/oxpage.github.io.git "$TMP_DEPLOY"
+          find "$TMP_DEPLOY" -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          cp -a _site/. "$TMP_DEPLOY/"
+          cd "$TMP_DEPLOY"
+          git config user.name "oxpage"
+          git config user.email "oxpage@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "deploy: update oxpage Playground, Showcase, Enterprise & Docs (${GITHUB_SHA})"
+            git push origin main
+          fi
