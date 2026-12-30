@@ -130,18 +130,21 @@ export const UI_COPY = {
     footerCopy: "Pure-Rust, Zero-AGPL Office Document Engine · MIT OR Apache-2.0",
     dropTitle: "Drop any Office document to render locally",
     dropSub: "DOCX · PPTX · XLSX · CSV · DOC · XLS · PPT — 100% client-side WebAssembly",
-    notesTitle: "Browser Sandbox Notes — Why Local Files May Differ Slightly",
-    noteFontTitle: "1. Built-in Open-Source Suite & OS Font Sync",
+    notesTitle: "Pure Client-Side WebAssembly Limitations & Trade-Offs (When to Use Native Server)",
+    noteFontTitle: "1. Font Sandbox & Mobile Browser Limits",
     noteFontBody:
-      "Browsers block silent access to OS fonts for privacy. This demo preloads 14 open-source Office/Math/CJK fonts (Carlito, Caladea, Liberation, STIX Two Math, DejaVu, IPAPGothic, IPAPMincho, DroidSansFallback). For 100% native Microsoft YaHei / SimSun / MS PGothic fidelity, sync OS fonts in Chrome/Edge or load local files.",
+      "Browsers block silent OS font reads. Desktop Chrome/Edge can opt in via Local Font Access API, while mobile browsers (iOS/Android/WeChat), Safari, and Firefox only use the 14 bundled open-source fonts (dense CJK/proprietary Microsoft YaHei or SimSun layouts may shift slightly).",
     noteFontAction: "Load local .ttf/.otf",
-    noteSystemFontAction: "Sync OS system fonts (Chrome/Edge)",
-    noteSvgTitle: "2. SVG Canvas vs. Pixel-Exact PNG / PDF",
-    noteSvgBody:
-      "Live preview renders lightweight vector SVG in sub-millisecond time. For pixel-identical raster output matching server deployments, use PNG or Export Vector PDF (Rust/CLI server deployments automatically discover full system fonts).",
-    noteCompatTitle: "3. Legacy & Advanced Document Features",
-    noteCompatBody:
-      "Legacy formats (.doc, .xls, .ppt, .wps, .et, .dps) are in preview compatibility mode. Complex animations, VBA macros, advanced SmartArt effects, or DRM-encrypted files may differ from desktop Office.",
+    noteSystemFontAction: "Sync OS fonts (Desktop Chrome/Edge)",
+    notePerfTitle: "2. 32-Bit WASM Memory & Cold-Load Size",
+    notePerfBody:
+      "WASM runs single-threaded inside browser linear memory (~2.3 MB gzipped + open-source fonts). Files over 30–50 MB, high-res media decks, or giant sheets can feel heavy on mobile; native Rust server workers handle large files with ≤ 200 MB RAM.",
+    noteSecTitle: "3. No DRM / Anti-Download Protection",
+    noteSecBody:
+      "Pure client-side preview must transfer raw .docx/.pptx/.xlsx bytes to the browser, so users can save the original file from DevTools Network. Confidential intranet docs need server-side rendering with watermarks & access control.",
+    noteScaleTitle: "4. No Shared Cache & Format Scope",
+    noteScaleBody:
+      "Every visitor re-downloads and re-parses the same file (no cross-user cache). Native server / Enterprise deployments add shared caching, server OS fonts (1:1 everywhere), PDF/OFD/CAD, PPTX animation playback, and Univer editing.",
     entCardBadge: "Client-Side WASM · Self-Hosted Architecture",
     entCardTitle: "Running in Browser WebAssembly Sandbox (Zero Backend)",
     entCardDesc:
@@ -265,18 +268,21 @@ export const UI_COPY = {
     footerCopy: "纯 Rust 零 AGPL 开源办公文档引擎 · MIT OR Apache-2.0",
     dropTitle: "松开鼠标即可在浏览器本地渲染",
     dropSub: "支持 DOCX · PPTX · XLSX · CSV · DOC · XLS · PPT — 全程 WebAssembly 零上传",
-    notesTitle: "浏览器沙箱说明 — 本地文档排版可能产生差异的常见原因",
-    noteFontTitle: "1. 浏览器字体沙箱与系统字体授权（最常见）",
+    notesTitle: "纯前端 WebAssembly 的固有局限与选型边界（何时应切原生服务端）",
+    noteFontTitle: "1. 浏览器字体沙箱与移动端受限",
     noteFontBody:
-      "浏览器出于隐私保护禁止静默读取系统字体目录。演示站已内置 14 个开源 Office/数学/中日文字体（Carlito、Caladea、Liberation、STIX Two Math、DejaVu、IPAPGothic/Mincho、DroidSansFallback）。如需 100% 原厂微软雅黑/宋体/MS PGothic 效果，可在 Chrome/Edge 一键授权同步本机系统字体，或手动加载字体文件。",
+      "浏览器禁止静默读取系统字体：仅桌面 Chrome/Edge 可授权同步本机字体，手机端（iOS/安卓/微信）、Safari 与 Firefox 只能用内置 14 个开源替代字，复杂公文或微软雅黑/宋体密排文档可能存在细微行高折行差异。",
     noteFontAction: "手动加载 .ttf/.otf",
-    noteSystemFontAction: "一键同步本机系统字体（Chrome/Edge）",
-    noteSvgTitle: "2. SVG 矢量预览与 PNG / PDF 像素级渲染",
-    noteSvgBody:
-      "画布默认采用轻量级 SVG 实时预览（亚毫秒响应）；如需与服务端一致的像素级字形校验，可直接点击工具栏 PNG 或导出矢量 PDF（服务端 Rust / CLI 部署会自动读取完整系统字体库）。",
-    noteCompatTitle: "3. 旧版格式与复杂特性边界",
-    noteCompatBody:
-      ".doc / .xls / .ppt / .wps / .et / .dps 当前为预览兼容模式；部分复杂动画、VBA 宏、高级 SmartArt 特效或加密 DRM 文档，呈现效果可能与桌面端原生 Office 存在差异。",
+    noteSystemFontAction: "同步本机字体（桌面 Chrome/Edge）",
+    notePerfTitle: "2. 浏览器内存上限与首屏包体",
+    notePerfBody:
+      "WASM 运行在单线程 32 位线性内存中，首屏需加载约 2.3 MB（gzip）引擎与开源字体；超过 30–50 MB 或含大量高清图片的文档在手机端易卡顿/OOM，大文件更适合服务端原生 Rust 渲染。",
+    noteSecTitle: "3. 无法防下载与防泄密",
+    noteSecBody:
+      "纯前端预览必须把原始 .docx/.pptx/.xlsx 文件字节下发到浏览器内存，开发者工具 Network 面板即可直接保存原文件，无法实现企业级防下载、动态防泄密水印与权限审计。",
+    noteScaleTitle: "4. 无跨用户共享缓存与能力边界",
+    noteScaleBody:
+      "多人查看同一文档会在各自设备重复下载与解析；此外纯前端静态版不含 PDF/OFD/CAD、PPTX 动画放映、VBA 宏与协同编辑——政企高并发与全格式需求建议部署原生服务端方案。",
     entCardBadge: "纯前端 WASM · 私有化架构说明",
     entCardTitle: "当前演示运行在浏览器 WebAssembly 沙箱（零后端、零上传）",
     entCardDesc:

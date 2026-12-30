@@ -132,6 +132,17 @@ pnpm --dir examples/browser-viewer dev
 # Open http://127.0.0.1:4173
 ```
 
+#### Honest Trade-Offs: Pure Client-Side WASM vs. Native Rust Server
+
+Pure browser WebAssembly is great for privacy-first offline viewers and static hosting, but has inherent browser-sandbox limitations — **use the native Rust crate/CLI on a backend** when you hit these boundaries:
+
+| Limitation (Pure WASM) | Why | Native Rust Server Solution |
+| --- | --- | --- |
+| **Font sandbox & mobile limits** | Browsers block silent OS font access; only desktop Chrome/Edge support opt-in Local Font Access API. Mobile (iOS/Android/WeChat), Safari, and Firefox rely on bundled open-source fonts. | Mount full OS / corporate fonts directly on the server for **1:1 typography on every device**. |
+| **32-bit memory & cold-load size** | Single-threaded WASM heap + ~2.3 MB gzipped bundle + font downloads; > 30–50 MB files can lag or OOM on phones. | Native Rust worker (`≤ 200 MB` RAM) handles large multi-hundred-page files effortlessly. |
+| **No anti-download / DRM** | Raw `.docx`/`.pptx`/`.xlsx` bytes are sent to the browser and can be saved via DevTools Network. | Server-side rendering streams only rendered pages/tiles with dynamic watermarks & access control. |
+| **No cross-user cache** | Every viewer downloads and re-parses the same file independently. | Parse once, cache rendered pages in Redis/Valkey + object storage, serve thousands in ms. |
+
 ---
 
 ## Reproducible Benchmarks

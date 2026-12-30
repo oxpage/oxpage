@@ -41,6 +41,14 @@ const pdfBytes = doc.exportPdf();
 doc.dispose();
 ```
 
+## Limitations of Pure Client-Side WebAssembly
+
+Browser sandboxing imposes inherent trade-offs compared to deploying the native Rust `oxpage` crate on a backend:
+
+- **Font Sandbox & Mobile Limits**: Browsers block silent OS font reads. Preload open-source TTF/OTF fonts via `createOxPage({ fonts })` or use desktop Chrome/Edge `queryLocalFonts()`; mobile browsers, Safari, and Firefox cannot read system fonts directly.
+- **Memory & Cold-Load Size**: Runs in single-threaded 32-bit WASM (~2.3 MB gzipped + fonts). Recommended for files `<= 30–50 MB`; call `doc.dispose()` when switching files.
+- **No Anti-Download / Shared Cache**: Source Office bytes must be transferred to the client browser, and each user parses the file independently. For confidential documents, watermarks, or high-concurrency caching, run native Rust `oxpage` on your server.
+
 ## Build Locally from Source
 
 ```bash

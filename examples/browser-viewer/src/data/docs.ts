@@ -199,7 +199,24 @@ doc.dispose();`,
             ],
             callout: {
               title: "When to Add a Backend?",
-              body: "Pure WASM is ideal for offline viewers, privacy-first apps, and zero-cost GitHub Pages hosting. For DRM anti-download protection, server-side pixel watermarks, or 100 MB+ corporate documents without client font downloads, deploy the native Rust oxpage binary on your backend.",
+              body: "Pure WASM is ideal for offline viewers, privacy-first apps, and zero-cost static hosting. For DRM anti-download protection, server-side pixel watermarks, 1:1 OS fonts on mobile/Safari/Firefox, shared caching, or 50 MB+ documents, deploy the native Rust oxpage binary on your backend.",
+            },
+          },
+          {
+            id: "wasm-limitations",
+            title: "Known Limitations of Pure Client-Side WebAssembly",
+            paragraphs: [
+              "Pure client-side rendering has inherent browser sandbox trade-offs that every engineering team should evaluate before choosing WASM-only vs. server-side native Rust:",
+            ],
+            table: {
+              headers: ["Limitation", "Why It Happens in Browsers", "When to Switch to Native Rust Server"],
+              rows: [
+                ["Font Sandbox & Mobile Limits", "Browsers block silent OS font reads. Only desktop Chrome/Edge support opt-in Local Font Access API; iOS/Android/WeChat/Safari/Firefox only see bundled open-source fonts.", "Need 1:1 Microsoft YaHei / SimSun / corporate font fidelity on every phone & browser out of the box."],
+                ["32-Bit Memory & Bundle Size", "Single-threaded 32-bit WASM linear memory (~2.3 MB gzipped + fonts). Files > 30–50 MB or media-heavy decks can lag or OOM on mobile devices.", "Need to render 50–500 MB documents or high-DPI multi-page decks reliably on low-RAM mobile clients."],
+                ["No Anti-Download / DRM", "Raw .docx/.pptx/.xlsx bytes must be downloaded into browser memory; anyone can save the source file from DevTools Network.", "Need anti-download protection, server-baked dynamic watermarks, RBAC, or audit logs."],
+                ["No Shared Cache", "1,000 viewers reading the same document download and parse it 1,000 times independently.", "High-concurrency viewing where parsing once and serving cached pages in milliseconds matters."],
+                ["Format & Interaction Scope", "Pure WASM covers static Office/WPS preview without native C++ PDFium, OFD, CAD, full PPTX animation playback, or collaborative editing.", "Need PDF/OFD/CAD preview, PPTX animations, or Univer collaborative editing in one stack."],
+              ],
             },
           },
         ],
@@ -861,7 +878,24 @@ doc.dispose();`,
             ],
             callout: {
               title: "零后端 WASM 与服务端渲染如何选型？",
-              body: "零后端 WASM 适合注重隐私的本地查看器、开源工具与零成本 GitHub Pages 静态托管；如果业务需要防下载防泄密水印、超大文档服务端缓存秒开或全量中文字体免客户端下载，可在服务端直接运行原生 Rust oxpage 引擎。",
+              body: "零后端 WASM 适合注重隐私的本地查看器、开源工具与零成本静态托管；若涉及防下载防泄密、全端 1:1 原厂字体、多人共享缓存或超大文档，建议在服务端部署原生 Rust oxpage 引擎。",
+            },
+          },
+          {
+            id: "wasm-limitations",
+            title: "纯前端 WebAssembly 的固有局限与选型边界",
+            paragraphs: [
+              "受限于浏览器安全沙箱与运行时机制，纯前端 WASM 方案存在以下客观局限，技术选型时建议提前评估：",
+            ],
+            table: {
+              headers: ["局限维度", "浏览器沙箱客观原因", "何时应切换原生 Rust 服务端"],
+              rows: [
+                ["字体沙箱与移动端受限", "浏览器禁止静默读取系统字体。仅桌面 Chrome/Edge 支持手动授权同步本机字体；手机（iOS/安卓/微信）、Safari 与 Firefox 只能用随站打包的开源替代字体。", "需要 PC 与手机全端开箱即用的 1:1 微软雅黑/宋体/企业公文字体还原。"],
+                ["浏览器内存上限与首屏包体", "WASM 运行在单线程 32 位线性内存中，且首屏需加载 ~2.3 MB（gzip）引擎与开源字体；> 30–50 MB 或多高清大图文档在手机端易卡顿甚至 OOM。", "需要稳定预览 50–500 MB 超大文档或在低配移动端秒开百页 PPT/表格。"],
+                ["无法防下载 / 防泄密", "纯前端必须将原始 .docx/.pptx/.xlsx 字节下发至浏览器内存，打开 DevTools Network 即可直接另存原文件。", "涉密/内网文档需要“只看不可下载”、服务端烧录动态防泄密水印与审计。"],
+                ["无跨用户共享缓存", "1,000 人查看同一热门文件就会在 1,000 台客户端重复下载与解析，浪费带宽与电量。", "高并发场景需要“服务端解析一次、缓存切片千人毫秒级复用”。"],
+                ["扩展格式与交互边界", "纯前端 WASM 聚焦轻量静态 Office/WPS 预览，不含原生 PDF（PDFium）、OFD、CAD、PPTX 完整动画放映与在线协同编辑。", "需要一站式覆盖 Office + WPS + PDF/OFD/CAD、PPTX 动画放映或 Univer 协同编辑。"],
+              ],
             },
           },
         ],
