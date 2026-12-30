@@ -92,7 +92,7 @@ jobs:
           pnpm --dir packages/wasm build
           pnpm --dir packages/wasm check-types
           pnpm --dir packages/wasm test
-          npm pack --dry-run --prefix packages/wasm
+          (cd packages/wasm && npm pack --dry-run)
       - name: Publish oxpage to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
