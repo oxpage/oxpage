@@ -67,8 +67,28 @@ const OFFICE_FAMILY_KEYWORDS = [
 const MAX_SINGLE_FONT_BYTES = 36 * 1024 * 1024;
 const MAX_TOTAL_FONT_BYTES = 180 * 1024 * 1024;
 
+interface NavigatorWithUAData extends Navigator {
+  userAgentData?: { mobile?: boolean };
+}
+
+export function isMobileBrowser(): boolean {
+  if (typeof window === "undefined" || typeof navigator === "undefined") return false;
+  const nav = navigator as NavigatorWithUAData;
+  if (nav.userAgentData?.mobile === true) return true;
+  if (/Android|iPhone|iPad|iPod|Mobile|HarmonyOS|MicroMessenger|WeChat|MQQBrowser|UCBrowser/i.test(navigator.userAgent)) {
+    return true;
+  }
+  if (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches && window.innerWidth < 1024) {
+    return true;
+  }
+  return false;
+}
+
 export function supportsLocalFontAccess(): boolean {
-  return typeof window !== "undefined" && typeof (window as WindowWithLocalFonts).queryLocalFonts === "function";
+  if (typeof window === "undefined") return false;
+  // W3C Local Font Access API is desktop-only in Chromium; Android/iOS WebViews may expose a stub that rejects or returns empty.
+  if (isMobileBrowser()) return false;
+  return typeof (window as WindowWithLocalFonts).queryLocalFonts === "function";
 }
 
 /**

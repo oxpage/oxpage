@@ -70,7 +70,8 @@ export function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [timing, setTiming] = useState<{ openMs: string | null; renderMs: string } | null>(null);
   const [fontFaceCount, setFontFaceCount] = useState<number>(0);
-  const [systemFontState, setSystemFontState] = useState<"idle" | "syncing" | "synced" | "denied">("idle");
+  const [systemFontState, setSystemFontState] = useState<"idle" | "syncing" | "synced" | "denied" | "empty">("idle");
+  const [fontActionFeedback, setFontActionFeedback] = useState<boolean>(false);
   const [customFontsUploaded, setCustomFontsUploaded] = useState<boolean>(false);
   const [syncedFontSummary, setSyncedFontSummary] = useState<{ count: number; families: string[] } | null>(null);
   const [fontBannerDismissed, setFontBannerDismissed] = useState<boolean>(false);
@@ -506,6 +507,7 @@ export function App() {
     const engine = engineRef.current;
     if (!engine || systemFontState === "syncing") return;
     setSystemFontState("syncing");
+    setFontActionFeedback(true);
     setFontBannerDismissed(false);
     handleDismissCoachmark();
     try {
@@ -517,7 +519,7 @@ export function App() {
         return;
       }
       if (res.loadedBlobs === 0) {
-        setSystemFontState("idle");
+        setSystemFontState("empty");
         return;
       }
       setSystemFontState("synced");
@@ -558,7 +560,7 @@ export function App() {
 
   return (
     <TooltipProvider delayDuration={250}>
-      <div className="flex min-h-screen flex-col bg-white text-foreground">
+      <div className="flex min-h-screen w-full max-w-full flex-col overflow-x-clip bg-white text-foreground">
         <Navbar
           activeView={activeView}
           lang={lang}
@@ -594,6 +596,7 @@ export function App() {
               fontFaceCount={fontFaceCount}
               canSyncSystemFonts={canSyncSystemFonts}
               systemFontState={systemFontState}
+              fontActionFeedback={fontActionFeedback}
               syncedFontSummary={syncedFontSummary}
               fontBannerDismissed={fontBannerDismissed}
               onDismissFontBanner={() => setFontBannerDismissed(true)}

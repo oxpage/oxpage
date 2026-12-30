@@ -9,7 +9,7 @@ export interface FontGuideDialogProps {
   lang: Lang;
   filename: string;
   canSyncSystemFonts: boolean;
-  systemFontState: "idle" | "syncing" | "synced" | "denied";
+  systemFontState: "idle" | "syncing" | "synced" | "denied" | "empty";
   onSyncSystemFonts: () => void;
   onManualUpload: () => void;
   onClose: () => void;

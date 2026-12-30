@@ -72,7 +72,8 @@ export interface PlaygroundViewProps {
   timing: { openMs: string | null; renderMs: string } | null;
   fontFaceCount: number;
   canSyncSystemFonts: boolean;
-  systemFontState: "idle" | "syncing" | "synced" | "denied";
+  systemFontState: "idle" | "syncing" | "synced" | "denied" | "empty";
+  fontActionFeedback: boolean;
   syncedFontSummary: { count: number; families: string[] } | null;
   fontBannerDismissed: boolean;
   onDismissFontBanner: () => void;
@@ -119,6 +120,7 @@ export function PlaygroundView({
   fontFaceCount,
   canSyncSystemFonts,
   systemFontState,
+  fontActionFeedback,
   syncedFontSummary,
   fontBannerDismissed,
   onDismissFontBanner,
@@ -457,14 +459,14 @@ export function PlaygroundView({
             </div>
           </div>
 
-          {/* Smart Contextual Font Action Banner (shown right above canvas for local user files) */}
-          {activeTab === "preview" && !activeEntry && hasDoc && !fontBannerDismissed && (
+          {/* Smart Contextual Font Action Banner (shown for local user files, or after user clicks Sync OS Fonts) */}
+          {activeTab === "preview" && (!activeEntry || fontActionFeedback) && hasDoc && !fontBannerDismissed && (
             <div
               className={cn(
                 "flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-4 py-2 text-xs",
                 systemFontState === "synced"
                   ? "border-emerald-200/80 bg-emerald-50/70 text-emerald-900"
-                  : systemFontState === "denied"
+                  : systemFontState === "denied" || systemFontState === "empty"
                     ? "border-amber-200/80 bg-amber-50/70 text-amber-950"
                     : "border-primary/15 bg-primary/[0.045] text-slate-800",
               )}
@@ -487,6 +489,8 @@ export function PlaygroundView({
                     </span>
                   ) : systemFontState === "denied" ? (
                     <span>{c.bannerDeniedDesc}</span>
+                  ) : systemFontState === "empty" ? (
+                    <span>{c.bannerEmptyDesc}</span>
                   ) : canSyncSystemFonts ? (
                     <>
                       <strong className="font-semibold text-slate-900">{c.bannerPromptTitle}</strong>
@@ -587,10 +591,10 @@ export function PlaygroundView({
           {activeTab === "preview" ? (
             <div
               className={cn(
-                "relative flex bg-[#f4f6fa]",
+                "relative flex flex-col bg-[#f4f6fa] md:flex-row",
                 isFullscreen
                   ? "min-h-0 flex-1"
-                  : "h-[clamp(360px,58vh,540px)] min-h-[340px] md:h-[clamp(620px,calc(100vh-215px),880px)] md:min-h-[580px]",
+                  : "md:h-[clamp(620px,calc(100vh-215px),880px)] md:min-h-[580px]",
               )}
             >
               {showThumbRail && (
@@ -611,7 +615,7 @@ export function PlaygroundView({
                 </ScrollArea>
               )}
 
-              <div className="relative flex min-w-0 flex-1 flex-col items-center overflow-auto px-3 pt-3 pb-16 sm:px-7 sm:pt-7 sm:pb-24">
+              <div className="relative flex min-h-[210px] min-w-0 flex-1 flex-col items-center overflow-auto px-3 pt-3 pb-3 md:min-h-0 md:px-7 md:pt-7 md:pb-24">
                 {loadingMessage || errorMessage ? (
                   <div
                     className={cn(
@@ -630,9 +634,9 @@ export function PlaygroundView({
                 )}
               </div>
 
-              {/* Floating Glass Bottom Dock */}
+              {/* Floating Glass Bottom Dock (compact inline below page on mobile, floating overlay on desktop) */}
               {hasDoc && (
-                <div className="absolute bottom-4 left-1/2 z-10 flex h-9.5 -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-white/94 px-2 shadow-lg shadow-slate-900/10 backdrop-blur-md">
+                <div className="z-10 mx-auto mb-3 mt-1 flex h-9.5 w-fit items-center gap-1 rounded-full border border-border bg-white/94 px-2 shadow-md shadow-slate-900/10 backdrop-blur-md md:absolute md:bottom-4 md:left-1/2 md:m-0 md:-translate-x-1/2 md:shadow-lg">
                   <Button
                     variant="ghost"
                     size="icon"

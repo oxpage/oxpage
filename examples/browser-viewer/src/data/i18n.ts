@@ -57,6 +57,8 @@ export const UI_COPY = {
       "Import local .ttf/.otf fonts if your file uses proprietary Microsoft YaHei or SimSun.",
     bannerDeniedDesc:
       "OS font permission was not granted. You can re-enable it in the browser address bar or manually import .ttf/.otf font files.",
+    bannerEmptyDesc:
+      "No matching Office system fonts were returned by this browser/OS. Already using the 14 built-in open-source fonts — or load .ttf/.otf files manually.",
     bannerSyncedDesc: (n: number, families: string[]) =>
       `Synced ${n} native OS font families (${families.slice(0, 4).join(", ")}${families.length > 4 ? "…" : ""}) and re-laid out your document locally.`,
     dismiss: "Dismiss",
@@ -190,6 +192,8 @@ export const UI_COPY = {
       "如文档使用微软雅黑 / 宋体等专有字体出现折行偏差，可手动导入 .ttf/.otf 即时重排。",
     bannerDeniedDesc:
       "未获取系统字体权限（可在地址栏左侧重新开启），您也可以直接点击右侧按钮手动导入 .ttf/.otf 字体文件。",
+    bannerEmptyDesc:
+      "当前浏览器或系统未返回可匹配的 Office 字体，已自动使用内置 14 个开源字体；您也可以点击右侧手动导入 .ttf/.otf 文件。",
     bannerSyncedDesc: (n: number, families: string[]) =>
       `已本地同步 ${n} 组本机原厂字体（${families.slice(0, 4).join("、")}${families.length > 4 ? " 等" : ""}）并完成精确重排。`,
     dismiss: "关闭提示",
