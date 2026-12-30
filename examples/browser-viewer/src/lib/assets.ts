@@ -1,6 +1,6 @@
 import type { Lang } from "@/data/i18n";
 
-export const SITE_ORIGIN = "https://oxpage.github.io";
+export const SITE_ORIGIN = "https://oxpage.cc";
 
 export function isZhCnPathname(pathname: string = window.location.pathname): boolean {
   return /(?:^|\/)zh-CN(?:\/|$)/i.test(pathname);
@@ -44,10 +44,7 @@ export function syncDocumentSeo({ lang, title, description }: SeoMetaPayload): v
   if (typeof document === "undefined") return;
   const htmlLang = lang === "zh" ? "zh-CN" : "en";
   const canonicalUrl = lang === "zh" ? `${SITE_ORIGIN}/zh-CN/` : `${SITE_ORIGIN}/`;
-  const ogImage =
-    lang === "zh"
-      ? `${SITE_ORIGIN}/oxpage-assets/preview-pptx-zh.png`
-      : `${SITE_ORIGIN}/oxpage-assets/preview-pptx-en.png`;
+  const ogImage = `${SITE_ORIGIN}/oxpage-assets/social-preview.png`;
 
   document.documentElement.lang = htmlLang;
   document.title = title;

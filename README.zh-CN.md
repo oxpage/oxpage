@@ -11,7 +11,7 @@
   <a href="./README.zh-CN.md"><strong>简体中文</strong></a> ·
   <a href="./docs/architecture.md">架构设计</a> ·
   <a href="./ROADMAP.md">路线图</a> ·
-  <a href="https://oxpage.github.io/zh-CN/">在线演示与文档（GitHub Pages）</a>
+  <a href="https://oxpage.cc/zh-CN/">在线演示与文档</a>
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
   <img src="https://img.shields.io/badge/AGPL-zero-0f172a.svg" alt="零 AGPL" />
 </p>
 
-**oxpage** 是一个纯 Rust、内存安全、零 AGPL 依赖的跨平台 Office 文档排版与渲染引擎。无需安装 LibreOffice、无需无头浏览器，单二进制或浏览器 WebAssembly 即可将主流办公文档高保真渲染为 **SVG、PNG（`tiny-skia`）与纯 Rust 矢量 PDF 1.7**。**在线演示与文档：** [https://oxpage.github.io/zh-CN/](https://oxpage.github.io/zh-CN/)
+**oxpage** 是一个纯 Rust、内存安全、零 AGPL 依赖的跨平台 Office 文档排版与渲染引擎。无需安装 LibreOffice、无需无头浏览器，单二进制或浏览器 WebAssembly 即可将主流办公文档高保真渲染为 **SVG、PNG（`tiny-skia`）与纯 Rust 矢量 PDF 1.7**。**在线演示与文档：** [https://oxpage.cc/zh-CN/](https://oxpage.cc/zh-CN/)
 
 > **支持格式一览（输入 → 输出）**
 > - **生产可用输入**：`.docx` · `.pptx` · `.xlsx` · `.xlsm` · `.csv` · `.tsv`（自动识别 UTF-8 / GBK）· 密码加密 OOXML（Standard / Agile）

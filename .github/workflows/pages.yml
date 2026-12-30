@@ -37,7 +37,7 @@ jobs:
           pnpm --dir packages/wasm build
           pnpm --dir packages/wasm check-types
           pnpm --dir packages/wasm test
-      - name: Build React + shadcn/ui site for https://oxpage.github.io/
+      - name: Build React + shadcn/ui site for https://oxpage.cc/
         run: bash scripts/build-pages.sh _site
       - name: Check deployment credentials
         id: check-key

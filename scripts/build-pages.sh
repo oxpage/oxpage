@@ -18,6 +18,7 @@ pnpm --dir examples/browser-viewer build
 
 rm -rf "$OUT_DIR"
 cp -r examples/browser-viewer/dist "$OUT_DIR"
+printf 'oxpage.cc\n' > "$OUT_DIR/CNAME"
 
 # Embed official GitHub Actions Pages deploy workflow so oxpage/oxpage.github.io
 # always deploys via actions/deploy-pages@v4 instead of legacy branch-based builds.

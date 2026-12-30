@@ -2,7 +2,7 @@
 
 Pure-Rust, zero-AGPL Office document layout & rendering engine compiled to **WebAssembly** — render **DOCX, PPTX, XLSX, CSV/TSV, and legacy Office** files directly inside the browser or Node.js to **SVG, PNG, and vector PDF** with zero backend server.
 
-- Live Playground & Docs: https://oxpage.github.io/
+- Live Playground & Docs: https://oxpage.cc/
 - Source Repository: https://github.com/oxpage/oxpage
 - License: `MIT OR Apache-2.0` (Zero AGPL)
 

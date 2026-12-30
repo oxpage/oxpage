@@ -11,7 +11,7 @@
   <a href="./README.zh-CN.md">简体中文</a> ·
   <a href="./docs/architecture.md">Architecture</a> ·
   <a href="./ROADMAP.md">Roadmap</a> ·
-  <a href="https://oxpage.github.io/">Live Playground & Docs</a>
+  <a href="https://oxpage.cc/">Live Playground & Docs</a>
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
 
 **oxpage** is a pure-Rust, memory-safe, zero-AGPL Office document layout and rendering engine. Parse, shape, paginate, evaluate formulas, and render **Office & spreadsheet documents** to **SVG, PNG (`tiny-skia`), and pure-Rust vector PDF 1.7** — natively on servers/desktops or **100% client-side in WebAssembly**.
 
-No LibreOffice. No headless Chrome. No external daemon processes. **Live Browser Playground & Docs:** [https://oxpage.github.io/](https://oxpage.github.io/)
+No LibreOffice. No headless Chrome. No external daemon processes. **Live Browser Playground & Docs:** [https://oxpage.cc/](https://oxpage.cc/)
 
 > **Supported Inputs → Outputs at a Glance**
 > - **Production Input**: `.docx` · `.pptx` · `.xlsx` · `.xlsm` · `.csv` · `.tsv` (UTF-8 / GBK auto-detect) · Encrypted OOXML (Standard / Agile password)

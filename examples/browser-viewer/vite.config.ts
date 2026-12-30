@@ -9,7 +9,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");
 const samplesDir = path.resolve(repoRoot, "examples/samples");
 const assetsDir = path.resolve(repoRoot, "assets");
-const SITE_ORIGIN = "https://oxpage.github.io";
+const SITE_ORIGIN = "https://oxpage.cc";
+const CUSTOM_DOMAIN = "oxpage.cc";
 
 const MIME: Record<string, string> = {
   ".svg": "image/svg+xml",
@@ -123,6 +124,7 @@ function oxpageStaticAssetsPlugin(): Plugin {
         copyFileSync(indexHtml, path.join(outDir, "404.html"));
       }
       writeFileSync(path.join(outDir, ".nojekyll"), "");
+      writeFileSync(path.join(outDir, "CNAME"), `${CUSTOM_DOMAIN}\n`);
       writeFileSync(
         path.join(outDir, "robots.txt"),
         `User-agent: *\nAllow: /\n\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n`,
