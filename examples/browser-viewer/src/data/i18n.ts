@@ -81,6 +81,17 @@ export const UI_COPY = {
     footerCopy: "Pure-Rust, Zero-AGPL Office Document Engine · MIT OR Apache-2.0",
     dropTitle: "Drop any Office document to render locally",
     dropSub: "DOCX · PPTX · XLSX · CSV · DOC · XLS · PPT — 100% client-side WebAssembly",
+    notesTitle: "Browser Sandbox Notes — Why Local Files May Differ Slightly",
+    noteFontTitle: "1. Font Substitution in Browser Sandbox",
+    noteFontBody:
+      "Browsers cannot read OS system fonts, so this demo bundles only 2 lightweight open-source fallback fonts (Latin + CJK). Documents using proprietary Windows/macOS/CJK fonts (e.g. Microsoft YaHei, SimSun, MS Gothic) may show minor line-wrap or spacing shifts.",
+    noteFontAction: "Load local .ttf/.otf fonts",
+    noteSvgTitle: "2. SVG Canvas vs. Pixel-Exact PNG / PDF",
+    noteSvgBody:
+      "Live preview renders lightweight vector SVG in sub-millisecond time. For pixel-identical raster output matching server deployments, use PNG or Export Vector PDF (Rust/CLI server deployments automatically discover full system fonts).",
+    noteCompatTitle: "3. Legacy & Advanced Document Features",
+    noteCompatBody:
+      "Legacy formats (.doc, .xls, .ppt, .wps, .et, .dps) are in preview compatibility mode. Complex animations, VBA macros, advanced SmartArt effects, or DRM-encrypted files may differ from desktop Office.",
   },
   zh: {
     pageTitle: "oxpage — 纯 Rust 跨平台 Office 文档渲染引擎（DOCX / PPTX / XLSX → SVG / PNG / 矢量 PDF）",
@@ -145,5 +156,16 @@ export const UI_COPY = {
     footerCopy: "纯 Rust 零 AGPL 开源办公文档引擎 · MIT OR Apache-2.0",
     dropTitle: "松开鼠标即可在浏览器本地渲染",
     dropSub: "支持 DOCX · PPTX · XLSX · CSV · DOC · XLS · PPT — 全程 WebAssembly 零上传",
+    notesTitle: "浏览器沙箱说明 — 本地文档排版可能产生差异的常见原因",
+    noteFontTitle: "1. 浏览器字体沙箱限制（最常见）",
+    noteFontBody:
+      "受浏览器安全沙箱限制，WASM 无法访问本机系统字体，演示站仅内置 2 个精简开源回退字体（西文 + CJK）。若文档使用微软雅黑、宋体、日文 Gothic/Mincho 等专有字体，可能出现字形替换或轻微折行偏差。",
+    noteFontAction: "加载本地 .ttf/.otf 字体",
+    noteSvgTitle: "2. SVG 矢量预览与 PNG / PDF 像素级渲染",
+    noteSvgBody:
+      "画布默认采用轻量级 SVG 实时预览（亚毫秒响应）；如需与服务端一致的像素级字形校验，可直接点击工具栏 PNG 或导出矢量 PDF（服务端 Rust / CLI 部署会自动读取完整系统字体库）。",
+    noteCompatTitle: "3. 旧版格式与复杂特性边界",
+    noteCompatBody:
+      ".doc / .xls / .ppt / .wps / .et / .dps 当前为预览兼容模式；部分复杂动画、VBA 宏、高级 SmartArt 特效或加密 DRM 文档，呈现效果可能与桌面端原生 Office 存在差异。",
   },
 } as const;

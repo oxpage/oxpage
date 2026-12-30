@@ -392,6 +392,100 @@ struct SvgEmitState {
     open_effects: usize,
 }
 
+fn escape_xml_attr(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn svg_font_family_stack(font: &str) -> String {
+    let trimmed = font.trim();
+    if trimmed.is_empty() {
+        return "sans-serif".to_string();
+    }
+    if trimmed.contains(',') {
+        return escape_xml_attr(trimmed);
+    }
+    let low = trimmed.to_ascii_lowercase();
+    if matches!(low.as_str(), "sans-serif" | "serif" | "monospace") {
+        return escape_xml_attr(trimmed);
+    }
+    let generic = if low.contains("mono")
+        || low.contains("courier")
+        || low.contains("consolas")
+        || low.contains("menlo")
+        || low.contains("code")
+    {
+        "monospace"
+    } else if low.contains("serif")
+        || low.contains("times")
+        || low.contains("cambria")
+        || low.contains("georgia")
+        || low.contains("garamond")
+        || low.contains("simsun")
+        || low.contains("mincho")
+        || low.contains("kaiti")
+        || low.contains("fangsong")
+        || low.contains("songti")
+        || trimmed.contains('宋')
+        || trimmed.contains('楷')
+        || trimmed.contains('明')
+    {
+        "serif"
+    } else {
+        "sans-serif"
+    };
+    let safe_name = escape_xml_attr(&trimmed.replace('\'', ""));
+    format!("'{safe_name}', 'OxPage Sans', 'OxPage CJK', {generic}")
+}
+
+/// Guard `textLength` emission so measured multi-character text runs align tightly across
+/// browser font substitutions while skipping single-glyph runs and container-width placeholders.
+fn should_emit_svg_text_length(text: &str, size_pt: f64, width_pt: f64) -> bool {
+    if !size_pt.is_finite() || size_pt <= 0.0 || !width_pt.is_finite() || width_pt <= 0.5 {
+        return false;
+    }
+    if text.chars().count() < 2 || text.trim().is_empty() {
+        return false;
+    }
+    let est_units: f64 = text
+        .chars()
+        .map(|c| {
+            if oxpage_font::is_cjk_char(c) {
+                1.0
+            } else if c == ' ' {
+                0.28
+            } else if matches!(
+                c,
+                'i' | 'l'
+                    | 'I'
+                    | '1'
+                    | '.'
+                    | ','
+                    | ':'
+                    | ';'
+                    | '!'
+                    | '\''
+                    | '|'
+                    | 't'
+                    | 'f'
+                    | 'j'
+                    | 'r'
+            ) {
+                0.30
+            } else if matches!(c, 'W' | 'M' | '@') {
+                0.82
+            } else {
+                0.52
+            }
+        })
+        .sum();
+    let est_w = (est_units * size_pt).max(size_pt * 0.5);
+    let ratio = width_pt / est_w;
+    (0.55..=1.55).contains(&ratio)
+}
+
 fn emit_svg_cmds(
     svg: &mut String,
     cmds: &[SceneCmd],
@@ -549,6 +643,7 @@ fn emit_svg_cmds(
                     .replace('&', "&amp;")
                     .replace('<', "&lt;")
                     .replace('>', "&gt;");
+                let font_family = svg_font_family_stack(&t.font);
                 let tf_attr = if t.transform == Affine2D::identity() {
                     String::new()
                 } else {
@@ -568,10 +663,18 @@ fn emit_svg_cmds(
                 } else {
                     ""
                 };
+                let text_len_attr = if should_emit_svg_text_length(&t.text, t.size_pt, t.width_pt) {
+                    format!(
+                        r#" textLength="{:.2}" lengthAdjust="spacingAndGlyphs""#,
+                        t.width_pt
+                    )
+                } else {
+                    String::new()
+                };
                 let _ = writeln!(
                     svg,
-                    r#"  <text x="{:.2}" y="{:.2}" font-family="{}" font-size="{:.2}" fill="rgb({},{},{})"{weight}{style}{tf_attr}>{esc}</text>"#,
-                    t.x_pt, t.y_baseline_pt, t.font, t.size_pt, t.color.r, t.color.g, t.color.b
+                    r#"  <text x="{:.2}" y="{:.2}" xml:space="preserve" font-family="{font_family}" font-size="{:.2}" fill="rgb({},{},{})"{weight}{style}{text_len_attr}{tf_attr}>{esc}</text>"#,
+                    t.x_pt, t.y_baseline_pt, t.size_pt, t.color.r, t.color.g, t.color.b
                 );
             }
             SceneCmd::DrawImage {

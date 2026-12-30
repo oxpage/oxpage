@@ -73,6 +73,11 @@
   height: auto;
 }
 
+.stage-svg-host svg text,
+.thumb-svg-host svg text {
+  white-space: pre;
+}
+
 .thumb-svg-host svg {
   display: block;
   width: 100%;

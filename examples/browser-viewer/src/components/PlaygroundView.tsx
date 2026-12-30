@@ -8,6 +8,7 @@ import {
   FileDown,
   FolderOpen,
   ImageDown,
+  Info,
   Maximize2,
   Minimize2,
   Minus,
@@ -467,6 +468,37 @@ export function PlaygroundView({
               />
             </div>
           )}
+        </div>
+
+        {/* Concise Browser Sandbox & Rendering Notes */}
+        <div className="mt-4 rounded-xl border border-border bg-[#fafbfd] px-4 py-3.5 text-xs text-slate-600">
+          <div className="flex items-center gap-1.5 font-semibold text-slate-700">
+            <Info className="size-3.5 shrink-0 text-primary" />
+            <span>{c.notesTitle}</span>
+          </div>
+          <div className="mt-2.5 grid gap-3 md:grid-cols-3">
+            <div className="space-y-1 leading-relaxed">
+              <div className="font-semibold text-slate-700">{c.noteFontTitle}</div>
+              <p className="m-0 text-slate-500">
+                {c.noteFontBody}{" "}
+                <button
+                  type="button"
+                  onClick={() => fontInputRef.current?.click()}
+                  className="inline cursor-pointer font-medium text-primary hover:underline"
+                >
+                  {c.noteFontAction} →
+                </button>
+              </p>
+            </div>
+            <div className="space-y-1 leading-relaxed">
+              <div className="font-semibold text-slate-700">{c.noteSvgTitle}</div>
+              <p className="m-0 text-slate-500">{c.noteSvgBody}</p>
+            </div>
+            <div className="space-y-1 leading-relaxed">
+              <div className="font-semibold text-slate-700">{c.noteCompatTitle}</div>
+              <p className="m-0 text-slate-500">{c.noteCompatBody}</p>
+            </div>
+          </div>
         </div>
       </div>
     </section>

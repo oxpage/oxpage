@@ -746,6 +746,7 @@ fn documented_avg_latin_advance_em(normalized: &str) -> Option<f64> {
             Some(0.500)
         }
         s if s.contains("droid sans") => Some(0.520),
+        s if s.contains("ubuntu sans") || s == "ubuntu" => Some(0.525),
         s if s.contains("noto sans") => Some(0.525),
         s if s.contains("noto serif") => Some(0.510),
         _ => None,

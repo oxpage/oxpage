@@ -133,7 +133,7 @@ pub fn render_page_svg(page: &LayoutPage) -> String {
                     .replace('>', "&gt;");
                 let _ = writeln!(
                     svg,
-                    r##"  <text x="{x_pt:.2}" y="{y_baseline_pt:.2}" font-family="{font}" font-size="{size_pt:.2}" fill="#000">{esc}</text>"##
+                    r##"  <text x="{x_pt:.2}" y="{y_baseline_pt:.2}" xml:space="preserve" font-family="{font}" font-size="{size_pt:.2}" fill="#000">{esc}</text>"##
                 );
             }
             DisplayCmd::Image { x, y, w, h, .. } => {
@@ -1391,5 +1391,78 @@ mod tests {
             !svg.contains("#DDEBF7"),
             "must not emit blue placeholder rect for available raster media"
         );
+    }
+
+    #[test]
+    fn render_scene_svg_preserves_spaces_and_aligns_measured_text_runs() {
+        let page = ScenePage {
+            page_index: 0,
+            name: "Slide 6".to_string(),
+            width_pt: 720.0,
+            height_pt: 405.0,
+            cmds: vec![
+                // Consecutive spaces in title must be preserved via xml:space="preserve"
+                SceneCmd::DrawText(SceneText {
+                    text: "新课：     授受动词".to_string(),
+                    font: "SimSun".to_string(),
+                    size_pt: 32.0,
+                    color: Rgba::BLACK,
+                    bold: false,
+                    italic: false,
+                    x_pt: 20.0,
+                    y_baseline_pt: 50.0,
+                    width_pt: 270.0,
+                    transform: Affine2D::identity(),
+                }),
+                // Split multi-run Japanese word: first run gets textLength, single-char second run does not
+                SceneCmd::DrawText(SceneText {
+                    text: "てくれ".to_string(),
+                    font: "Microsoft YaHei".to_string(),
+                    size_pt: 32.0,
+                    color: Rgba::BLACK,
+                    bold: true,
+                    italic: false,
+                    x_pt: 400.0,
+                    y_baseline_pt: 140.0,
+                    width_pt: 96.0,
+                    transform: Affine2D::identity(),
+                }),
+                SceneCmd::DrawText(SceneText {
+                    text: "る".to_string(),
+                    font: "MS PGothic".to_string(),
+                    size_pt: 32.0,
+                    color: Rgba::BLACK,
+                    bold: true,
+                    italic: false,
+                    x_pt: 496.0,
+                    y_baseline_pt: 140.0,
+                    width_pt: 32.0,
+                    transform: Affine2D::identity(),
+                }),
+                // Container-width placeholder run must NOT stretch short text across 500pt
+                SceneCmd::DrawText(SceneText {
+                    text: "Page 1".to_string(),
+                    font: "Calibri".to_string(),
+                    size_pt: 10.0,
+                    color: Rgba::BLACK,
+                    bold: false,
+                    italic: false,
+                    x_pt: 20.0,
+                    y_baseline_pt: 390.0,
+                    width_pt: 500.0,
+                    transform: Affine2D::identity(),
+                }),
+            ],
+        };
+
+        let svg = render_scene_svg(&page);
+        assert!(svg.contains(r#"xml:space="preserve""#));
+        assert!(svg.contains(r#"textLength="96.00" lengthAdjust="spacingAndGlyphs""#));
+        assert!(svg.contains(r#"font-family="'SimSun', 'OxPage Sans', 'OxPage CJK', serif""#));
+        assert!(svg.contains(
+            r#"font-family="'Microsoft YaHei', 'OxPage Sans', 'OxPage CJK', sans-serif""#
+        ));
+        assert!(!svg.contains(r#"textLength="32.00""#));
+        assert!(!svg.contains(r#"textLength="500.00""#));
     }
 }

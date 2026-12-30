@@ -153,6 +153,9 @@ export function App() {
     [lang, renderPageFromDoc],
   );
 
+  const openBytesRef = useRef<typeof openBytes | null>(null);
+  openBytesRef.current = openBytes;
+
   const loadCatalogSample = useCallback(
     async (sampleId: string) => {
       const entry = SHOWCASE_CATALOG.find((item) => item.id === sampleId) ?? SHOWCASE_CATALOG[0];
@@ -196,15 +199,26 @@ export function App() {
         setEngineReady(true);
 
         const preload = (async () => {
-          const urls = [
-            assetUrl("oxpage-assets/fonts/UbuntuSans.ttf"),
-            assetUrl("oxpage-assets/fonts/DroidSansFallbackFull.ttf"),
+          const specs: Array<{ url: string; cssFamily: string }> = [
+            { url: assetUrl("oxpage-assets/fonts/UbuntuSans.ttf"), cssFamily: "OxPage Sans" },
+            { url: assetUrl("oxpage-assets/fonts/DroidSansFallbackFull.ttf"), cssFamily: "OxPage CJK" },
           ];
           const fetched = await Promise.all(
-            urls.map(async (u) => {
+            specs.map(async ({ url, cssFamily }) => {
               try {
-                const res = await fetch(u);
-                return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+                const res = await fetch(url);
+                if (!res.ok) return null;
+                const buf = new Uint8Array(await res.arrayBuffer());
+                if (typeof FontFace !== "undefined" && "fonts" in document) {
+                  try {
+                    const face = new FontFace(cssFamily, buf.slice().buffer);
+                    await face.load();
+                    document.fonts.add(face);
+                  } catch {
+                    // ignore restricted CSS font registration
+                  }
+                }
+                return buf;
               } catch {
                 return null;
               }
@@ -215,7 +229,13 @@ export function App() {
           for (const buf of fetched) {
             if (buf) total = await instance.loadFont(buf);
           }
-          if (!cancelled) setFontFaceCount(total);
+          if (!cancelled) {
+            setFontFaceCount(total);
+            const prev = lastOpenedRef.current;
+            if (prev && prev.fontCount === 0 && total > 0) {
+              void openBytesRef.current?.(prev.filename, prev.bytes, prev.sampleId, prev.page);
+            }
+          }
         })();
         fontPreloadPromiseRef.current = preload;
       } catch (err) {
@@ -374,6 +394,10 @@ export function App() {
       total = await engineRef.current.loadFont(f);
     }
     setFontFaceCount(total);
+    const prev = lastOpenedRef.current;
+    if (prev && total > 0) {
+      await openBytes(prev.filename, prev.bytes, prev.sampleId, currentPage);
+    }
   };
 
   const handleExportPng = async () => {

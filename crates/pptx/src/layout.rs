@@ -1239,17 +1239,56 @@ fn compile_table(
     }
     col_x.push(acc_x);
 
+    // Resolve tableStyleId from ppt/tableStyles.xml (case-insensitive GUID match) before Pass 1
+    // so Pass 1 auto row-height probing uses the exact same bold/font inheritance as Pass 2.
+    let matched_style: Option<&TableStyleDef> = tbl
+        .style_id
+        .as_deref()
+        .and_then(|sid| ctx.doc.table_styles.get(&sid.trim().to_ascii_uppercase()));
+
+    let build_cell_tx_levels = |styled: Option<&ResolvedTableCellStyle<'_>>,
+                                is_accent_cell: bool|
+     -> Option<TextStyleLevels> {
+        if let Some(st) = styled {
+            if st.text_color.is_some() || st.bold.is_some() || st.italic.is_some() {
+                Some(TextStyleLevels {
+                    def_ppr: Some(ParaProps {
+                        def_rpr: RunProps {
+                            color: st.text_color.cloned(),
+                            bold: st.bold,
+                            italic: st.italic,
+                            ..RunProps::default()
+                        },
+                        ..ParaProps::default()
+                    }),
+                    levels: HashMap::new(),
+                })
+            } else {
+                None
+            }
+        } else if tbl.style_id.is_some() && is_accent_cell {
+            Some(TextStyleLevels {
+                def_ppr: Some(ParaProps {
+                    def_rpr: RunProps {
+                        color: Some(crate::model::ColorSpec::srgb(Rgba::WHITE)),
+                        bold: Some(true),
+                        ..RunProps::default()
+                    },
+                    ..ParaProps::default()
+                }),
+                levels: HashMap::new(),
+            })
+        } else {
+            None
+        }
+    };
+
     // Pass 1: compute auto row heights by measuring each cell's wrapped text height
     let mut row_heights: Vec<f64> = tbl
         .rows
         .iter()
         .map(|r| emu_to_pt(r.height_emu).max(16.0))
         .collect();
-
-    let empty_ctx = InheritedShapeContext {
-        default_text_style: Some(&ctx.doc.default_text_style),
-        ..InheritedShapeContext::default()
-    };
 
     for (ri, row) in tbl.rows.iter().enumerate() {
         for (ci, cell) in row.cells.iter().enumerate() {
@@ -1259,6 +1298,20 @@ fn compile_table(
             let c_end = (ci + cell.grid_span).min(n_cols);
             let span_w = (col_x[c_end] - col_x[ci]).max(8.0);
             let r_end = (ri + cell.row_span).min(n_rows);
+
+            let styled = matched_style
+                .map(|sd| resolve_table_cell_style(sd, tbl, ri, r_end, n_rows, ci, c_end, n_cols));
+            let is_first_row = tbl.first_row && ri == 0;
+            let is_last_row = tbl.last_row && r_end == n_rows && !(tbl.first_row && n_rows == 1);
+            let is_first_col = tbl.first_col && ci == 0;
+            let is_last_col = tbl.last_col && c_end == n_cols && !(tbl.first_col && n_cols == 1);
+            let is_accent_cell = is_first_row || is_last_row || is_first_col || is_last_col;
+            let style_tx_levels = build_cell_tx_levels(styled.as_ref(), is_accent_cell);
+            let probe_ctx = InheritedShapeContext {
+                default_text_style: Some(&ctx.doc.default_text_style),
+                master_tx_style: style_tx_levels.as_ref(),
+                ..InheritedShapeContext::default()
+            };
 
             let mut body_pr = cell.text_body.body_pr.clone();
             body_pr.l_ins_emu = cell.mar_l_emu.or(body_pr.l_ins_emu).or(Some(91440));
@@ -1274,7 +1327,7 @@ fn compile_table(
                 &tbl.id,
                 &cell.text_body,
                 &body_pr,
-                &empty_ctx,
+                &probe_ctx,
                 span_w,
                 1000.0,
                 Affine2D::identity(),
@@ -1298,12 +1351,6 @@ fn compile_table(
         acc_y += rh;
     }
     row_y.push(acc_y);
-
-    // Resolve tableStyleId from ppt/tableStyles.xml (case-insensitive GUID match)
-    let matched_style: Option<&TableStyleDef> = tbl
-        .style_id
-        .as_deref()
-        .and_then(|sid| ctx.doc.table_styles.get(&sid.trim().to_ascii_uppercase()));
 
     // Built-in PowerPoint Medium Style 2 - Accent 1 fallback when ppt/tableStyles.xml omits the GUID definition
     let accent_fill = ctx
@@ -1567,38 +1614,7 @@ fn compile_table(
             }
 
             // Cell text layout (inject tableStyles.xml or built-in Office header/col bold white text)
-            let style_tx_levels = if let Some(ref st) = styled {
-                if st.text_color.is_some() || st.bold.is_some() || st.italic.is_some() {
-                    Some(TextStyleLevels {
-                        def_ppr: Some(ParaProps {
-                            def_rpr: RunProps {
-                                color: st.text_color.cloned(),
-                                bold: st.bold,
-                                italic: st.italic,
-                                ..RunProps::default()
-                            },
-                            ..ParaProps::default()
-                        }),
-                        levels: HashMap::new(),
-                    })
-                } else {
-                    None
-                }
-            } else if tbl.style_id.is_some() && is_accent_cell {
-                Some(TextStyleLevels {
-                    def_ppr: Some(ParaProps {
-                        def_rpr: RunProps {
-                            color: Some(crate::model::ColorSpec::srgb(Rgba::WHITE)),
-                            bold: Some(true),
-                            ..RunProps::default()
-                        },
-                        ..ParaProps::default()
-                    }),
-                    levels: HashMap::new(),
-                })
-            } else {
-                None
-            };
+            let style_tx_levels = build_cell_tx_levels(styled.as_ref(), is_accent_cell);
             let cell_ctx = InheritedShapeContext {
                 default_text_style: Some(&ctx.doc.default_text_style),
                 master_tx_style: style_tx_levels.as_ref(),
