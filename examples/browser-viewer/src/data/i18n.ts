@@ -140,16 +140,16 @@ export const UI_COPY = {
     noteCompatTitle: "3. Legacy & Advanced Document Features",
     noteCompatBody:
       "Legacy formats (.doc, .xls, .ppt, .wps, .et, .dps) are in preview compatibility mode. Complex animations, VBA macros, advanced SmartArt effects, or DRM-encrypted files may differ from desktop Office.",
-    entCardBadge: "WASM vs. Private Server",
+    entCardBadge: "WASM vs. LibreOffice vs. Private Server",
     entCardTitle: "Need 1:1 Fonts on All Devices, PDF/OFD/CAD, or Air-Gapped Server Deployment?",
     entCardDesc:
-      "This playground runs 100% client-side in WebAssembly (zero server, zero upload). Our Enterprise / Offline edition runs the exact same pure-Rust kernel on your intranet server with full OS fonts, PDFium/OFD/CAD, Univer editing, watermarks, and caching.",
+      "Replace heavy LibreOffice clusters and AGPL viewers with our pure-Rust Enterprise Offline stack — free 3-document fidelity benchmark & 7-day offline Docker POC available.",
     entCardPoints: [
-      "1:1 native typography on all browsers & mobile (no font permission prompt)",
-      "Extended PDF / OFD / CAD preview + Univer collaborative editing",
-      "Air-gapped intranet deployment, dynamic watermarks & high-concurrency caching",
+      "Zero AGPL & ≤ 200 MB RAM per worker (80%+ lighter than LibreOffice)",
+      "Full OS fonts 1:1 on all browsers & mobile + PDF / OFD / CAD / Univer editing",
+      "100% air-gapped Docker package (x86_64 & ARM64) + free 3-file benchmark",
     ],
-    entCardCta: "Compare Editions & Contact",
+    entCardCta: "Compare & Get Offline Trial",
   },
   zh: {
     pageTitle: "oxpage — 纯 Rust 跨平台 Office 文档渲染引擎（DOCX / PPTX / XLSX → SVG / PNG / 矢量 PDF）",
@@ -273,15 +273,15 @@ export const UI_COPY = {
     noteCompatTitle: "3. 旧版格式与复杂特性边界",
     noteCompatBody:
       ".doc / .xls / .ppt / .wps / .et / .dps 当前为预览兼容模式；部分复杂动画、VBA 宏、高级 SmartArt 特效或加密 DRM 文档，呈现效果可能与桌面端原生 Office 存在差异。",
-    entCardBadge: "纯前端 WASM vs. 私有化服务端",
-    entCardTitle: "需要全端开箱 1:1 字体、PDF / OFD / CAD 或内网离线私有化部署？",
+    entCardBadge: "WASM vs. 传统 LibreOffice vs. 私有化离线版",
+    entCardTitle: "需要全端开箱 1:1 字体、PDF / OFD / CAD 或断网内网私有化部署？",
     entCardDesc:
-      "当前演示站为纯前端零后端 WebAssembly 版（文档不出浏览器）。若需要面向多端访客免授权开箱 1:1 还原、扩展 PDF/OFD/CAD 预览、Univer 在线编辑、防泄密水印或断网私有化部署，可查看完整对比与企业离线方案。",
+      "用零 AGPL 纯 Rust 引擎替代吃内存易崩溃的 LibreOffice 集群——现支持免费代测你的 3 份复杂业务文档，并可领取 7 天内网离线 Docker 评估包。",
     entCardPoints: [
-      "服务端直挂原厂字体库，所有浏览器与手机开箱 1:1 排版",
-      "扩展支持 PDF / OFD / CAD 预览与 Univer 在线协同编辑",
-      "支持内网离线部署、动态水印防泄密与高并发缓存",
+      "零 AGPL 合规 · 单容器 ≤ 200MB（对比 LibreOffice 降本 80%+）",
+      "服务端直挂原厂字体全端 1:1 · 扩展 PDF / OFD / CAD 与 Univer 协同编辑",
+      "100% 断网离线镜像包（支持 x86_64 & ARM64 信创）· 免费代测 3 份文档",
     ],
-    entCardCta: "查看对比与联系咨询",
+    entCardCta: "查看 3 方对比 & 领离线试用包",
   },
 } as const;
