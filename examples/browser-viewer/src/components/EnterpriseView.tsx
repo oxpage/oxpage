@@ -34,7 +34,7 @@ const COPY = {
     badge: "Enterprise · Air-Gapped & Self-Hosted",
     title: "Client-Side WASM vs. Private Offline Edition",
     subtitle:
-      "Same pure-Rust, zero-AGPL rendering kernel — choose browser WASM for zero-backend privacy, or our offline server stack to replace LibreOffice with 1:1 fonts, WPS-friendly Office/PDF/OFD/CAD rendering, Univer editing, and watermarks.",
+      "Same pure-Rust, zero-AGPL rendering kernel — choose browser WASM for zero-backend static preview, or our offline server stack to replace LibreOffice with 1:1 fonts, WPS-friendly Office/PDF/OFD/CAD, PPTX animation playback, Univer editing, and watermarks.",
     heroCta: "Free 3-File Test & Offline POC",
     backToPlayground: "Back to Playground",
     kpis: [
@@ -70,10 +70,10 @@ const COPY = {
         ent: "Native Rust ≤ 200 MB + Valkey/RustFS cache — parse once, serve thousands in ms",
       },
       {
-        dim: "Formats & Edit",
-        wasm: "Office & WPS-friendly: DOCX, PPTX, XLSX, CSV, .wps/.et/.dps, .doc/.xls/.ppt",
-        legacy: "Poor WPS quirk compatibility; requires separate tools for PDF, OFD, CAD & editing",
-        ent: "Full Office & WPS-friendly (.wps/.et/.dps & DISPIMG/CJK metrics) + PDF (PDFium), OFD, CAD & Univer editing",
+        dim: "Formats & Features",
+        wasm: "Static preview for Office & WPS-friendly: DOCX, PPTX, XLSX, CSV, .wps/.et/.dps",
+        legacy: "Poor WPS/animation support; requires gluing separate tools for PDF, OFD, CAD & editing",
+        ent: "Full Office & WPS-friendly + PDF (PDFium), OFD, CAD + PPTX animation playback & Univer editing",
       },
       {
         dim: "Offline & Security",
@@ -89,6 +89,7 @@ const COPY = {
     offerTags: [
       "Air-Gapped Private Server",
       "Offline WASM SDK Customization",
+      "PPTX Animation Playback",
       "Univer Collaborative Editing",
       "Linux x86_64 & ARM64 · SLA",
     ],
@@ -105,7 +106,7 @@ const COPY = {
     badge: "企业离线版 · 私有化部署",
     title: "开源纯前端 WASM vs. 企业离线私有化版",
     subtitle:
-      "同一套零 AGPL 纯 Rust 内核：轻量零后端直接用开源 WASM；需要替代 LibreOffice、全端开箱 1:1 字体、WPS 友好（原生兼容 .wps/.et/.dps 与 WPS 排版特性）、PDF/OFD/CAD、Univer 编辑与断网防泄密，直接用企业离线版。",
+      "同一套零 AGPL 纯 Rust 内核：轻量零后端静态预览直接用开源 WASM；需要替代 LibreOffice、全端开箱 1:1 字体、WPS 友好、PPTX 动画放映、PDF/OFD/CAD、Univer 编辑与断网防泄密，直接用企业离线版。",
     heroCta: "免费代测 3 份文档 & 领离线试用包",
     backToPlayground: "返回演示",
     kpis: [
@@ -141,10 +142,10 @@ const COPY = {
         ent: "Rust 原生 ≤ 200 MB + 缓存，一次解析千人毫秒级复用",
       },
       {
-        dim: "格式编辑",
-        wasm: "Office & WPS 友好：DOCX / PPTX / XLSX / CSV / .wps/.et/.dps / 旧版",
-        legacy: "对 WPS 特性兼容差，且 PDF / OFD / CAD 与编辑需拼装多套开源工具",
-        ent: "全量 Office + WPS 友好（.wps/.et/.dps 与 DISPIMG/中式排版）+ PDF / OFD / CAD + Univer 在线编辑",
+        dim: "格式与交互",
+        wasm: "Office & WPS 友好（静态预览）：DOCX / PPTX / XLSX / CSV / .wps/.et/.dps",
+        legacy: "对 WPS 特性与动画兼容差，且 PDF / OFD / CAD 与编辑需拼装多套工具",
+        ent: "全量 Office + WPS 友好 + PDF / OFD / CAD + PPTX 动画放映与 Univer 在线编辑",
       },
       {
         dim: "离线安全",
@@ -160,6 +161,7 @@ const COPY = {
     offerTags: [
       "内网离线私有化服务端",
       "纯前端离线 SDK 定制",
+      "PPTX 动画放映",
       "Univer 在线协同编辑",
       "x86_64 / ARM64 信创 & SLA",
     ],

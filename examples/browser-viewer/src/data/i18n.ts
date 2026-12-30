@@ -146,7 +146,7 @@ export const UI_COPY = {
       "Replace heavy LibreOffice clusters and AGPL viewers with our pure-Rust Enterprise Offline stack — free 3-document fidelity benchmark & 7-day offline Docker POC available.",
     entCardPoints: [
       "Zero AGPL & ≤ 200 MB RAM per worker (80%+ lighter than LibreOffice)",
-      "Full OS fonts 1:1 on all devices · WPS-friendly (.wps/.et/.dps) + PDF / OFD / CAD / Univer",
+      "Full OS fonts 1:1 · WPS-friendly · PPTX animation playback / PDF / OFD / CAD / Univer",
       "100% air-gapped Docker package (x86_64 & ARM64) + free 3-file benchmark",
     ],
     entCardCta: "Compare & Get Offline Trial",
@@ -279,7 +279,7 @@ export const UI_COPY = {
       "用零 AGPL 纯 Rust 引擎替代吃内存易崩溃的 LibreOffice 集群——现支持免费代测你的 3 份复杂业务文档，并可领取 7 天内网离线 Docker 评估包。",
     entCardPoints: [
       "零 AGPL 合规 · 单容器 ≤ 200MB（对比 LibreOffice 降本 80%+）",
-      "服务端原厂字体全端 1:1 · WPS 友好（.wps/.et/.dps）+ PDF / OFD / CAD / Univer 编辑",
+      "原厂字体全端 1:1 · WPS 友好 · PPTX 动画放映 / PDF / OFD / CAD / Univer 编辑",
       "100% 断网离线镜像包（支持 x86_64 & ARM64 信创）· 免费代测 3 份文档",
     ],
     entCardCta: "查看 3 方对比 & 领离线试用包",
