@@ -1,4 +1,4 @@
-# @oxpage/wasm
+# oxpage
 
 Pure-Rust, zero-AGPL Office document layout & rendering engine compiled to **WebAssembly** — render **DOCX, PPTX, XLSX, CSV/TSV, and legacy Office** files directly inside the browser or Node.js to **SVG, PNG, and vector PDF** with zero backend server.
 
@@ -9,15 +9,15 @@ Pure-Rust, zero-AGPL Office document layout & rendering engine compiled to **Web
 ## Install
 
 ```bash
-npm install @oxpage/wasm
+npm install oxpage
 # or
-pnpm add @oxpage/wasm
+pnpm add oxpage
 ```
 
 ## Quick Start
 
 ```ts
-import { createOxPage } from "@oxpage/wasm";
+import { createOxPage } from "oxpage";
 
 const oxpage = await createOxPage({
   // Optional: preload any TTF/OTF fonts for exact CJK/Latin typography

@@ -38,7 +38,7 @@ flowchart LR
         SVG["Standalone SVG"]
         PNG["tiny-skia CPU PNG"]
         PDF["pdf-writer Vector PDF 1.7"]
-        WASM["oxpage-wasm / @oxpage/wasm"]
+        WASM["oxpage-wasm / oxpage"]
     end
 
     DOCX & PPTX & XLSX & LEGACY --> SEC

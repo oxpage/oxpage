@@ -149,7 +149,7 @@ def build_docx(lang: str, art: dict[str, bytes]) -> None:
         h3 = "3. 统一三阶段渲染管线"
         p3 = "文档经安全边界解析后进入共享字体与排版引擎，统一编译为格式无关的 ScenePage 矢量指令流，再按需输出为 SVG、PNG 或矢量 PDF。"
         h4 = "4. 零后端浏览器 WebAssembly 沙箱"
-        p4 = "借助 @oxpage/wasm，前端应用无需搭建任何转换服务器，涉密合同与财务模型在用户浏览器本地即可毫秒级预览并导出矢量 PDF，文件永不离开本地设备。"
+        p4 = "借助 oxpage，前端应用无需搭建任何转换服务器，涉密合同与财务模型在用户浏览器本地即可毫秒级预览并导出矢量 PDF，文件永不离开本地设备。"
     else:
         doc_title = "oxpage Technical Whitepaper"
         badge = "OXPAGE TECHNICAL WHITEPAPER · 2026"
@@ -173,7 +173,7 @@ def build_docx(lang: str, art: dict[str, bytes]) -> None:
         h3 = "3. Three-Stage Unified Rendering Pipeline"
         p3 = "Every format passes through bounded security decoders and shared OpenType layout into a format-agnostic ScenePage vector command stream before emitting SVG, PNG, or vector PDF 1.7."
         h4 = "4. Zero-Backend Browser WebAssembly"
-        p4 = "With @oxpage/wasm, sensitive contracts, slide decks, and formula-driven spreadsheets render and export to vector PDF completely inside the user's browser sandbox — files never leave the device."
+        p4 = "With oxpage, sensitive contracts, slide decks, and formula-driven spreadsheets render and export to vector PDF completely inside the user's browser sandbox — files never leave the device."
 
     content_types = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -492,7 +492,7 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
         ]
 
         s4_kicker = "ZERO BACKEND · 100% 浏览器离线运行"
-        s4_title = "3 行代码嵌入 @oxpage/wasm"
+        s4_title = "3 行代码嵌入 oxpage"
         s4_desc = "文档解析、公式计算与 PDF/PNG 导出全部在浏览器 WebAssembly 沙箱内完成，文件永不上传服务器。"
     else:
         s1_badge = "PURE RUST · ZERO AGPL · WEBASSEMBLY"
@@ -518,7 +518,7 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
         ]
 
         s4_kicker = "ZERO BACKEND · 100% CLIENT-SIDE"
-        s4_title = "Embed @oxpage/wasm in 3 Lines"
+        s4_title = "Embed oxpage in 3 Lines"
         s4_desc = "Parse, evaluate live formulas, preview multi-page SVG, and export vector PDF entirely inside the browser sandbox — files never leave the user's device."
 
     content_types = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -892,7 +892,7 @@ def build_pptx(lang: str, art: dict[str, bytes]) -> None:
         <p:txBody>
           <a:bodyPr lIns="240000" tIns="220000" rIns="220000" bIns="180000"/>
           <a:lstStyle/>
-          <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="93C5FD"/></a:solidFill><a:latin typeface="Consolas"/></a:rPr><a:t>import {{ createOxPage }} from "@oxpage/wasm";</a:t></a:r></a:p>
+          <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="93C5FD"/></a:solidFill><a:latin typeface="Consolas"/></a:rPr><a:t>import {{ createOxPage }} from "oxpage";</a:t></a:r></a:p>
           <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="F8FAFC"/></a:solidFill><a:latin typeface="Consolas"/></a:rPr><a:t>const engine = await createOxPage();</a:t></a:r></a:p>
           <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="F8FAFC"/></a:solidFill><a:latin typeface="Consolas"/></a:rPr><a:t>const doc = await engine.openFile(file);</a:t></a:r></a:p>
           <a:p><a:pPr><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="6EE7B7"/></a:solidFill><a:latin typeface="Consolas"/></a:rPr><a:t>el.innerHTML = doc.renderPageSvg(0);</a:t></a:r></a:p>

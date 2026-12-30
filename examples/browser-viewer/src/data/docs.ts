@@ -149,9 +149,9 @@ for path in ["report.docx", "deck.pptx", "model.xlsx"] {
       {
         slug: "wasm-sdk",
         group: "sdk",
-        badge: "@oxpage/wasm",
+        badge: "oxpage",
         shortTitle: "Browser WASM SDK",
-        title: "Zero-Backend Browser SDK (@oxpage/wasm)",
+        title: "Zero-Backend Browser SDK (oxpage)",
         lead: "Parse, calculate live spreadsheet formulas, render crisp SVG/PNG pages, and export pure-Rust vector PDF entirely inside the browser WebAssembly sandbox.",
         sections: [
           {
@@ -175,7 +175,7 @@ pnpm --dir packages/wasm test`,
             codeTabs: [
               {
                 label: "TypeScript",
-                code: `import { createOxPage } from "@oxpage/wasm";
+                code: `import { createOxPage } from "oxpage";
 
 const engine = await createOxPage({
   fonts: ["/fonts/NotoSansSC-Regular.ttf"], // optional on-demand fonts
@@ -267,7 +267,7 @@ doc.dispose();`,
             codeTabs: [
               {
                 label: "Build Static Site",
-                code: `# 1. Build @oxpage/wasm (Release + wasm-opt -Oz)
+                code: `# 1. Build oxpage (Release + wasm-opt -Oz)
 pnpm --dir packages/wasm install
 pnpm --dir packages/wasm build
 
@@ -415,9 +415,9 @@ for path in ["report.docx", "deck.pptx", "model.xlsx"] {
       {
         slug: "wasm-sdk",
         group: "sdk",
-        badge: "@oxpage/wasm",
+        badge: "oxpage",
         shortTitle: "浏览器 WASM SDK",
-        title: "零后端浏览器离线 SDK（@oxpage/wasm）",
+        title: "零后端浏览器离线 SDK（oxpage）",
         lead: "将整套纯 Rust 排版渲染内核编译为 WebAssembly（约 2.5 MB gzip），文件永不上传服务器，直接在浏览器内完成解析、公式求值、SVG 预览、PNG 与矢量 PDF 导出。",
         sections: [
           {
@@ -441,7 +441,7 @@ pnpm --dir packages/wasm test`,
             codeTabs: [
               {
                 label: "TypeScript",
-                code: `import { createOxPage } from "@oxpage/wasm";
+                code: `import { createOxPage } from "oxpage";
 
 const engine = await createOxPage({
   fonts: ["/fonts/NotoSansSC-Regular.ttf"], // 可选：按需加载开源中文字体
@@ -533,7 +533,7 @@ doc.dispose();`,
             codeTabs: [
               {
                 label: "本地打包静态站",
-                code: `# 1. 构建 @oxpage/wasm（wasm-release + wasm-opt -Oz）
+                code: `# 1. 构建 oxpage（wasm-release + wasm-opt -Oz）
 pnpm --dir packages/wasm install
 pnpm --dir packages/wasm build
 

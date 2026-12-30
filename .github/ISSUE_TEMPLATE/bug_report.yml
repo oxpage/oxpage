@@ -15,7 +15,7 @@ body:
         - oxpage-chart / oxpage-math
         - oxpage-legacy (DOC / XLS / PPT / CSV / decrypt)
         - oxpage-render (SVG / PNG / PDF)
-        - "@oxpage/wasm (Browser / Node.js)"
+        - "oxpage (Browser / Node.js)"
     validations:
       required: true
   - type: textarea

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createOxPage, type OxPage, type OxPageHandle } from "@oxpage/wasm";
+import { createOxPage, type OxPage, type OxPageHandle } from "oxpage";
 import { DocsView } from "@/components/DocsView";
 import { Navbar, type AppView } from "@/components/Navbar";
 import { PlaygroundView } from "@/components/PlaygroundView";

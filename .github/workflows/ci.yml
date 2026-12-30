@@ -26,7 +26,7 @@ jobs:
         run: cargo test --workspace
 
   wasm:
-    name: Build & Test @oxpage/wasm
+    name: Build & Test oxpage
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -46,5 +46,5 @@ jobs:
         run: |
           pnpm --dir packages/wasm install
           pnpm --dir packages/wasm build
-      - name: Run @oxpage/wasm end-to-end tests
+      - name: Run oxpage end-to-end tests
         run: pnpm --dir packages/wasm test

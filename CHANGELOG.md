@@ -13,4 +13,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Modern `oxpage` CLI (`oxpage render`, `oxpage info`, `--help`, `--version`).
 - Full DOCX, PPTX (187 ECMA-376 preset shapes + effects + EMF/WMF/SVG), XLSX (120+ formulas + 1M-row SoA grid), shared DrawingML charts, CSV/TSV, and legacy OLE2/CFBF decoders.
 - Unified SVG, `tiny-skia` PNG, and pure-Rust vector PDF 1.7 rendering backends.
-- `@oxpage/wasm` TypeScript SDK with compact `wasm-release` build profile (~`2.5 MB` gzipped) and zero-backend multi-format Browser Playground (`examples/browser-viewer`).
+- `oxpage` TypeScript SDK with compact `wasm-release` build profile (~`2.5 MB` gzipped) and zero-backend multi-format Browser Playground (`examples/browser-viewer`).

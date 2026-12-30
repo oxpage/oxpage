@@ -31,7 +31,7 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen-cli@0.2.131,wasm-opt
-      - name: Build & verify @oxpage/wasm
+      - name: Build & verify oxpage
         run: |
           pnpm --dir packages/wasm install --no-frozen-lockfile
           pnpm --dir packages/wasm build

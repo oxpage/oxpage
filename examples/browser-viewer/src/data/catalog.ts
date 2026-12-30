@@ -214,9 +214,9 @@ export function getSnippetForFile(filename: string, lang: Lang): CodeTab[] {
   const isZh = lang === "zh";
   return [
     {
-      label: "React + @oxpage/wasm",
+      label: "React + oxpage",
       code: `import { useEffect, useState } from "react";
-import { createOxPage } from "@oxpage/wasm";
+import { createOxPage } from "oxpage";
 
 export function OfficePreview() {
   const [svg, setSvg] = useState("");

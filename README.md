@@ -98,10 +98,10 @@ cargo build --release -p oxpage-cli
 ./target/release/oxpage render examples/samples/oxpage-whitepaper-en.docx -o ./whitepaper.pdf --format pdf
 ```
 
-### Browser & WebAssembly (`@oxpage/wasm`)
+### Browser & WebAssembly (`oxpage`)
 
 ```ts
-import { createOxPage } from "@oxpage/wasm";
+import { createOxPage } from "oxpage";
 
 const oxpage = await createOxPage();
 const doc = await oxpage.openFile(selectedFile);
@@ -133,7 +133,7 @@ Measured on Linux x86_64 with `bash scripts/bench.sh` (`target/release/oxpage`, 
 | `quarterly-report.docx` (table + callout + styling) | 1 | **4.07 ms** | 19.43 ms | 16.96 ms |
 | `architecture-deck.pptx` (gradient + preset shapes) | 2 | **2.71 – 2.83 ms** | 33.47 ms | 17.58 ms |
 | `financial-model.xlsx` (2 sheets + live `SUM` formulas) | 3 | **3.62 – 4.40 ms** | 37.10 ms | 16.39 ms |
-| `@oxpage/wasm` release bundle (`wasm-release`) | — | **2.5 MB gzipped** (further reducible via `wasm-opt -Oz`) | **140.5 ms** 4-format E2E | — |
+| `oxpage` release bundle (`wasm-release`) | — | **2.5 MB gzipped** (further reducible via `wasm-opt -Oz`) | **140.5 ms** 4-format E2E | — |
 
 ---
 
@@ -178,7 +178,7 @@ See [`docs/architecture.md`](./docs/architecture.md) for the full pipeline diagr
 | `oxpage-font` / `oxpage-shaping` | `fontdb` + `ttf-parser` + `rustybuzz` + `unicode-bidi` + ODTTF loader |
 | `oxpage-model` | Shared geometry, linear/sRGB color, `ScenePage` IR & security fuses |
 | `oxpage-render` | Unified SVG, `tiny-skia` PNG, pure-Rust PDF 1.7, effects & EMF/WMF renderer |
-| `oxpage-wasm` / `@oxpage/wasm` | WebAssembly bindings & zero-dependency TypeScript SDK |
+| `oxpage-wasm` / `oxpage` | WebAssembly bindings & zero-dependency TypeScript SDK |
 | `oxpage-cli` | Standalone `oxpage` command-line tool |
 
 ---

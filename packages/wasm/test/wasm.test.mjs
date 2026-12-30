@@ -19,7 +19,7 @@ const SAMPLE_CASES = [
   { file: "revenue-summary.csv", kind: "xlsx", minPages: 1, expectedText: "Enterprise" },
 ];
 
-test("@oxpage/wasm renders DOCX, PPTX, XLSX (with live formulas), and CSV to SVG, PNG, and PDF", async () => {
+test("oxpage renders DOCX, PPTX, XLSX (with live formulas), and CSV to SVG, PNG, and PDF", async () => {
   const wasmBytes = await readFile(wasmPath);
   const engine = await createOxPage({ wasm: wasmBytes });
 

@@ -96,10 +96,10 @@ cargo build --release -p oxpage-cli
 ./target/release/oxpage render examples/samples/oxpage-whitepaper-zh.docx -o ./whitepaper.pdf --format pdf
 ```
 
-### 浏览器 WebAssembly 离线预览（`@oxpage/wasm`）
+### 浏览器 WebAssembly 离线预览（`oxpage`）
 
 ```ts
-import { createOxPage } from "@oxpage/wasm";
+import { createOxPage } from "oxpage";
 
 const oxpage = await createOxPage();
 const doc = await oxpage.openFile(selectedFile);
@@ -131,7 +131,7 @@ pnpm --dir examples/browser-viewer dev
 | `quarterly-report.docx`（表格 + 提示块 + 排版） | 1 | **4.07 ms** | 19.43 ms | 16.96 ms |
 | `architecture-deck.pptx`（渐变 + 预设图形） | 2 | **2.71 – 2.83 ms** | 33.47 ms | 17.58 ms |
 | `financial-model.xlsx`（多 Sheet + 实时 `SUM` 公式） | 3 | **3.62 – 4.40 ms** | 37.10 ms | 16.39 ms |
-| `@oxpage/wasm` 体积（`wasm-release`） | — | **2.5 MB gzip**（配合 `wasm-opt -Oz` 可进一步压缩） | 四格式全量 E2E 仅 **140.5 ms** | — |
+| `oxpage` 体积（`wasm-release`） | — | **2.5 MB gzip**（配合 `wasm-opt -Oz` 可进一步压缩） | 四格式全量 E2E 仅 **140.5 ms** | — |
 
 ---
 

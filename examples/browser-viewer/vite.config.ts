@@ -117,7 +117,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
-      "@oxpage/wasm": path.resolve(repoRoot, "packages/wasm/dist/index.js"),
+      "oxpage": path.resolve(repoRoot, "packages/wasm/dist/index.js"),
     },
   },
   server: {
@@ -127,7 +127,7 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    exclude: ["@oxpage/wasm"],
+    exclude: ["oxpage"],
   },
   build: {
     target: "es2022",
