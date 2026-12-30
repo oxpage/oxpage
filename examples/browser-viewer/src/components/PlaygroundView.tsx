@@ -444,7 +444,7 @@ export function PlaygroundView({
           {activeTab === "preview" && !activeEntry && hasDoc && !fontBannerDismissed && (
             <div
               className={cn(
-                "flex flex-wrap items-center justify-between gap-2.5 border-b px-4 py-2.5 text-xs",
+                "flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-4 py-2 text-xs",
                 systemFontState === "synced"
                   ? "border-emerald-200/80 bg-emerald-50/70 text-emerald-900"
                   : systemFontState === "denied"
@@ -452,15 +452,15 @@ export function PlaygroundView({
                     : "border-primary/15 bg-primary/[0.045] text-slate-800",
               )}
             >
-              <div className="flex min-w-0 flex-1 items-start gap-2 sm:items-center">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
                 {systemFontState === "synced" ? (
-                  <Check className="mt-0.5 size-4 shrink-0 text-emerald-600 sm:mt-0" />
+                  <Check className="size-4 shrink-0 text-emerald-600" />
                 ) : systemFontState === "syncing" ? (
-                  <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-primary sm:mt-0" />
+                  <Loader2 className="size-4 shrink-0 animate-spin text-primary" />
                 ) : (
-                  <Sparkles className="mt-0.5 size-4 shrink-0 text-primary sm:mt-0" />
+                  <Sparkles className="size-4 shrink-0 text-primary" />
                 )}
-                <div className="min-w-0 leading-relaxed">
+                <p className="m-0 min-w-0 leading-5">
                   {systemFontState === "synced" ? (
                     <span className="font-medium">
                       {c.bannerSyncedDesc(
@@ -472,19 +472,19 @@ export function PlaygroundView({
                     <span>{c.bannerDeniedDesc}</span>
                   ) : canSyncSystemFonts ? (
                     <>
-                      <span className="font-semibold text-slate-900">{c.bannerPromptTitle}</span>
-                      <span className="ml-1.5 text-slate-600">{c.bannerPromptDesc}</span>
+                      <strong className="font-semibold text-slate-900">{c.bannerPromptTitle}</strong>
+                      <span className="text-slate-600">{c.bannerPromptDesc}</span>
                     </>
                   ) : (
                     <>
-                      <span className="font-semibold text-slate-900">{c.bannerFallbackTitle}</span>
-                      <span className="ml-1.5 text-slate-600">{c.bannerFallbackDesc}</span>
+                      <strong className="font-semibold text-slate-900">{c.bannerFallbackTitle}</strong>
+                      <span className="text-slate-600">{c.bannerFallbackDesc}</span>
                     </>
                   )}
-                </div>
+                </p>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-2">
                 {systemFontState !== "synced" && canSyncSystemFonts && (
                   <Button
                     variant="default"

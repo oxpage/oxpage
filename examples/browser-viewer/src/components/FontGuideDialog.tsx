@@ -1,9 +1,8 @@
 import { useEffect } from "react";
-import { Check, Loader2, MonitorDown, ShieldCheck, Sparkles, Type, X, Zap } from "lucide-react";
+import { Loader2, MonitorDown, ShieldCheck, Sparkles, Type, X, Zap } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { UI_COPY, type Lang } from "@/data/i18n";
-import { cn } from "@/lib/utils";
 
 export interface FontGuideDialogProps {
   open: boolean;
@@ -11,8 +10,6 @@ export interface FontGuideDialogProps {
   filename: string;
   canSyncSystemFonts: boolean;
   systemFontState: "idle" | "syncing" | "synced" | "denied";
-  dontShowAgain: boolean;
-  onToggleDontShowAgain: () => void;
   onSyncSystemFonts: () => void;
   onManualUpload: () => void;
   onClose: () => void;
@@ -24,8 +21,6 @@ export function FontGuideDialog({
   filename,
   canSyncSystemFonts,
   systemFontState,
-  dontShowAgain,
-  onToggleDontShowAgain,
   onSyncSystemFonts,
   onManualUpload,
   onClose,
@@ -190,28 +185,8 @@ export function FontGuideDialog({
             </div>
           </div>
 
-          {/* Custom Accessible Toggle (Zero Native Checkbox) */}
-          <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
-            <button
-              type="button"
-              role="checkbox"
-              aria-checked={dontShowAgain}
-              onClick={onToggleDontShowAgain}
-              className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-500 transition-colors hover:text-slate-700"
-            >
-              <span
-                className={cn(
-                  "flex size-4 items-center justify-center rounded border transition-colors",
-                  dontShowAgain
-                    ? "border-primary bg-primary text-white"
-                    : "border-slate-300 bg-white",
-                )}
-              >
-                {dontShowAgain && <Check className="size-3 stroke-[3]" />}
-              </span>
-              <span>{c.guideDontShowAgain}</span>
-            </button>
-            <span className="text-[11px] text-slate-400">{c.guideReopenHint}</span>
+          <div className="mt-4 border-t border-slate-100 pt-3 text-center text-[11px] text-slate-400">
+            {c.guideReopenHint}
           </div>
         </div>
       </div>

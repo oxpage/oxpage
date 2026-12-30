@@ -45,14 +45,14 @@ export const UI_COPY = {
       families.length > 0
         ? `Synced native OS fonts (zero upload): ${families.join(", ")}`
         : "Native OS fonts synced locally (zero upload).",
-    bannerPromptTitle: "Improve local file typography with your OS fonts",
+    bannerPromptTitle: "1:1 Desktop Typography:",
     bannerPromptDesc:
-      "Using open-source fallback fonts. Allow one-click access to your system fonts (Microsoft YaHei, SimSun, MS PGothic, Calibri…) for 1:1 desktop fidelity — 100% local, zero upload.",
-    bannerPromptBtn: "Sync OS Fonts (1-Click)",
+      "Using open-source fallback fonts. Sync your OS fonts (Microsoft YaHei, SimSun, Calibri…) locally with zero upload.",
+    bannerPromptBtn: "Sync OS Fonts",
     bannerManualBtn: "Load .ttf/.otf",
-    bannerFallbackTitle: "Using open-source fallback fonts in browser sandbox",
+    bannerFallbackTitle: "Browser Font Sandbox:",
     bannerFallbackDesc:
-      "This browser blocks automatic OS font discovery. If your document uses Microsoft YaHei, SimSun, or proprietary fonts, import local .ttf/.otf files for exact layout.",
+      "Import local .ttf/.otf fonts if your file uses proprietary Microsoft YaHei or SimSun.",
     bannerDeniedDesc:
       "OS font permission was not granted. You can re-enable it in the browser address bar or manually import .ttf/.otf font files.",
     bannerSyncedDesc: (n: number, families: string[]) =>
@@ -166,14 +166,14 @@ export const UI_COPY = {
       families.length > 0
         ? `已本地同步原厂系统字体（零上传）：${families.join("、")}`
         : "已本地同步系统字体（零上传）。",
-    bannerPromptTitle: "想让这份本地文档达到桌面端 1:1 排版效果？",
+    bannerPromptTitle: "本地文档高保真提示：",
     bannerPromptDesc:
-      "当前使用开源替代字体。授权读取您电脑自带的微软雅黑、宋体、楷体、日文字体即可即时重排（全程本地零上传，仅需点一次）。",
+      "当前使用开源替代字体，同步本机微软雅黑 / 宋体 / 日文字体可获 1:1 排版（本地零上传）。",
     bannerPromptBtn: "一键同步本机字体",
     bannerManualBtn: "手动导入 .ttf/.otf",
-    bannerFallbackTitle: "当前处于浏览器字体沙箱模式",
+    bannerFallbackTitle: "浏览器字体沙箱：",
     bannerFallbackDesc:
-      "当前浏览器不支持自动读取系统字体。如文档包含微软雅黑、宋体等专有字体出现折行偏差，可手动导入本机字体文件即时重排。",
+      "如文档使用微软雅黑 / 宋体等专有字体出现折行偏差，可手动导入 .ttf/.otf 即时重排。",
     bannerDeniedDesc:
       "未获取系统字体权限（可在地址栏左侧重新开启），您也可以直接点击右侧按钮手动导入 .ttf/.otf 字体文件。",
     bannerSyncedDesc: (n: number, families: string[]) =>

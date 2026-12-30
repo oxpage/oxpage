@@ -67,25 +67,14 @@ export function App() {
   const [timing, setTiming] = useState<{ openMs: string | null; renderMs: string } | null>(null);
   const [fontFaceCount, setFontFaceCount] = useState<number>(0);
   const [systemFontState, setSystemFontState] = useState<"idle" | "syncing" | "synced" | "denied">("idle");
+  const [customFontsUploaded, setCustomFontsUploaded] = useState<boolean>(false);
   const [syncedFontSummary, setSyncedFontSummary] = useState<{ count: number; families: string[] } | null>(null);
   const [fontBannerDismissed, setFontBannerDismissed] = useState<boolean>(false);
   const [showFontGuideModal, setShowFontGuideModal] = useState<boolean>(false);
-  const [fontGuideMuted, setFontGuideMuted] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem("oxpage_font_guide_mute") === "1";
-    } catch {
-      return false;
-    }
-  });
-  const [coachmarkDismissed, setCoachmarkDismissed] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem("oxpage_font_coach_seen") === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [coachmarkDismissed, setCoachmarkDismissed] = useState<boolean>(false);
   const canSyncSystemFonts = supportsLocalFontAccess();
   const manualFontTriggerRef = useRef<(() => void) | null>(null);
+  const openLocalFileRef = useRef<((file: File) => Promise<void>) | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
 
@@ -397,9 +386,7 @@ export function App() {
       setIsDragging(false);
       const file = e.dataTransfer?.files?.[0];
       if (!file) return;
-      navigate("playground");
-      setPlaygroundTab("preview");
-      await openBytes(file.name, new Uint8Array(await file.arrayBuffer()), "");
+      await openLocalFileRef.current?.(file);
     };
 
     window.addEventListener("keydown", onKeyDown);
@@ -466,10 +453,11 @@ export function App() {
     setPlaygroundTab("preview");
     setFontBannerDismissed(false);
     await openBytes(file.name, new Uint8Array(await file.arrayBuffer()), "");
-    if (systemFontState !== "synced" && !fontGuideMuted) {
+    if (systemFontState !== "synced" && !customFontsUploaded) {
       setShowFontGuideModal(true);
     }
   };
+  openLocalFileRef.current = handleOpenLocalFile;
 
   const handleLoadFonts = async (files: FileList) => {
     if (!engineRef.current) return;
@@ -478,31 +466,16 @@ export function App() {
       total = await engineRef.current.loadFont(f);
     }
     setFontFaceCount(total);
+    setCustomFontsUploaded(true);
+    setShowFontGuideModal(false);
     const prev = lastOpenedRef.current;
     if (prev && total > 0) {
       await openBytes(prev.filename, prev.bytes, prev.sampleId, currentPage);
     }
   };
 
-  const handleToggleFontGuideMute = () => {
-    setFontGuideMuted((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem("oxpage_font_guide_mute", next ? "1" : "0");
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  };
-
   const handleDismissCoachmark = () => {
     setCoachmarkDismissed(true);
-    try {
-      localStorage.setItem("oxpage_font_coach_seen", "1");
-    } catch {
-      // ignore
-    }
   };
 
   const handleSyncSystemFonts = async () => {
@@ -602,6 +575,7 @@ export function App() {
               showCoachmark={
                 canSyncSystemFonts &&
                 systemFontState !== "synced" &&
+                !customFontsUploaded &&
                 !coachmarkDismissed &&
                 !showFontGuideModal &&
                 engineReady
@@ -688,8 +662,6 @@ export function App() {
           filename={activeFilename}
           canSyncSystemFonts={canSyncSystemFonts}
           systemFontState={systemFontState}
-          dontShowAgain={fontGuideMuted}
-          onToggleDontShowAgain={handleToggleFontGuideMute}
           onSyncSystemFonts={() => void handleSyncSystemFonts()}
           onManualUpload={() => manualFontTriggerRef.current?.()}
           onClose={() => setShowFontGuideModal(false)}
