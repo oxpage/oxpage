@@ -1158,12 +1158,17 @@ fn parse_graphic_frame(
         && let Some(chart_xml) = files.get(&entry.target)
         && let Ok(model) = oxpage_chart::parse_chart_xml(chart_xml)
     {
+        let bg_image_path = model.bg_image_rid.as_deref().and_then(|bg_rid| {
+            let chart_rels = parse_rels(files, &entry.target);
+            chart_rels.get(bg_rid).map(|r| r.target.clone())
+        });
         return Some(SlideElement::Chart(Box::new(ChartNode {
             id,
             name,
             hidden,
             xfrm,
             chart_path: entry.target.clone(),
+            bg_image_path,
             model,
         })));
     }

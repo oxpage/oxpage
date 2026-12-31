@@ -17,6 +17,7 @@ use oxpage_model::{
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 use thiserror::Error;
 
@@ -87,6 +88,8 @@ pub struct ChartSeries {
     pub no_line: bool,
     #[serde(default)]
     pub explosion_pct: f64,
+    #[serde(default)]
+    pub point_colors: HashMap<usize, Rgba>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -157,6 +160,14 @@ pub struct ChartModel {
     pub line_markers_default: bool,
     #[serde(default)]
     pub chart_style: Option<u32>,
+    #[serde(default)]
+    pub first_slice_ang_deg: f64,
+    #[serde(default)]
+    pub bg_image_rid: Option<String>,
+    #[serde(default)]
+    pub chart_border_color: Option<Rgba>,
+    #[serde(default)]
+    pub chart_border_width_pt: Option<f64>,
 }
 
 fn default_gap_width_pct() -> f64 {
@@ -194,6 +205,10 @@ impl Default for ChartModel {
             scatter_smooth: false,
             line_markers_default: true,
             chart_style: None,
+            first_slice_ang_deg: 0.0,
+            bg_image_rid: None,
+            chart_border_color: None,
+            chart_border_width_pt: None,
         }
     }
 }
@@ -209,6 +224,8 @@ pub struct ChartRenderOptions {
     pub title_font_pt: f64,
     /// Force drawing a subtle outer border even when `<c:chartSpace><c:spPr><a:ln>` is absent.
     pub draw_outer_border: bool,
+    /// Skip drawing an opaque white `chart_bg` rectangle (e.g. when the host drew a `<a:blipFill>` picture background).
+    pub transparent_bg: bool,
 }
 
 impl Default for ChartRenderOptions {
@@ -218,6 +235,7 @@ impl Default for ChartRenderOptions {
             base_font_pt: 10.0,
             title_font_pt: 14.0,
             draw_outer_border: false,
+            transparent_bg: false,
         }
     }
 }
@@ -324,6 +342,8 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
     let mut v_buf = String::new();
     let mut in_marker = false;
     let mut in_top_txpr = false;
+    let mut in_dpt = false;
+    let mut cur_dpt_idx: Option<usize> = None;
     let mut cur_pt_idx: usize = 0;
 
     let mut buf = Vec::new();
@@ -356,11 +376,30 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                     "txPr" if parent_tag == "chartSpace" => {
                         in_top_txpr = true;
                     }
+                    "dPt" if cur_ser.is_some() => {
+                        in_dpt = true;
+                        cur_dpt_idx = None;
+                    }
                     "ln" if parent_tag == "spPr"
                         && stack.len() >= 3
                         && stack[stack.len() - 3] == "chartSpace" =>
                     {
                         model.has_chart_border = true;
+                        if let Some(w_emu) = attr_val(&e, "w").and_then(|s| s.parse::<f64>().ok())
+                            && w_emu > 0.0
+                        {
+                            model.chart_border_width_pt = Some((w_emu / 12700.0).clamp(0.5, 4.0));
+                        }
+                    }
+                    "blip"
+                        if parent_tag == "blipFill"
+                            && stack.len() >= 4
+                            && stack[stack.len() - 3] == "spPr"
+                            && stack[stack.len() - 4] == "chartSpace" =>
+                    {
+                        if let Some(rid) = attr_val(&e, "embed") {
+                            model.bg_image_rid = Some(rid);
+                        }
                     }
                     "barChart" | "bar3DChart" => {
                         current_bar_dir = "col".to_string();
@@ -464,6 +503,24 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                     "holeSize" => {
                         if let Some(v) = attr_val(&e, "val").and_then(|s| s.parse::<f64>().ok()) {
                             model.hole_size_pct = v.clamp(10.0, 90.0);
+                        }
+                    }
+                    "firstSliceAng" => {
+                        if let Some(v) = attr_val(&e, "val").and_then(|s| s.parse::<f64>().ok()) {
+                            model.first_slice_ang_deg = v.rem_euclid(360.0);
+                        }
+                    }
+                    "idx" if in_dpt => {
+                        cur_dpt_idx = attr_val(&e, "val").and_then(|s| s.parse::<usize>().ok());
+                    }
+                    "blip"
+                        if parent_tag == "blipFill"
+                            && stack.len() >= 3
+                            && stack[stack.len() - 2] == "spPr"
+                            && stack[stack.len() - 3] == "chartSpace" =>
+                    {
+                        if let Some(rid) = attr_val(&e, "embed") {
+                            model.bg_image_rid = Some(rid);
                         }
                     }
                     "radarStyle" => match attr_val(&e, "val").as_deref() {
@@ -570,10 +627,22 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                         }
                     }
                     "srgbClr" => {
-                        if let (Some(ser), Some(hex)) = (&mut cur_ser, attr_val(&e, "val"))
-                            && ser.color.is_none()
-                        {
-                            ser.color = Rgba::from_hex(&hex);
+                        if let Some(color) = attr_val(&e, "val").and_then(|h| Rgba::from_hex(&h)) {
+                            if in_dpt {
+                                if let (Some(ser), Some(didx)) = (&mut cur_ser, cur_dpt_idx) {
+                                    ser.point_colors.entry(didx).or_insert(color);
+                                }
+                            } else if let Some(ref mut ser) = cur_ser {
+                                if ser.color.is_none() {
+                                    ser.color = Some(color);
+                                }
+                            } else if stack.len() >= 4
+                                && stack[stack.len() - 4] == "chartSpace"
+                                && stack[stack.len() - 3] == "spPr"
+                                && stack[stack.len() - 2] == "ln"
+                            {
+                                model.chart_border_color = Some(color);
+                            }
                         }
                     }
                     "axId" => {
@@ -724,6 +793,10 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                     }
                     "legend" => in_legend = false,
                     "dLbls" => in_dlbls = false,
+                    "dPt" => {
+                        in_dpt = false;
+                        cur_dpt_idx = None;
+                    }
                     "marker" => in_marker = false,
                     "txPr" if in_top_txpr => in_top_txpr = false,
                     "tx" => in_ser_tx = false,
@@ -1732,12 +1805,16 @@ pub fn render_chart_to_scene_with_options(
 
     // Only draw outer chart border when explicitly requested by XML or host options
     if model.has_chart_border || opts.draw_outer_border {
-        push_rect_fill(&mut cmds, bx, by, bw, bh, Rgba::WHITE, Some("chart_bg"));
+        if !opts.transparent_bg {
+            push_rect_fill(&mut cmds, bx, by, bw, bh, Rgba::WHITE, Some("chart_bg"));
+        }
         cmds.push(SceneCmd::StrokePath {
             ops: rect_path_ops(bx, by, bw, bh),
             stroke: StrokeStyle {
-                color: Rgba::rgb(0xD9, 0xD9, 0xD9),
-                width_pt: 0.75,
+                color: model
+                    .chart_border_color
+                    .unwrap_or_else(|| Rgba::rgb(0xD9, 0xD9, 0xD9)),
+                width_pt: model.chart_border_width_pt.unwrap_or(0.75),
                 dash: Vec::new(),
                 round_cap: false,
             },
@@ -1951,7 +2028,14 @@ pub fn render_chart_to_scene_with_options(
                     s.categories
                         .iter()
                         .enumerate()
-                        .map(|(i, c)| (c.clone(), palette_color(i, theme_acc), false, false, i))
+                        .map(|(i, c)| {
+                            let col = s
+                                .point_colors
+                                .get(&i)
+                                .copied()
+                                .unwrap_or_else(|| palette_color(i, theme_acc));
+                            (c.clone(), col, false, false, i)
+                        })
                         .collect()
                 })
                 .unwrap_or_default()
@@ -2197,7 +2281,7 @@ pub fn render_chart_to_scene_with_options(
                     } else {
                         0.0
                     };
-                    let mut angle = -FRAC_PI_2;
+                    let mut angle = -FRAC_PI_2 + model.first_slice_ang_deg.to_radians();
                     for (i, &v) in ser.values.iter().enumerate() {
                         if v <= 0.0 {
                             continue;
@@ -2232,7 +2316,11 @@ pub fn render_chart_to_scene_with_options(
                             }
                             ops.push(PathOp::Close);
                         }
-                        let col = palette_color(i, theme_acc);
+                        let col = ser
+                            .point_colors
+                            .get(&i)
+                            .copied()
+                            .unwrap_or_else(|| palette_color(i, theme_acc));
                         let bb = compute_path_bbox(&ops);
                         cmds.push(SceneCmd::FillPath {
                             ops,
@@ -3820,5 +3908,64 @@ mod tests {
                 "narrow chart bounds {bounds:?} should render without panicking"
             );
         }
+    }
+
+    #[test]
+    fn test_pie_dpt_colors_first_slice_ang_and_chart_space_blip_fill() {
+        let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+              xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+              xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <c:chart>
+    <c:plotArea>
+      <c:pieChart>
+        <c:varyColors val="1"/>
+        <c:firstSliceAng val="90"/>
+        <c:ser>
+          <c:dPt><c:idx val="0"/><c:spPr><a:solidFill><a:srgbClr val="333399"/></a:solidFill></c:spPr></c:dPt>
+          <c:dPt><c:idx val="1"/><c:spPr><a:solidFill><a:srgbClr val="CC9933"/></a:solidFill></c:spPr></c:dPt>
+          <c:cat><c:strLit><c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="1"><c:v>B</c:v></c:pt></c:strLit></c:cat>
+          <c:val><c:numLit><c:pt idx="0"><c:v>60</c:v></c:pt><c:pt idx="1"><c:v>40</c:v></c:pt></c:numLit></c:val>
+        </c:ser>
+      </c:pieChart>
+    </c:plotArea>
+  </c:chart>
+  <c:spPr>
+    <a:blipFill><a:blip r:embed="rIdBgPic"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>
+    <a:ln w="25400"><a:solidFill><a:srgbClr val="1F4E79"/></a:solidFill></a:ln>
+  </c:spPr>
+</c:chartSpace>"#;
+        let model = parse_chart_xml(xml).expect("parse pie + blipFill");
+        assert!((model.first_slice_ang_deg - 90.0).abs() < 1e-6);
+        assert_eq!(model.bg_image_rid.as_deref(), Some("rIdBgPic"));
+        assert_eq!(model.chart_border_color, Some(Rgba::rgb(0x1F, 0x4E, 0x79)));
+        assert_eq!(
+            model.series[0].point_colors.get(&0),
+            Some(&Rgba::rgb(0x33, 0x33, 0x99))
+        );
+        assert_eq!(
+            model.series[0].point_colors.get(&1),
+            Some(&Rgba::rgb(0xCC, 0x99, 0x33))
+        );
+
+        let mut fonts = FontManager::new();
+        let opts = ChartRenderOptions {
+            transparent_bg: true,
+            ..ChartRenderOptions::default()
+        };
+        let cmds =
+            render_chart_to_scene_with_options(&model, [0.0, 0.0, 300.0, 200.0], &opts, &mut fonts);
+        // transparent_bg skips opaque white chart_bg while keeping chart_border
+        assert!(
+            !cmds
+                .iter()
+                .any(|c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "chart_bg"))
+        );
+        assert!(cmds.iter().any(
+            |c| matches!(c, SceneCmd::StrokePath { tag: Some(t), .. } if t == "chart_border")
+        ));
+        // Pie slices must use exact dPt colors
+        assert!(cmds.iter().any(|c| matches!(c, SceneCmd::FillPath { fill: FillStyle::Solid(col), tag: Some(t), .. } if t == "chart_slice" && *col == Rgba::rgb(0x33, 0x33, 0x99))));
+        assert!(cmds.iter().any(|c| matches!(c, SceneCmd::FillPath { fill: FillStyle::Solid(col), tag: Some(t), .. } if t == "chart_slice" && *col == Rgba::rgb(0xCC, 0x99, 0x33))));
     }
 }

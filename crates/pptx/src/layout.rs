@@ -1701,12 +1701,29 @@ fn compile_chart(
             .copied()
             .unwrap_or(defaults[5]),
     ];
+    let has_bg_img = if let Some(ref bg_path) = ch.bg_image_path
+        && ctx.doc.media.contains_key(bg_path)
+    {
+        ctx.cmds.push(SceneCmd::DrawImage {
+            media_key: bg_path.clone(),
+            bbox_pt: bbox,
+            transform: Affine2D::identity(),
+            crop: [0.0; 4],
+            alpha: 1.0,
+            grayscale: false,
+            clip_ops: None,
+        });
+        true
+    } else {
+        false
+    };
     let scale_guard = (bh / 300.0).clamp(0.55, 1.0);
     let opts = oxpage_chart::ChartRenderOptions {
         theme_accents: Some(theme_accents),
         base_font_pt: 18.0 * scale_guard,
         title_font_pt: 21.6 * scale_guard,
         draw_outer_border: false,
+        transparent_bg: has_bg_img,
     };
     let chart_cmds = oxpage_chart::render_chart_to_scene_with_options(
         &ch.model,

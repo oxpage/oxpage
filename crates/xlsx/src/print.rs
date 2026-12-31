@@ -2033,6 +2033,7 @@ fn emit_region_cmds(
                         base_font_pt: 10.0 * scale,
                         title_font_pt: 18.0 * scale,
                         draw_outer_border: false,
+                        transparent_bg: false,
                     };
                     let chart_cmds = render_chart_to_scene_with_options(
                         chart,

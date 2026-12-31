@@ -953,6 +953,8 @@ pub struct ChartNode {
     pub hidden: bool,
     pub xfrm: Transform2D,
     pub chart_path: String,
+    #[serde(default)]
+    pub bg_image_path: Option<String>,
     pub model: ChartModel,
 }
 
