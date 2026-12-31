@@ -137,18 +137,20 @@ pub(crate) fn emit_styled_line_scene(
             Affine2D::identity()
         };
 
-        fg_cmds.push(SceneCmd::DrawText(SceneText {
-            text,
-            font: c0.font.clone(),
-            size_pt: c0.size_pt,
-            color: s0.color,
-            bold: c0.bold,
-            italic: c0.italic,
-            x_pt: c0.x_pt,
-            y_baseline_pt: c0.y_baseline_pt,
-            width_pt: width,
-            transform,
-        }));
+        if !text.trim().is_empty() {
+            fg_cmds.push(SceneCmd::DrawText(SceneText {
+                text,
+                font: c0.font.clone(),
+                size_pt: c0.size_pt,
+                color: s0.color,
+                bold: c0.bold,
+                italic: c0.italic,
+                x_pt: c0.x_pt,
+                y_baseline_pt: c0.y_baseline_pt,
+                width_pt: width,
+                transform,
+            }));
+        }
 
         // 3. Emit underline / double underline / strikethrough strokes
         let stroke_w = (c0.size_pt * 0.06).clamp(0.45, 1.5);

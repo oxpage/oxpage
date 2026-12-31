@@ -97,9 +97,9 @@ pub fn parse_xlsx_bytes_with_limits(
         .find(|r| r.rel_type.ends_with("/sharedStrings"))
         .map(|r| resolve_zip_path("xl", &r.target))
         .unwrap_or_else(|| "xl/sharedStrings.xml".to_string());
-    if archive.index_for_name(&sst_path).is_some() {
+    if let Some(actual_sst) = resolve_zip_entry_name(&archive, &sst_path) {
         let entry = archive
-            .by_name(&sst_path)
+            .by_name(&actual_sst)
             .map_err(|e| XlsxError::Zip(e.to_string()))?;
         wb.shared_strings = parse_shared_strings_stream(BufReader::new(entry))?;
     }
@@ -211,18 +211,23 @@ fn parse_single_sheet_from_archive(
         .map(|r| resolve_zip_path("xl", &r.target))
         .unwrap_or_else(|| format!("xl/worksheets/sheet{}.xml", sheet_meta.sheet_id));
 
-    if archive.index_for_name(&sheet_path).is_none() {
+    let Some(actual_sheet_path) = resolve_zip_entry_name(archive, &sheet_path) else {
         return Ok(None);
-    }
+    };
 
-    let sheet_rels_path = rels_path_for(&sheet_path);
+    let sheet_rels_path = rels_path_for(&actual_sheet_path);
     let sheet_rels = read_rels_if_present(archive, &sheet_rels_path)?;
 
     let (mut ws, drawing_rids, table_rids) = {
         let entry = archive
-            .by_name(&sheet_path)
+            .by_name(&actual_sheet_path)
             .map_err(|e| XlsxError::Zip(e.to_string()))?;
-        parse_worksheet_stream(BufReader::new(entry), &sheet_path, sheet_meta, &sheet_rels)?
+        parse_worksheet_stream(
+            BufReader::new(entry),
+            &actual_sheet_path,
+            sheet_meta,
+            &sheet_rels,
+        )?
     };
 
     let sheet_dir = parent_dir(&sheet_path);
@@ -297,17 +302,33 @@ struct RelEntry {
     target: String,
 }
 
+/// Resolve an OPC ZIP entry name with an O(1) exact lookup fast path and an ECMA-376
+/// ASCII case-insensitive fallback (handles Windows/Cognos/WPS archives where e.g.
+/// `xl/worksheets/Sheet1.xml` pairs with `xl/worksheets/_rels/sheet1.xml.rels`).
+fn resolve_zip_entry_name(archive: &ZipArchive<Cursor<&[u8]>>, path: &str) -> Option<String> {
+    let norm = path.trim_start_matches('/');
+    if archive.index_for_name(norm).is_some() {
+        return Some(norm.to_string());
+    }
+    for name in archive.file_names() {
+        if name.eq_ignore_ascii_case(norm) {
+            return Some(name.to_string());
+        }
+    }
+    None
+}
+
 fn read_zip_bytes_opt(
     archive: &mut ZipArchive<Cursor<&[u8]>>,
     path: &str,
 ) -> Result<Option<Vec<u8>>, XlsxError> {
     let norm = path.trim_start_matches('/');
     validate_archive_entry_path(norm).map_err(|e| XlsxError::Zip(e.to_string()))?;
-    if archive.index_for_name(norm).is_none() {
+    let Some(actual) = resolve_zip_entry_name(archive, norm) else {
         return Ok(None);
-    }
+    };
     let file = archive
-        .by_name(norm)
+        .by_name(&actual)
         .map_err(|e| XlsxError::Zip(e.to_string()))?;
     let limits = SecurityLimits::default();
     let out = safe_read_bounded(file, limits.max_entry_uncompressed_bytes)

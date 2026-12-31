@@ -529,11 +529,16 @@ struct PaginationEnv<'a> {
     build_scene: bool,
     finished_pages: Vec<LayoutPage>,
     finished_scenes: Vec<ScenePage>,
+    section_start_page_idx: usize,
     endnote_ids: Vec<i32>,
     hdr_dynamic: bool,
     ftr_dynamic: bool,
+    first_hdr_dynamic: bool,
+    first_ftr_dynamic: bool,
     static_hdr: HeaderFooterResult,
     static_ftr: HeaderFooterResult,
+    static_first_hdr: HeaderFooterResult,
+    static_first_ftr: HeaderFooterResult,
 }
 
 impl<'a> PaginationEnv<'a> {
@@ -550,42 +555,60 @@ impl<'a> PaginationEnv<'a> {
 
     fn new_page(&self, tracker: Option<&mut PassTracker>, fonts: &mut FontManager) -> PageBuilder {
         let p_num = self.current_page_num_1based();
-        if (self.hdr_dynamic || self.ftr_dynamic)
+        let is_first_in_sec = self.finished_pages.len() == self.section_start_page_idx;
+        let use_first = self.sec.title_pg && is_first_in_sec;
+        let (h_dyn, f_dyn, h_rid, f_rid, s_hdr, s_ftr) = if use_first {
+            (
+                self.first_hdr_dynamic,
+                self.first_ftr_dynamic,
+                self.sec.header_first_rid.as_deref(),
+                self.sec.footer_first_rid.as_deref(),
+                &self.static_first_hdr,
+                &self.static_first_ftr,
+            )
+        } else {
+            (
+                self.hdr_dynamic,
+                self.ftr_dynamic,
+                self.sec.header_rid.as_deref(),
+                self.sec.footer_rid.as_deref(),
+                &self.static_hdr,
+                &self.static_ftr,
+            )
+        };
+        if (h_dyn || f_dyn)
             && let Some(tr) = tracker
         {
             tr.ctx.page_num = p_num;
-            let hdr = if self.hdr_dynamic {
-                layout_header(
+            let hdr = if h_dyn {
+                layout_header_for_rid(
                     self.doc,
                     self.sec,
+                    h_rid,
                     self.layout_opts(),
                     self.build_scene,
                     Some(&mut tr.ctx),
                     fonts,
                 )
             } else {
-                clone_hf(&self.static_hdr)
+                clone_hf(s_hdr)
             };
-            let ftr = if self.ftr_dynamic {
-                layout_footer(
+            let ftr = if f_dyn {
+                layout_footer_for_rid(
                     self.doc,
                     self.sec,
+                    f_rid,
                     self.layout_opts(),
                     self.build_scene,
                     Some(&mut tr.ctx),
                     fonts,
                 )
             } else {
-                clone_hf(&self.static_ftr)
+                clone_hf(s_ftr)
             };
             PageBuilder::new(self.sec, &hdr, &ftr, self.build_scene)
         } else {
-            PageBuilder::new(
-                self.sec,
-                &self.static_hdr,
-                &self.static_ftr,
-                self.build_scene,
-            )
+            PageBuilder::new(self.sec, s_hdr, s_ftr, self.build_scene)
         }
     }
 
@@ -689,28 +712,81 @@ fn run_single_pass(
             .as_deref()
             .and_then(|rid| doc.footers.get(rid))
             .is_some_and(|b| blocks_have_fields(b));
+        let first_hdr_dynamic = sec.props.title_pg
+            && sec
+                .props
+                .header_first_rid
+                .as_deref()
+                .and_then(|rid| doc.headers.get(rid))
+                .is_some_and(|b| blocks_have_fields(b));
+        let first_ftr_dynamic = sec.props.title_pg
+            && sec
+                .props
+                .footer_first_rid
+                .as_deref()
+                .and_then(|rid| doc.footers.get(rid))
+                .is_some_and(|b| blocks_have_fields(b));
 
+        let empty_hf = || HeaderFooterResult {
+            lines: Vec::new(),
+            bg_cmds: Vec::new(),
+            fg_cmds: Vec::new(),
+            extent_pt: 0.0,
+        };
         let static_hdr = if hdr_dynamic {
-            HeaderFooterResult {
-                lines: Vec::new(),
-                bg_cmds: Vec::new(),
-                fg_cmds: Vec::new(),
-                extent_pt: 0.0,
-            }
+            empty_hf()
         } else {
-            layout_header(doc, &sec.props, layout_opts, build_scene, None, fonts)
+            layout_header_for_rid(
+                doc,
+                &sec.props,
+                sec.props.header_rid.as_deref(),
+                layout_opts,
+                build_scene,
+                None,
+                fonts,
+            )
         };
         let static_ftr = if ftr_dynamic {
-            HeaderFooterResult {
-                lines: Vec::new(),
-                bg_cmds: Vec::new(),
-                fg_cmds: Vec::new(),
-                extent_pt: 0.0,
-            }
+            empty_hf()
         } else {
-            layout_footer(doc, &sec.props, layout_opts, build_scene, None, fonts)
+            layout_footer_for_rid(
+                doc,
+                &sec.props,
+                sec.props.footer_rid.as_deref(),
+                layout_opts,
+                build_scene,
+                None,
+                fonts,
+            )
+        };
+        let static_first_hdr = if !sec.props.title_pg || first_hdr_dynamic {
+            empty_hf()
+        } else {
+            layout_header_for_rid(
+                doc,
+                &sec.props,
+                sec.props.header_first_rid.as_deref(),
+                layout_opts,
+                build_scene,
+                None,
+                fonts,
+            )
+        };
+        let static_first_ftr = if !sec.props.title_pg || first_ftr_dynamic {
+            empty_hf()
+        } else {
+            layout_footer_for_rid(
+                doc,
+                &sec.props,
+                sec.props.footer_first_rid.as_deref(),
+                layout_opts,
+                build_scene,
+                None,
+                fonts,
+            )
         };
 
+        let section_start_page_idx = all_pages.len();
         let mut env = PaginationEnv {
             doc,
             doc_media: Arc::clone(&shared_media),
@@ -719,11 +795,16 @@ fn run_single_pass(
             build_scene,
             finished_pages: std::mem::take(&mut all_pages),
             finished_scenes: std::mem::take(&mut all_scenes),
+            section_start_page_idx,
             endnote_ids: std::mem::take(&mut all_endnotes),
             hdr_dynamic,
             ftr_dynamic,
+            first_hdr_dynamic,
+            first_ftr_dynamic,
             static_hdr,
             static_ftr,
+            static_first_hdr,
+            static_first_ftr,
         };
 
         let mut page = env.new_page(tracker.as_deref_mut(), fonts);
@@ -1869,9 +1950,10 @@ fn compute_list_label(
     Some(format_list_label(&lvl.num_fmt, &lvl.lvl_text, val))
 }
 
-fn layout_header(
+fn layout_header_for_rid(
     doc: &Document,
     sec: &SectionProps,
+    rid_opt: Option<&str>,
     opts: LayoutOptions,
     build_scene: bool,
     ctx: Option<&mut FieldEvalContext>,
@@ -1883,7 +1965,7 @@ fn layout_header(
         fg_cmds: Vec::new(),
         extent_pt: 0.0,
     };
-    let Some(rid) = sec.header_rid.as_deref() else {
+    let Some(rid) = rid_opt else {
         return empty;
     };
     let Some(raw_blocks) = doc.headers.get(rid) else {
@@ -1903,9 +1985,12 @@ fn layout_header(
     let mut out = Vec::new();
     let mut bg_cmds = Vec::new();
     let mut fg_cmds = Vec::new();
+    let mut dummy_glines = Vec::new();
     for blk in blocks {
         if let Block::Paragraph(p) = blk {
+            let p_top = y;
             let lp = layout_paragraph_with_options(doc, p, sec, ml, cw, None, &[], y, fonts, opts);
+            let ppr = resolve_paragraph_props(doc, &p.ppr);
             for pl in lp.lines {
                 let yb = y + pl.baseline_from_top_pt;
                 let mut chars = pl.chars;
@@ -1939,6 +2024,23 @@ fn layout_header(
                 }
                 y += pl.box_height_pt;
             }
+            if build_scene && (ppr.borders.has_any() || lp.para_shading.is_some()) {
+                let p_bot = y.max(p_top + 12.0);
+                emit_paragraph_box_scene(
+                    &ppr.borders,
+                    lp.para_shading,
+                    ml,
+                    ml + cw,
+                    p_top,
+                    p_bot,
+                    true,
+                    true,
+                    true,
+                    &mut bg_cmds,
+                    &mut fg_cmds,
+                    &mut dummy_glines,
+                );
+            }
         }
     }
     HeaderFooterResult {
@@ -1949,9 +2051,10 @@ fn layout_header(
     }
 }
 
-fn layout_footer(
+fn layout_footer_for_rid(
     doc: &Document,
     sec: &SectionProps,
+    rid_opt: Option<&str>,
     opts: LayoutOptions,
     build_scene: bool,
     ctx: Option<&mut FieldEvalContext>,
@@ -1963,7 +2066,7 @@ fn layout_footer(
         fg_cmds: Vec::new(),
         extent_pt: 0.0,
     };
-    let Some(rid) = sec.footer_rid.as_deref() else {
+    let Some(rid) = rid_opt else {
         return empty;
     };
     let Some(raw_blocks) = doc.footers.get(rid) else {
@@ -1979,51 +2082,75 @@ fn layout_footer(
         raw_blocks
     };
 
-    let mut raw: Vec<ParagraphLine> = Vec::new();
+    let mut laid_paras: Vec<(ParaBorders, Option<Rgba>, Vec<ParagraphLine>)> = Vec::new();
+    let mut total_h = 0.0;
     for blk in blocks {
         if let Block::Paragraph(p) = blk {
             let lp =
                 layout_paragraph_with_options(doc, p, sec, ml, cw, None, &[], 0.0, fonts, opts);
-            raw.extend(lp.lines);
+            let ppr = resolve_paragraph_props(doc, &p.ppr);
+            let ph: f64 = lp.lines.iter().map(|l| l.box_height_pt).sum();
+            total_h += ph;
+            laid_paras.push((ppr.borders, lp.para_shading, lp.lines));
         }
     }
-    let total_h: f64 = raw.iter().map(|l| l.box_height_pt).sum();
     let mut y = twips_to_pt(sec.height_twips) - twips_to_pt(sec.footer_twips) - total_h;
     let mut out = Vec::new();
     let mut bg_cmds = Vec::new();
     let mut fg_cmds = Vec::new();
-    for pl in raw {
-        let yb = y + pl.baseline_from_top_pt;
-        let mut chars = pl.chars;
-        for c in &mut chars {
-            c.y_baseline_pt += yb;
+    let mut dummy_glines = Vec::new();
+    for (borders, para_shading, lines) in laid_paras {
+        let p_top = y;
+        for pl in lines {
+            let yb = y + pl.baseline_from_top_pt;
+            let mut chars = pl.chars;
+            for c in &mut chars {
+                c.y_baseline_pt += yb;
+            }
+            let ll = LayoutLine {
+                line_index: 0,
+                text: pl.text,
+                x_start_pt: pl.x_start_pt,
+                x_end_pt: pl.x_end_pt,
+                y_baseline_pt: yb,
+                y_top_pt: y,
+                box_height_pt: pl.box_height_pt,
+                chars,
+            };
+            if build_scene {
+                emit_styled_line_scene(
+                    &ll,
+                    &pl.char_styles,
+                    pl.para_shading,
+                    ml,
+                    cw,
+                    fonts,
+                    &mut bg_cmds,
+                    &mut fg_cmds,
+                );
+            }
+            if !ll.chars.is_empty() {
+                out.push(ll);
+            }
+            y += pl.box_height_pt;
         }
-        let ll = LayoutLine {
-            line_index: 0,
-            text: pl.text,
-            x_start_pt: pl.x_start_pt,
-            x_end_pt: pl.x_end_pt,
-            y_baseline_pt: yb,
-            y_top_pt: y,
-            box_height_pt: pl.box_height_pt,
-            chars,
-        };
-        if build_scene {
-            emit_styled_line_scene(
-                &ll,
-                &pl.char_styles,
-                pl.para_shading,
+        if build_scene && (borders.has_any() || para_shading.is_some()) {
+            let p_bot = y.max(p_top + 12.0);
+            emit_paragraph_box_scene(
+                &borders,
+                para_shading,
                 ml,
-                cw,
-                fonts,
+                ml + cw,
+                p_top,
+                p_bot,
+                true,
+                true,
+                true,
                 &mut bg_cmds,
                 &mut fg_cmds,
+                &mut dummy_glines,
             );
         }
-        if !ll.chars.is_empty() {
-            out.push(ll);
-        }
-        y += pl.box_height_pt;
     }
     HeaderFooterResult {
         lines: out,
@@ -2886,6 +3013,103 @@ mod tests {
             "expected ruby y={} raised above base y={}",
             rt_cmd.y_baseline_pt,
             base_line.y_baseline_pt
+        );
+    }
+
+    #[test]
+    fn title_pg_suppresses_first_page_header_header_pbdr_and_underlined_spaces() {
+        let mut fonts = FontManager::new_empty();
+        let mut doc = Document::default();
+        doc.headers.insert(
+            "rIdHdr".to_string(),
+            vec![Block::Paragraph(Paragraph {
+                ppr: ParaProps {
+                    borders: ParaBorders {
+                        bottom: Some(BorderEdge {
+                            style: BorderStyle::Single,
+                            width_pt: 0.75,
+                            space_pt: 1.0,
+                            color: None,
+                            explicit: true,
+                        }),
+                        ..ParaBorders::default()
+                    },
+                    ..ParaProps::default()
+                },
+                ..Paragraph::default()
+            })],
+        );
+
+        let underlined_rpr = RunProps {
+            underline: Some("single".to_string()),
+            ..RunProps::default()
+        };
+        let p1 = Paragraph {
+            items: vec![
+                ParaItem::Run(Run {
+                    rpr: RunProps::default(),
+                    content: RunContent::Text("报告人：".to_string()),
+                }),
+                ParaItem::Run(Run {
+                    rpr: underlined_rpr,
+                    content: RunContent::Text("        ".to_string()),
+                }),
+                ParaItem::Run(Run {
+                    rpr: RunProps::default(),
+                    content: RunContent::Break(BreakKind::Page),
+                }),
+            ],
+            ..Paragraph::default()
+        };
+        let p2 = text_para("Page 2 Body");
+
+        doc.sections.push(Section {
+            props: SectionProps {
+                header_rid: Some("rIdHdr".to_string()),
+                title_pg: true,
+                ..SectionProps::default()
+            },
+            blocks: vec![Block::Paragraph(p1), Block::Paragraph(p2)],
+        });
+
+        let scene = paginate_document_to_scene(&doc, &mut fonts);
+        assert_eq!(scene.pages.len(), 2);
+
+        // Page 1 has titlePg without header_first_rid -> NO header para-border on Page 1
+        let p1_para_borders = scene.pages[0]
+            .cmds
+            .iter()
+            .filter(
+                |c| matches!(c, SceneCmd::StrokePath { tag: Some(t), .. } if t == "para-border"),
+            )
+            .count();
+        assert_eq!(
+            p1_para_borders, 0,
+            "titlePg should suppress default header on page 1"
+        );
+
+        // Page 1 underlined trailing spaces MUST emit an underline stroke!
+        let p1_underlines = scene.pages[0]
+            .cmds
+            .iter()
+            .filter(|c| matches!(c, SceneCmd::StrokePath { tag: Some(t), .. } if t == "underline"))
+            .count();
+        assert!(
+            p1_underlines >= 1,
+            "underlined spaces must emit underline stroke"
+        );
+
+        // Page 2 uses default header -> empty header paragraph bottom border MUST emit!
+        let p2_para_borders = scene.pages[1]
+            .cmds
+            .iter()
+            .filter(
+                |c| matches!(c, SceneCmd::StrokePath { tag: Some(t), .. } if t == "para-border"),
+            )
+            .count();
+        assert_eq!(
+            p2_para_borders, 1,
+            "default header bottom pBdr must emit on page 2"
         );
     }
 }

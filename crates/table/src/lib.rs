@@ -105,7 +105,7 @@ pub fn resolve_border_conflict(
     has_any_table_borders: bool,
     fallback_pt: f64,
 ) -> Option<BorderSpec> {
-    let fallback_spec = if has_any_table_borders {
+    let fallback_spec = if has_any_table_borders || fallback_pt <= 0.0 {
         None
     } else {
         Some(BorderSpec {
@@ -178,6 +178,57 @@ pub fn layout_table(
     )
 }
 
+fn resolve_table_style(doc: &Document, tbl: &Table) -> (TableBorders, Option<String>) {
+    let mut borders = TableBorders::default();
+    let mut shading: Option<String> = None;
+    if let Some(style_id) = tbl.style_id.as_deref() {
+        let mut chain: Vec<&StyleDef> = Vec::new();
+        let mut cur = Some(style_id);
+        let mut depth = 0usize;
+        while let Some(id) = cur {
+            if depth >= 16 {
+                break;
+            }
+            depth += 1;
+            if let Some(def) = doc.styles.styles.get(id) {
+                chain.push(def);
+                cur = def.based_on.as_deref();
+            } else {
+                break;
+            }
+        }
+        for def in chain.into_iter().rev() {
+            borders.merge_from(&def.tbl_borders);
+            if def.tbl_shading_fill.is_some() {
+                shading = def.tbl_shading_fill.clone();
+            }
+        }
+    }
+    borders.merge_from(&tbl.borders);
+    if tbl.shading_fill.is_some() {
+        shading = tbl.shading_fill.clone();
+    }
+    (borders, shading)
+}
+
+struct CellLaidOut {
+    c_start: usize,
+    c_end: usize,
+    cell_idx: usize,
+    row_span: usize,
+    valign: CellVAlign,
+    content_h: f64,
+    lines: Vec<LayoutLine>,
+    styled_lines: Vec<StyledTableLine>,
+    graphic_lines: Vec<LayoutGraphicLine>,
+    borders: Vec<LaidOutTableBorder>,
+    cell_fills: Vec<LaidOutCellRect>,
+    images: Vec<LayoutImage>,
+    shapes: Vec<(DocxShape, [f64; 4])>,
+    footnote_refs: Vec<i32>,
+    endnote_refs: Vec<i32>,
+}
+
 pub fn layout_table_with_options(
     doc: &Document,
     tbl: &Table,
@@ -187,16 +238,25 @@ pub fn layout_table_with_options(
     fonts: &mut FontManager,
     opts: LayoutOptions,
 ) -> LaidOutTable {
+    let grid_sum_pt: f64 = tbl.grid_cols_twips.iter().map(|&w| twips_to_pt(w)).sum();
     let target_w = match tbl.width {
         TableWidth::Dxa(d) if d > 0 => twips_to_pt(d),
         TableWidth::Pct(p) if p > 0 => avail_width_pt * (f64::from(p) / 5000.0),
+        _ if grid_sum_pt > 0.0 => grid_sum_pt.min(avail_width_pt),
         _ => avail_width_pt,
     };
 
-    let col_widths = solve_column_widths(doc, tbl, section, target_w, fonts);
+    let col_widths = solve_column_widths(doc, tbl, section, target_w, avail_width_pt, fonts);
     let ncols = col_widths.len();
+    let total_w: f64 = col_widths.iter().sum();
+    let start_x = table_left_pt
+        + match tbl.align {
+            Alignment::Center => (avail_width_pt - total_w).max(0.0) * 0.5,
+            Alignment::Right => (avail_width_pt - total_w).max(0.0),
+            _ => 0.0,
+        };
     let mut col_xs = Vec::with_capacity(ncols + 1);
-    let mut cx = table_left_pt;
+    let mut cx = start_x;
     col_xs.push(cx);
     for w in &col_widths {
         cx += w;
@@ -208,7 +268,8 @@ pub fn layout_table_with_options(
     let mar_t = twips_to_pt(tbl.cell_mar_top);
     let mar_b = twips_to_pt(tbl.cell_mar_bottom);
     let bw = tbl.border_pt;
-    let has_tbl_borders = table_has_explicit_borders(&tbl.borders);
+    let (resolved_borders, resolved_shading) = resolve_table_style(doc, tbl);
+    let has_tbl_borders = table_has_explicit_borders(&resolved_borders);
 
     // Precompute grid cell index map: grid[row_idx][col_idx] = Some(cell_idx_in_row)
     let mut grid: Vec<Vec<Option<usize>>> = Vec::with_capacity(tbl.rows.len());
@@ -225,10 +286,304 @@ pub fn layout_table_with_options(
         grid.push(rmap);
     }
 
-    let mut out_rows = Vec::with_capacity(tbl.rows.len());
     let num_rows = tbl.rows.len();
+    let mut all_row_cells: Vec<Vec<CellLaidOut>> = Vec::with_capacity(num_rows);
+    let mut row_heights: Vec<f64> = Vec::with_capacity(num_rows);
 
+    // Pass 1: lay out every cell independently and compute natural single-row heights
     for (r_idx, row) in tbl.rows.iter().enumerate() {
+        let mut cells_buf: Vec<CellLaidOut> = Vec::with_capacity(row.cells.len());
+        let mut max_single_row_h: f64 = 0.0;
+        let mut col_cursor = 0usize;
+
+        let row_top_bw = if r_idx == 0 {
+            resolved_borders
+                .top
+                .as_ref()
+                .filter(|b| b.style != BorderStyle::None)
+                .map(|b| b.width_pt)
+                .unwrap_or(if has_tbl_borders { 0.0 } else { bw })
+        } else {
+            resolved_borders
+                .inside_h
+                .as_ref()
+                .filter(|b| b.style != BorderStyle::None)
+                .map(|b| b.width_pt)
+                .unwrap_or(if has_tbl_borders { 0.0 } else { bw })
+        };
+
+        for (cell_idx, cell) in row.cells.iter().enumerate() {
+            let span = cell.grid_span.max(1);
+            let c_start = col_cursor.min(ncols.saturating_sub(1));
+            let c_end = (col_cursor + span).min(ncols);
+            let cell_x0 = col_xs.get(c_start).copied().unwrap_or(start_x);
+            let cell_x1 = col_xs.get(c_end).copied().unwrap_or(cell_x0 + 50.0);
+
+            // Compute vertical span for vMerge cells
+            let mut row_span = 1usize;
+            if cell.vmerge != VMerge::Continue {
+                let mut nr = r_idx + 1;
+                while nr < num_rows {
+                    let cont = grid
+                        .get(nr)
+                        .and_then(|g| g.get(c_start))
+                        .copied()
+                        .flatten()
+                        .and_then(|ci| tbl.rows[nr].cells.get(ci))
+                        .is_some_and(|c| c.vmerge == VMerge::Continue);
+                    if cont {
+                        row_span += 1;
+                        nr += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+
+            let left_bw = if c_start == 0 {
+                resolved_borders
+                    .left
+                    .as_ref()
+                    .filter(|b| b.style != BorderStyle::None)
+                    .map(|b| b.width_pt)
+                    .unwrap_or(if has_tbl_borders { 0.0 } else { bw })
+            } else {
+                resolved_borders
+                    .inside_v
+                    .as_ref()
+                    .filter(|b| b.style != BorderStyle::None)
+                    .map(|b| b.width_pt)
+                    .unwrap_or(if has_tbl_borders { 0.0 } else { bw })
+            };
+            let cell_content_x = cell_x0 + mar_l + left_bw * 0.5;
+            let inner_w = (cell_x1 - cell_x0 - mar_l - mar_r - left_bw * 0.5).max(1.0);
+
+            let mut c_lines: Vec<LayoutLine> = Vec::new();
+            let mut c_styled: Vec<StyledTableLine> = Vec::new();
+            let mut c_glines: Vec<LayoutGraphicLine> = Vec::new();
+            let mut c_borders: Vec<LaidOutTableBorder> = Vec::new();
+            let mut c_fills: Vec<LaidOutCellRect> = Vec::new();
+            let mut c_images: Vec<LayoutImage> = Vec::new();
+            let mut c_shapes: Vec<(DocxShape, [f64; 4])> = Vec::new();
+            let mut c_fn_refs: Vec<i32> = Vec::new();
+            let mut c_en_refs: Vec<i32> = Vec::new();
+
+            let mut cy = mar_t + row_top_bw;
+            let block_count = cell.blocks.len();
+            if cell.vmerge != VMerge::Continue {
+                for (b_idx, blk) in cell.blocks.iter().enumerate() {
+                    match blk {
+                        Block::Paragraph(p) => {
+                            if b_idx + 1 == block_count
+                                && b_idx > 0
+                                && matches!(cell.blocks.get(b_idx - 1), Some(Block::Table(_)))
+                                && p.items.is_empty()
+                                && p.math_display.is_none()
+                            {
+                                continue;
+                            }
+                            let lp = layout_paragraph_with_options(
+                                doc,
+                                p,
+                                section,
+                                cell_content_x,
+                                inner_w,
+                                None,
+                                &[],
+                                0.0,
+                                fonts,
+                                opts,
+                            );
+                            for pl in lp.lines {
+                                let y_base = cy + pl.baseline_from_top_pt;
+                                let mut chars = pl.chars;
+                                for c in &mut chars {
+                                    c.y_baseline_pt += y_base;
+                                }
+                                for g in &pl.graphic_lines {
+                                    c_glines.push(LayoutGraphicLine {
+                                        x0: g.x0,
+                                        y0: g.y0 + y_base,
+                                        x1: g.x1,
+                                        y1: g.y1 + y_base,
+                                        linewidth: g.linewidth,
+                                    });
+                                }
+                                for im in &pl.inline_images {
+                                    let mut copy = im.clone();
+                                    copy.bbox_pt = [
+                                        im.bbox_pt[0],
+                                        im.bbox_pt[1] + y_base,
+                                        im.bbox_pt[2],
+                                        im.bbox_pt[3] + y_base,
+                                    ];
+                                    c_images.push(copy);
+                                }
+                                for sh in &pl.inline_shapes {
+                                    c_shapes.push((
+                                        sh.shape.clone(),
+                                        [
+                                            sh.bbox_pt[0],
+                                            sh.bbox_pt[1] + y_base,
+                                            sh.bbox_pt[2],
+                                            sh.bbox_pt[3] + y_base,
+                                        ],
+                                    ));
+                                }
+                                for &fid in &pl.footnote_refs {
+                                    if !c_fn_refs.contains(&fid) {
+                                        c_fn_refs.push(fid);
+                                    }
+                                }
+                                for &eid in &pl.endnote_refs {
+                                    if !c_en_refs.contains(&eid) {
+                                        c_en_refs.push(eid);
+                                    }
+                                }
+                                if !chars.is_empty() {
+                                    let ll = LayoutLine {
+                                        line_index: 0,
+                                        text: pl.text,
+                                        x_start_pt: pl.x_start_pt,
+                                        x_end_pt: pl.x_end_pt,
+                                        y_baseline_pt: y_base,
+                                        y_top_pt: cy,
+                                        box_height_pt: pl.box_height_pt,
+                                        chars,
+                                    };
+                                    c_styled.push(StyledTableLine {
+                                        line: ll.clone(),
+                                        char_styles: pl.char_styles,
+                                    });
+                                    c_lines.push(ll);
+                                }
+                                cy += pl.box_height_pt;
+                            }
+                        }
+                        Block::Table(nested) => {
+                            let nt = layout_table_with_options(
+                                doc,
+                                nested,
+                                section,
+                                cell_content_x,
+                                inner_w,
+                                fonts,
+                                opts,
+                            );
+                            for nr in nt.rows {
+                                for mut nl in nr.lines {
+                                    nl.y_top_pt += cy;
+                                    nl.y_baseline_pt += cy;
+                                    for c in &mut nl.chars {
+                                        c.y_baseline_pt += cy;
+                                    }
+                                    c_lines.push(nl);
+                                }
+                                for mut sl in nr.styled_lines {
+                                    sl.line.y_top_pt += cy;
+                                    sl.line.y_baseline_pt += cy;
+                                    for c in &mut sl.line.chars {
+                                        c.y_baseline_pt += cy;
+                                    }
+                                    c_styled.push(sl);
+                                }
+                                for mut ng in nr.graphic_lines {
+                                    ng.y0 += cy;
+                                    ng.y1 += cy;
+                                    c_glines.push(ng);
+                                }
+                                for mut nb in nr.borders {
+                                    nb.y0 += cy;
+                                    nb.y1 += cy;
+                                    c_borders.push(nb);
+                                }
+                                for mut nf in nr.cell_fills {
+                                    nf.y += cy;
+                                    c_fills.push(nf);
+                                }
+                                for mut ni in nr.images {
+                                    ni.bbox_pt[1] += cy;
+                                    ni.bbox_pt[3] += cy;
+                                    c_images.push(ni);
+                                }
+                                for (ns, mut bb) in nr.shapes {
+                                    bb[1] += cy;
+                                    bb[3] += cy;
+                                    c_shapes.push((ns, bb));
+                                }
+                                cy += nr.height_pt;
+                            }
+                        }
+                    }
+                }
+            }
+
+            let cell_h = cy + mar_b;
+            if cell.vmerge != VMerge::Continue && row_span == 1 {
+                max_single_row_h = max_single_row_h.max(cell_h);
+            }
+            cells_buf.push(CellLaidOut {
+                c_start,
+                c_end,
+                cell_idx,
+                row_span,
+                valign: cell.valign,
+                content_h: cell_h,
+                lines: c_lines,
+                styled_lines: c_styled,
+                graphic_lines: c_glines,
+                borders: c_borders,
+                cell_fills: c_fills,
+                images: c_images,
+                shapes: c_shapes,
+                footnote_refs: c_fn_refs,
+                endnote_refs: c_en_refs,
+            });
+            col_cursor += span;
+        }
+
+        let row_h = match (row.height_twips, row.height_rule) {
+            (Some(h), LineSpacingRule::Exact) => twips_to_pt(h),
+            (Some(h), LineSpacingRule::AtLeast) => {
+                max_single_row_h.max(twips_to_pt(h) + row_top_bw)
+            }
+            _ => max_single_row_h.max(12.0),
+        };
+        row_heights.push(row_h);
+        all_row_cells.push(cells_buf);
+    }
+
+    // Pass 2: distribute multi-row vMerge cell height deficits across their spanned rows
+    for r_idx in 0..num_rows {
+        for cell in &all_row_cells[r_idx] {
+            if cell.row_span > 1 {
+                let end_r = (r_idx + cell.row_span).min(num_rows);
+                let spanned_h: f64 = row_heights[r_idx..end_r].iter().sum();
+                if cell.content_h > spanned_h + 0.01 {
+                    let deficit = cell.content_h - spanned_h;
+                    let flex_indices: Vec<usize> = (r_idx..end_r)
+                        .filter(|&ri| tbl.rows[ri].height_rule != LineSpacingRule::Exact)
+                        .collect();
+                    if !flex_indices.is_empty() {
+                        let per = deficit / (flex_indices.len() as f64);
+                        for ri in flex_indices {
+                            row_heights[ri] += per;
+                        }
+                    } else {
+                        let per = deficit / ((end_r - r_idx).max(1) as f64);
+                        for h in &mut row_heights[r_idx..end_r] {
+                            *h += per;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Pass 3: apply cell vAlign shifts and emit borders + cell fills into LaidOutTableRow
+    let mut out_rows = Vec::with_capacity(num_rows);
+    for (r_idx, (row, cells_buf)) in tbl.rows.iter().zip(all_row_cells).enumerate() {
+        let row_h = row_heights[r_idx];
         let mut row_lines: Vec<LayoutLine> = Vec::new();
         let mut row_styled: Vec<StyledTableLine> = Vec::new();
         let mut row_glines: Vec<LayoutGraphicLine> = Vec::new();
@@ -238,228 +593,70 @@ pub fn layout_table_with_options(
         let mut row_shapes: Vec<(DocxShape, [f64; 4])> = Vec::new();
         let mut row_fn_refs: Vec<i32> = Vec::new();
         let mut row_en_refs: Vec<i32> = Vec::new();
-        let mut max_content_h: f64 = 0.0;
-        let mut col_cursor = 0usize;
-        let mut cell_spans: Vec<(usize, usize, usize)> = Vec::new(); // (c_start, c_end, cell_idx)
 
-        for (cell_idx, cell) in row.cells.iter().enumerate() {
-            let span = cell.grid_span.max(1);
-            let c_start = col_cursor.min(ncols.saturating_sub(1));
-            let c_end = (col_cursor + span).min(ncols);
-            let cell_x0 = col_xs.get(c_start).copied().unwrap_or(table_left_pt);
-            let cell_x1 = col_xs.get(c_end).copied().unwrap_or(cell_x0 + 50.0);
-            // Left border half-width shifts inner content start right to match Office PDF border centering
-            let left_bw = if c_start == 0 {
-                tbl.borders
-                    .left
-                    .as_ref()
-                    .filter(|b| b.style != BorderStyle::None)
-                    .map(|b| b.width_pt)
-                    .unwrap_or(if has_tbl_borders { 0.0 } else { bw })
-            } else {
-                tbl.borders
-                    .inside_v
-                    .as_ref()
-                    .filter(|b| b.style != BorderStyle::None)
-                    .map(|b| b.width_pt)
-                    .unwrap_or(if has_tbl_borders { 0.0 } else { bw })
+        let mut cell_spans: Vec<(usize, usize, usize)> = Vec::with_capacity(cells_buf.len());
+        for mut cb in cells_buf {
+            cell_spans.push((cb.c_start, cb.c_end, cb.cell_idx));
+            let end_r = (r_idx + cb.row_span).min(num_rows);
+            let cell_box_h: f64 = row_heights[r_idx..end_r].iter().sum();
+            let dy = match cb.valign {
+                CellVAlign::Top => 0.0,
+                CellVAlign::Center => ((cell_box_h - cb.content_h).max(0.0)) * 0.5,
+                CellVAlign::Bottom => (cell_box_h - cb.content_h).max(0.0),
             };
-            let cell_content_x = cell_x0 + mar_l + left_bw * 0.5;
-            let inner_w = (cell_x1 - cell_x0 - mar_l - mar_r - left_bw * 0.5).max(1.0);
-            cell_spans.push((c_start, c_end, cell_idx));
-
-            // Top border thickness offsets cell content below the top/insideH stroke
-            let row_top_bw = if r_idx == 0 {
-                tbl.borders
-                    .top
-                    .as_ref()
-                    .filter(|b| b.style != BorderStyle::None)
-                    .map(|b| b.width_pt)
-                    .unwrap_or(if has_tbl_borders { 0.0 } else { bw })
-            } else {
-                tbl.borders
-                    .inside_h
-                    .as_ref()
-                    .filter(|b| b.style != BorderStyle::None)
-                    .map(|b| b.width_pt)
-                    .unwrap_or(if has_tbl_borders { 0.0 } else { bw })
-            };
-            let mut cy = mar_t + row_top_bw;
-            let block_count = cell.blocks.len();
-            for (b_idx, blk) in cell.blocks.iter().enumerate() {
-                match blk {
-                    Block::Paragraph(p) => {
-                        // OOXML §17.4.66 requires a trailing <w:p/> after a nested <w:tbl> inside <w:tc>;
-                        // WordprocessingML collapses that mandatory empty trailing paragraph to zero height.
-                        if b_idx + 1 == block_count
-                            && b_idx > 0
-                            && matches!(cell.blocks.get(b_idx - 1), Some(Block::Table(_)))
-                            && p.items.is_empty()
-                            && p.math_display.is_none()
-                        {
-                            continue;
-                        }
-                        let lp = layout_paragraph_with_options(
-                            doc,
-                            p,
-                            section,
-                            cell_content_x,
-                            inner_w,
-                            None,
-                            &[],
-                            0.0,
-                            fonts,
-                            opts,
-                        );
-                        for pl in lp.lines {
-                            let y_base = cy + pl.baseline_from_top_pt;
-                            let mut chars = pl.chars;
-                            for c in &mut chars {
-                                c.y_baseline_pt += y_base;
-                            }
-                            for g in &pl.graphic_lines {
-                                row_glines.push(LayoutGraphicLine {
-                                    x0: g.x0,
-                                    y0: g.y0 + y_base,
-                                    x1: g.x1,
-                                    y1: g.y1 + y_base,
-                                    linewidth: g.linewidth,
-                                });
-                            }
-                            for im in &pl.inline_images {
-                                let mut copy = im.clone();
-                                copy.bbox_pt = [
-                                    im.bbox_pt[0],
-                                    im.bbox_pt[1] + y_base,
-                                    im.bbox_pt[2],
-                                    im.bbox_pt[3] + y_base,
-                                ];
-                                row_images.push(copy);
-                            }
-                            for sh in &pl.inline_shapes {
-                                row_shapes.push((
-                                    sh.shape.clone(),
-                                    [
-                                        sh.bbox_pt[0],
-                                        sh.bbox_pt[1] + y_base,
-                                        sh.bbox_pt[2],
-                                        sh.bbox_pt[3] + y_base,
-                                    ],
-                                ));
-                            }
-                            for &fid in &pl.footnote_refs {
-                                if !row_fn_refs.contains(&fid) {
-                                    row_fn_refs.push(fid);
-                                }
-                            }
-                            for &eid in &pl.endnote_refs {
-                                if !row_en_refs.contains(&eid) {
-                                    row_en_refs.push(eid);
-                                }
-                            }
-                            if !chars.is_empty() {
-                                let ll = LayoutLine {
-                                    line_index: 0,
-                                    text: pl.text,
-                                    x_start_pt: pl.x_start_pt,
-                                    x_end_pt: pl.x_end_pt,
-                                    y_baseline_pt: y_base,
-                                    y_top_pt: cy,
-                                    box_height_pt: pl.box_height_pt,
-                                    chars,
-                                };
-                                row_styled.push(StyledTableLine {
-                                    line: ll.clone(),
-                                    char_styles: pl.char_styles,
-                                });
-                                row_lines.push(ll);
-                            }
-                            cy += pl.box_height_pt;
-                        }
-                    }
-                    Block::Table(nested) => {
-                        let nt = layout_table_with_options(
-                            doc,
-                            nested,
-                            section,
-                            cell_content_x,
-                            inner_w,
-                            fonts,
-                            opts,
-                        );
-                        for nr in nt.rows {
-                            for mut nl in nr.lines {
-                                nl.y_top_pt += cy;
-                                nl.y_baseline_pt += cy;
-                                for c in &mut nl.chars {
-                                    c.y_baseline_pt += cy;
-                                }
-                                row_lines.push(nl);
-                            }
-                            for mut sl in nr.styled_lines {
-                                sl.line.y_top_pt += cy;
-                                sl.line.y_baseline_pt += cy;
-                                for c in &mut sl.line.chars {
-                                    c.y_baseline_pt += cy;
-                                }
-                                row_styled.push(sl);
-                            }
-                            for mut ng in nr.graphic_lines {
-                                ng.y0 += cy;
-                                ng.y1 += cy;
-                                row_glines.push(ng);
-                            }
-                            for mut nb in nr.borders {
-                                nb.y0 += cy;
-                                nb.y1 += cy;
-                                row_borders.push(nb);
-                            }
-                            for mut nf in nr.cell_fills {
-                                nf.y += cy;
-                                row_fills.push(nf);
-                            }
-                            for mut ni in nr.images {
-                                ni.bbox_pt[1] += cy;
-                                ni.bbox_pt[3] += cy;
-                                row_images.push(ni);
-                            }
-                            for (ns, mut bb) in nr.shapes {
-                                bb[1] += cy;
-                                bb[3] += cy;
-                                row_shapes.push((ns, bb));
-                            }
-                            cy += nr.height_pt;
-                        }
+            if dy > 0.01 {
+                for l in &mut cb.lines {
+                    l.y_top_pt += dy;
+                    l.y_baseline_pt += dy;
+                    for c in &mut l.chars {
+                        c.y_baseline_pt += dy;
                     }
                 }
+                for sl in &mut cb.styled_lines {
+                    sl.line.y_top_pt += dy;
+                    sl.line.y_baseline_pt += dy;
+                    for c in &mut sl.line.chars {
+                        c.y_baseline_pt += dy;
+                    }
+                }
+                for g in &mut cb.graphic_lines {
+                    g.y0 += dy;
+                    g.y1 += dy;
+                }
+                for b in &mut cb.borders {
+                    b.y0 += dy;
+                    b.y1 += dy;
+                }
+                for f in &mut cb.cell_fills {
+                    f.y += dy;
+                }
+                for im in &mut cb.images {
+                    im.bbox_pt[1] += dy;
+                    im.bbox_pt[3] += dy;
+                }
+                for (_, bb) in &mut cb.shapes {
+                    bb[1] += dy;
+                    bb[3] += dy;
+                }
             }
-            let cell_h = cy + mar_b;
-            if cell.vmerge != VMerge::Continue {
-                max_content_h = max_content_h.max(cell_h);
+            row_lines.extend(cb.lines);
+            row_styled.extend(cb.styled_lines);
+            row_glines.extend(cb.graphic_lines);
+            row_borders.extend(cb.borders);
+            row_fills.extend(cb.cell_fills);
+            row_images.extend(cb.images);
+            row_shapes.extend(cb.shapes);
+            for fid in cb.footnote_refs {
+                if !row_fn_refs.contains(&fid) {
+                    row_fn_refs.push(fid);
+                }
             }
-            col_cursor += span;
+            for eid in cb.endnote_refs {
+                if !row_en_refs.contains(&eid) {
+                    row_en_refs.push(eid);
+                }
+            }
         }
-
-        let row_border_h = if r_idx == 0 {
-            tbl.borders
-                .top
-                .as_ref()
-                .filter(|b| b.style != BorderStyle::None)
-                .map(|b| b.width_pt)
-                .unwrap_or(if has_tbl_borders { 0.0 } else { bw })
-        } else {
-            tbl.borders
-                .inside_h
-                .as_ref()
-                .filter(|b| b.style != BorderStyle::None)
-                .map(|b| b.width_pt)
-                .unwrap_or(if has_tbl_borders { 0.0 } else { bw })
-        };
-        let row_h = match (row.height_twips, row.height_rule) {
-            (Some(h), LineSpacingRule::Exact) => twips_to_pt(h),
-            (Some(h), LineSpacingRule::AtLeast) => max_content_h.max(twips_to_pt(h) + row_border_h),
-            _ => max_content_h.max(12.0),
-        };
 
         // Emit cell background fills and conflict-resolved borders (including diagonal headers!)
         let mut push_border =
@@ -497,7 +694,7 @@ pub fn layout_table_with_options(
             if let Some(fill) = cell
                 .shading_fill
                 .as_deref()
-                .or(tbl.shading_fill.as_deref())
+                .or(resolved_shading.as_deref())
                 .and_then(parse_ooxml_color)
             {
                 row_fills.push(LaidOutCellRect {
@@ -522,9 +719,9 @@ pub fn layout_table_with_options(
                     None
                 };
                 let tbl_def = if r_idx == 0 {
-                    tbl.borders.top.as_ref()
+                    resolved_borders.top.as_ref()
                 } else {
-                    tbl.borders.inside_h.as_ref()
+                    resolved_borders.inside_h.as_ref()
                 };
                 if let Some(spec) = resolve_border_conflict(
                     above_bottom,
@@ -560,9 +757,9 @@ pub fn layout_table_with_options(
                     None
                 };
                 let tbl_def = if r_idx + 1 == num_rows {
-                    tbl.borders.bottom.as_ref()
+                    resolved_borders.bottom.as_ref()
                 } else {
-                    tbl.borders.inside_h.as_ref()
+                    resolved_borders.inside_h.as_ref()
                 };
                 if let Some(spec) = resolve_border_conflict(
                     cell.borders.bottom.as_ref(),
@@ -587,9 +784,9 @@ pub fn layout_table_with_options(
                 None
             };
             let left_def = if c_start == 0 {
-                tbl.borders.left.as_ref()
+                resolved_borders.left.as_ref()
             } else {
-                tbl.borders.inside_v.as_ref()
+                resolved_borders.inside_v.as_ref()
             };
             if let Some(spec) = resolve_border_conflict(
                 left_neighbor_right,
@@ -613,9 +810,9 @@ pub fn layout_table_with_options(
                 None
             };
             let right_def = if c_end >= ncols {
-                tbl.borders.right.as_ref()
+                resolved_borders.right.as_ref()
             } else {
-                tbl.borders.inside_v.as_ref()
+                resolved_borders.inside_v.as_ref()
             };
             if let Some(spec) = resolve_border_conflict(
                 cell.borders.right.as_ref(),
@@ -669,6 +866,7 @@ fn solve_column_widths(
     tbl: &Table,
     section: &SectionProps,
     target_w: f64,
+    avail_width_pt: f64,
     fonts: &mut FontManager,
 ) -> Vec<f64> {
     let ncols = tbl.grid_cols_twips.len().max(
@@ -717,6 +915,26 @@ fn solve_column_widths(
             .iter()
             .map(|&w| twips_to_pt(w))
             .collect();
+    }
+
+    // Honor explicit <w:tblGrid><w:gridCol> widths when present for every column (matching Word/WPS layout,
+    // especially critical for Chinese cover/form tables with empty underlined columns).
+    if tbl.grid_cols_twips.len() == ncols && tbl.grid_cols_twips.iter().all(|&w| w > 0) {
+        let grid_pts: Vec<f64> = tbl
+            .grid_cols_twips
+            .iter()
+            .map(|&w| twips_to_pt(w))
+            .collect();
+        let grid_sum: f64 = grid_pts.iter().sum();
+        if grid_sum > 0.0 {
+            let desired = match tbl.width {
+                TableWidth::Dxa(d) if d > 0 => twips_to_pt(d),
+                TableWidth::Pct(p) if p > 0 => target_w,
+                _ => grid_sum.min(avail_width_pt),
+            };
+            let scale = desired / grid_sum;
+            return grid_pts.into_iter().map(|w| w * scale).collect();
+        }
     }
 
     // Autofit: compute min and max content widths per column
@@ -1009,6 +1227,176 @@ mod tests {
         assert!(
             !row1_col0_top,
             "vMerge continuation must suppress top inner horizontal border"
+        );
+    }
+
+    #[test]
+    fn borderless_centered_table_vmerge_height_distribution_and_valign() {
+        let mut fonts = FontManager::new_empty();
+        let doc = Document::default();
+        let sec = SectionProps::default();
+
+        // 1. Borderless centered Chinese thesis cover table (border_pt = 0.0, selective bottom border only)
+        let cover_tbl = Table {
+            align: Alignment::Center,
+            width: TableWidth::Auto,
+            grid_cols_twips: vec![1800, 3600], // 90pt + 180pt = 270pt < 400pt avail
+            border_pt: 0.0,
+            rows: vec![TableRow {
+                cells: vec![
+                    TableCell {
+                        grid_span: 1,
+                        valign: CellVAlign::Center,
+                        blocks: vec![Block::Paragraph(Paragraph {
+                            items: vec![ParaItem::Run(Run {
+                                rpr: RunProps::default(),
+                                content: RunContent::Text("姓名：".to_string()),
+                            })],
+                            ..Paragraph::default()
+                        })],
+                        ..TableCell::default()
+                    },
+                    TableCell {
+                        grid_span: 1,
+                        valign: CellVAlign::Bottom,
+                        borders: CellBorders {
+                            bottom: Some(BorderSpec {
+                                style: BorderStyle::Single,
+                                width_pt: 0.75,
+                                color: None,
+                                explicit: true,
+                            }),
+                            ..CellBorders::default()
+                        },
+                        blocks: vec![Block::Paragraph(Paragraph::default())],
+                        ..TableCell::default()
+                    },
+                ],
+                ..TableRow::default()
+            }],
+            ..Table::default()
+        };
+        let laid = layout_table(&doc, &cover_tbl, &sec, 72.0, 400.0, &mut fonts);
+        // Centered: start_x = 72 + (400 - 270) / 2 = 137
+        assert!(
+            (laid.col_xs[0] - 137.0).abs() < 0.5,
+            "got {}",
+            laid.col_xs[0]
+        );
+        assert!(
+            (laid.col_xs[1] - 227.0).abs() < 0.5,
+            "got {}",
+            laid.col_xs[1]
+        );
+        assert!(
+            (laid.col_xs[2] - 407.0).abs() < 0.5,
+            "got {}",
+            laid.col_xs[2]
+        );
+        // Only the single explicit bottom border on cell 1 should be emitted (zero phantom grid borders!)
+        assert_eq!(laid.rows[0].borders.len(), 1);
+
+        // 2. Multi-row vMerge cell distributes tall height across spanned rows instead of inflating Row 0
+        let tall_cell_paras: Vec<Block> = (0..6)
+            .map(|i| {
+                Block::Paragraph(Paragraph {
+                    items: vec![ParaItem::Run(Run {
+                        rpr: RunProps::default(),
+                        content: RunContent::Text(format!("TallLine {i}")),
+                    })],
+                    ..Paragraph::default()
+                })
+            })
+            .collect();
+        let vmerge_tbl = Table {
+            fixed_layout: true,
+            grid_cols_twips: vec![2000, 2000],
+            border_pt: 0.5,
+            rows: vec![
+                TableRow {
+                    height_twips: Some(400), // 20pt
+                    height_rule: LineSpacingRule::AtLeast,
+                    cells: vec![
+                        TableCell {
+                            grid_span: 1,
+                            valign: CellVAlign::Center,
+                            blocks: vec![Block::Paragraph(Paragraph {
+                                items: vec![ParaItem::Run(Run {
+                                    rpr: RunProps::default(),
+                                    content: RunContent::Text("Row1".to_string()),
+                                })],
+                                ..Paragraph::default()
+                            })],
+                            ..TableCell::default()
+                        },
+                        TableCell {
+                            grid_span: 1,
+                            vmerge: VMerge::Restart,
+                            valign: CellVAlign::Center,
+                            blocks: tall_cell_paras,
+                            ..TableCell::default()
+                        },
+                    ],
+                    ..TableRow::default()
+                },
+                TableRow {
+                    height_twips: Some(400),
+                    height_rule: LineSpacingRule::AtLeast,
+                    cells: vec![
+                        TableCell {
+                            grid_span: 1,
+                            blocks: vec![Block::Paragraph(Paragraph {
+                                items: vec![ParaItem::Run(Run {
+                                    rpr: RunProps::default(),
+                                    content: RunContent::Text("Row2".to_string()),
+                                })],
+                                ..Paragraph::default()
+                            })],
+                            ..TableCell::default()
+                        },
+                        TableCell {
+                            grid_span: 1,
+                            vmerge: VMerge::Continue,
+                            blocks: vec![Block::Paragraph(Paragraph::default())],
+                            ..TableCell::default()
+                        },
+                    ],
+                    ..TableRow::default()
+                },
+                TableRow {
+                    height_twips: Some(400),
+                    height_rule: LineSpacingRule::AtLeast,
+                    cells: vec![
+                        TableCell {
+                            grid_span: 1,
+                            blocks: vec![Block::Paragraph(Paragraph {
+                                items: vec![ParaItem::Run(Run {
+                                    rpr: RunProps::default(),
+                                    content: RunContent::Text("Row3".to_string()),
+                                })],
+                                ..Paragraph::default()
+                            })],
+                            ..TableCell::default()
+                        },
+                        TableCell {
+                            grid_span: 1,
+                            vmerge: VMerge::Continue,
+                            blocks: vec![Block::Paragraph(Paragraph::default())],
+                            ..TableCell::default()
+                        },
+                    ],
+                    ..TableRow::default()
+                },
+            ],
+            ..Table::default()
+        };
+        let laid_vm = layout_table(&doc, &vmerge_tbl, &sec, 72.0, 400.0, &mut fonts);
+        // All 3 spanned rows should grow evenly (not dumping all 6 lines' height onto Row 0!)
+        assert!(
+            (laid_vm.rows[0].height_pt - laid_vm.rows[1].height_pt).abs() < 1.0,
+            "vMerge height should be distributed across spanned rows: r0={} r1={}",
+            laid_vm.rows[0].height_pt,
+            laid_vm.rows[1].height_pt
         );
     }
 }

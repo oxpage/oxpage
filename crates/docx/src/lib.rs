@@ -343,7 +343,14 @@ fn style_chain<'a>(sheet: &'a StyleSheet, start_id: &str) -> Vec<&'a StyleDef> {
         if !visited.insert(id.to_string()) || chain.len() >= 32 {
             break;
         }
-        if let Some(def) = sheet.styles.get(id) {
+        let found = sheet.styles.get(id).or_else(|| {
+            sheet.styles.values().find(|s| {
+                s.name
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(id))
+            })
+        });
+        if let Some(def) = found {
             chain.push(def);
             cur = def.based_on.as_deref();
         } else {
@@ -713,6 +720,16 @@ fn parse_single_style(r: &mut Reader<&[u8]>, id: String, kind: StyleKind) -> Sty
                     let rpr = parse_rpr(r);
                     def.rpr.merge_from(&rpr);
                 }
+                b"tblPr" => {
+                    let (borders, cell_mar, shading) = parse_style_tbl_pr(r);
+                    def.tbl_borders.merge_from(&borders);
+                    if cell_mar.is_some() {
+                        def.tbl_cell_mar = cell_mar;
+                    }
+                    if shading.is_some() {
+                        def.tbl_shading_fill = shading;
+                    }
+                }
                 _ => {}
             },
             Event::End(ref e) if local_name(e.name().as_ref()) == b"style" => break,
@@ -722,6 +739,112 @@ fn parse_single_style(r: &mut Reader<&[u8]>, id: String, kind: StyleKind) -> Sty
         buf.clear();
     }
     def
+}
+
+fn parse_style_tbl_pr(r: &mut Reader<&[u8]>) -> (TableBorders, Option<[i32; 4]>, Option<String>) {
+    let mut borders = TableBorders::default();
+    let mut mar = [0, 0, 108, 108];
+    let mut has_mar = false;
+    let mut shading: Option<String> = None;
+    let mut in_borders = false;
+    let mut in_mar = false;
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"tblBorders" => in_borders = true,
+                b"tblCellMar" => {
+                    in_mar = true;
+                    has_mar = true;
+                }
+                b"top" if in_borders => {
+                    let mut b = parse_border_spec(e);
+                    b.explicit = false;
+                    borders.top = Some(b);
+                }
+                b"bottom" if in_borders => {
+                    let mut b = parse_border_spec(e);
+                    b.explicit = false;
+                    borders.bottom = Some(b);
+                }
+                b"left" | b"start" if in_borders => {
+                    let mut b = parse_border_spec(e);
+                    b.explicit = false;
+                    borders.left = Some(b);
+                }
+                b"right" | b"end" if in_borders => {
+                    let mut b = parse_border_spec(e);
+                    b.explicit = false;
+                    borders.right = Some(b);
+                }
+                b"insideH" if in_borders => {
+                    let mut b = parse_border_spec(e);
+                    b.explicit = false;
+                    borders.inside_h = Some(b);
+                }
+                b"insideV" if in_borders => {
+                    let mut b = parse_border_spec(e);
+                    b.explicit = false;
+                    borders.inside_v = Some(b);
+                }
+                _ => {}
+            },
+            Event::Empty(ref e) => match local_name(e.name().as_ref()) {
+                b"top" if in_borders => {
+                    let mut b = parse_border_spec(e);
+                    b.explicit = false;
+                    borders.top = Some(b);
+                }
+                b"bottom" if in_borders => {
+                    let mut b = parse_border_spec(e);
+                    b.explicit = false;
+                    borders.bottom = Some(b);
+                }
+                b"left" | b"start" if in_borders => {
+                    let mut b = parse_border_spec(e);
+                    b.explicit = false;
+                    borders.left = Some(b);
+                }
+                b"right" | b"end" if in_borders => {
+                    let mut b = parse_border_spec(e);
+                    b.explicit = false;
+                    borders.right = Some(b);
+                }
+                b"insideH" if in_borders => {
+                    let mut b = parse_border_spec(e);
+                    b.explicit = false;
+                    borders.inside_h = Some(b);
+                }
+                b"insideV" if in_borders => {
+                    let mut b = parse_border_spec(e);
+                    b.explicit = false;
+                    borders.inside_v = Some(b);
+                }
+                b"top" if in_mar => mar[0] = attr_i32(e, b"w").unwrap_or(0),
+                b"bottom" if in_mar => mar[1] = attr_i32(e, b"w").unwrap_or(0),
+                b"left" | b"start" if in_mar => mar[2] = attr_i32(e, b"w").unwrap_or(108),
+                b"right" | b"end" if in_mar => mar[3] = attr_i32(e, b"w").unwrap_or(108),
+                b"shd" if !in_borders && !in_mar => {
+                    if let Some(fill) = attr_str(e, b"fill")
+                        && !fill.eq_ignore_ascii_case("auto")
+                    {
+                        shading = Some(fill);
+                    }
+                }
+                _ => {}
+            },
+            Event::End(ref e) => match local_name(e.name().as_ref()) {
+                b"tblBorders" => in_borders = false,
+                b"tblCellMar" => in_mar = false,
+                b"tblPr" => break,
+                _ => {}
+            },
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    (borders, has_mar.then_some(mar), shading)
 }
 
 fn parse_rpr(r: &mut Reader<&[u8]>) -> RunProps {
@@ -1033,15 +1156,18 @@ fn parse_sect_pr(r: &mut Reader<&[u8]>) -> SectionProps {
                         _ => SectionBreakType::NextPage,
                     };
                 }
-                b"headerReference"
-                    if attr_str(e, b"type").as_deref().unwrap_or("default") == "default" =>
-                {
-                    sp.header_rid = attr_str(e, b"id");
-                }
-                b"footerReference"
-                    if attr_str(e, b"type").as_deref().unwrap_or("default") == "default" =>
-                {
-                    sp.footer_rid = attr_str(e, b"id");
+                b"headerReference" => match attr_str(e, b"type").as_deref().unwrap_or("default") {
+                    "default" => sp.header_rid = attr_str(e, b"id"),
+                    "first" => sp.header_first_rid = attr_str(e, b"id"),
+                    _ => {}
+                },
+                b"footerReference" => match attr_str(e, b"type").as_deref().unwrap_or("default") {
+                    "default" => sp.footer_rid = attr_str(e, b"id"),
+                    "first" => sp.footer_first_rid = attr_str(e, b"id"),
+                    _ => {}
+                },
+                b"titlePg" => {
+                    sp.title_pg = attr_bool_val(e);
                 }
                 _ => {}
             },
@@ -1880,6 +2006,23 @@ fn parse_run_tokens(r: &mut Reader<&[u8]>) -> Vec<RunToken> {
                     Some("end") => out.push(RunToken::FldEnd),
                     _ => {}
                 },
+                b"sym" => {
+                    if let Some(ch) = decode_ooxml_sym(
+                        attr_str(e, b"font").as_deref(),
+                        attr_str(e, b"char").as_deref(),
+                    ) {
+                        let mut sym_rpr = rpr.clone();
+                        // Clear proprietary symbol font names so Unicode fallback renders the mapped glyph cleanly
+                        sym_rpr.ascii_font = None;
+                        sym_rpr.hansi_font = None;
+                        sym_rpr.east_asia_font = None;
+                        sym_rpr.cs_font = None;
+                        out.push(RunToken::Run(Run {
+                            rpr: sym_rpr,
+                            content: RunContent::Text(ch.to_string()),
+                        }));
+                    }
+                }
                 _ => {}
             },
             Event::Text(ref t) if in_text || in_instr => {
@@ -1982,15 +2125,17 @@ fn parse_table(r: &mut Reader<&[u8]>) -> Table {
     let mut tbl = Table {
         cell_mar_left: 108,
         cell_mar_right: 108,
-        border_pt: 0.5,
+        border_pt: 0.0,
         ..Table::default()
     };
     let mut buf = Vec::new();
+    let mut in_tbl_pr = false;
     let mut in_cell_mar = false;
     let mut in_tbl_borders = false;
     while let Ok(ev) = r.read_event_into(&mut buf) {
         match ev {
             Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"tblPr" => in_tbl_pr = true,
                 b"tblCellMar" => in_cell_mar = true,
                 b"tblBorders" => in_tbl_borders = true,
                 b"tr" => tbl.rows.push(parse_table_row(r)),
@@ -2007,6 +2152,14 @@ fn parse_table(r: &mut Reader<&[u8]>) -> Table {
                 _ => {}
             },
             Event::Empty(ref e) => match local_name(e.name().as_ref()) {
+                b"tblStyle" if in_tbl_pr => tbl.style_id = attr_str(e, b"val"),
+                b"jc" if in_tbl_pr => {
+                    tbl.align = match attr_str(e, b"val").as_deref() {
+                        Some("center") => Alignment::Center,
+                        Some("right") | Some("end") => Alignment::Right,
+                        _ => Alignment::Left,
+                    };
+                }
                 b"tblW" => tbl.width = parse_table_width(e),
                 b"tblLayout" => tbl.fixed_layout = attr_str(e, b"type").as_deref() == Some("fixed"),
                 b"gridCol" => {
@@ -2038,6 +2191,7 @@ fn parse_table(r: &mut Reader<&[u8]>) -> Table {
                 _ => {}
             },
             Event::End(ref e) => match local_name(e.name().as_ref()) {
+                b"tblPr" => in_tbl_pr = false,
                 b"tblCellMar" => in_cell_mar = false,
                 b"tblBorders" => in_tbl_borders = false,
                 b"tbl" => break,
@@ -2122,6 +2276,13 @@ fn parse_table_cell(r: &mut Reader<&[u8]>) -> TableCell {
                         _ => VMerge::Continue,
                     };
                 }
+                b"vAlign" => {
+                    cell.valign = match attr_str(e, b"val").as_deref() {
+                        Some("center") => CellVAlign::Center,
+                        Some("bottom") => CellVAlign::Bottom,
+                        _ => CellVAlign::Top,
+                    };
+                }
                 b"shd" if !in_tc_borders => {
                     if let Some(fill) = attr_str(e, b"fill")
                         && !fill.eq_ignore_ascii_case("auto")
@@ -2152,6 +2313,75 @@ fn parse_table_cell(r: &mut Reader<&[u8]>) -> TableCell {
         buf.clear();
     }
     cell
+}
+
+/// Decode `<w:sym w:font="..." w:char="..."/>` symbol runs (Wingdings / Wingdings 2 / Webdings / Symbol)
+/// into standard Unicode glyphs so checkboxes (`☐`, `☑`, `☒`), ticks (`✓`, `✗`), and bullets render
+/// identically without proprietary Windows symbol fonts.
+fn decode_ooxml_sym(font: Option<&str>, char_hex: Option<&str>) -> Option<char> {
+    let raw = char_hex?.trim();
+    let code = u32::from_str_radix(raw, 16).ok()?;
+    let low = (code & 0xFF) as u8;
+    let font_low = font.unwrap_or("").to_ascii_lowercase();
+    if font_low.contains("wingdings 2") {
+        let mapped = match low {
+            0x50 => '✓',
+            0x51 => '✗',
+            0x52 => '☑',
+            0x53 => '☒',
+            0xA3 => '☐',
+            0x97 => '●',
+            0x98 => '○',
+            _ => return char::from_u32(code).filter(|c| !(0xF000..=0xF0FF).contains(&(*c as u32))),
+        };
+        return Some(mapped);
+    }
+    if font_low.contains("wingdings") {
+        let mapped = match low {
+            0x6C => '●',
+            0x6D => '○',
+            0x6E => '■',
+            0x6F | 0x70 | 0xA8 => '☐',
+            0x71 => '❏',
+            0x72 => '❐',
+            0x75 | 0x76 => '❖',
+            0x77 => '◆',
+            0xA7 => '▪',
+            0xD8 => '➢',
+            0xE0 | 0xE8 => '➔',
+            0xFB => '✗',
+            0xFC => '✓',
+            0xFD => '☒',
+            0xFE => '☑',
+            0xFF => '☑',
+            _ => return char::from_u32(code).filter(|c| !(0xF000..=0xF0FF).contains(&(*c as u32))),
+        };
+        return Some(mapped);
+    }
+    if font_low.contains("symbol") {
+        let mapped = match low {
+            0xB7 => '•',
+            0xAE => '→',
+            0xAC => '←',
+            0xB1 => '±',
+            0xB4 => '×',
+            0xB8 => '÷',
+            0xA3 => '≤',
+            0xB3 => '≥',
+            0xB9 => '≠',
+            0xBB => '≈',
+            0x61 => 'α',
+            0x62 => 'β',
+            0x67 => 'γ',
+            0x64 => 'δ',
+            0x70 => 'π',
+            0x53 => 'Σ',
+            0x57 => 'Ω',
+            _ => return char::from_u32(code).filter(|c| !(0xF000..=0xF0FF).contains(&(*c as u32))),
+        };
+        return Some(mapped);
+    }
+    char::from_u32(code)
 }
 
 fn parse_omath_container(r: &mut Reader<&[u8]>, end_tag: &[u8]) -> Option<OmmlNode> {
@@ -3052,5 +3282,113 @@ mod tests {
             .expect("expected simple drawing with embedded blip");
         assert_eq!(drawing.rid.as_deref(), Some("rIdAerial"));
         assert!((drawing.crop_left - 0.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn parses_wingdings_sym_title_pg_table_style_jc_valign_and_localized_header_name() {
+        let styles_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:styleId="a3">
+    <w:name w:val="header"/>
+    <w:pPr>
+      <w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="auto"/></w:pBdr>
+    </w:pPr>
+  </w:style>
+  <w:style w:type="table" w:styleId="TableGridCustom">
+    <w:name w:val="Table Grid"/>
+    <w:tblPr>
+      <w:tblBorders>
+        <w:top w:val="single" w:sz="4" w:color="333333"/>
+        <w:bottom w:val="single" w:sz="4" w:color="333333"/>
+      </w:tblBorders>
+    </w:tblPr>
+  </w:style>
+</w:styles>"#;
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p>
+      <w:pPr><w:pStyle w:val="Header"/></w:pPr>
+      <w:r><w:sym w:font="Wingdings" w:char="F06F"/></w:r>
+      <w:r><w:t> 学术学位 </w:t></w:r>
+      <w:r><w:sym w:font="Wingdings" w:char="F0FE"/></w:r>
+      <w:r><w:t> 专业学位</w:t></w:r>
+    </w:p>
+    <w:tbl>
+      <w:tblPr>
+        <w:tblStyle w:val="TableGridCustom"/>
+        <w:jc w:val="center"/>
+      </w:tblPr>
+      <w:tblGrid><w:gridCol w:w="1800"/><w:gridCol w:w="3600"/></w:tblGrid>
+      <w:tr>
+        <w:tc><w:tcPr><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:t>姓名</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:vAlign w:val="bottom"/></w:tcPr><w:p><w:r><w:t>张三</w:t></w:r></w:p></w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:sectPr>
+      <w:headerReference w:type="default" r:id="rIdHdrDef"/>
+      <w:headerReference w:type="first" r:id="rIdHdrFirst"/>
+      <w:footerReference w:type="default" r:id="rIdFtrDef"/>
+      <w:titlePg/>
+    </w:sectPr>
+  </w:body>
+</w:document>"#;
+        let bytes = build_docx_zip(&[
+            ("word/styles.xml", styles_xml.as_bytes()),
+            ("word/document.xml", doc_xml.as_bytes()),
+        ]);
+        let doc = parse_docx_bytes(&bytes).expect("parse docx");
+
+        // 1. Wingdings <w:sym> decoded to Unicode ☐ / ☑
+        let Block::Paragraph(p) = &doc.sections[0].blocks[0] else {
+            panic!("expected paragraph");
+        };
+        let joined: String = p
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                ParaItem::Run(Run {
+                    content: RunContent::Text(t),
+                    ..
+                }) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(joined.contains('☐'), "expected ☐ in {joined}");
+        assert!(joined.contains('☑'), "expected ☑ in {joined}");
+
+        // 2. Style name fallback: <w:pStyle w:val="Header"/> matches styleId="a3" (name="header")
+        let resolved_ppr = resolve_paragraph_props(&doc, &p.ppr);
+        assert!(
+            resolved_ppr
+                .borders
+                .bottom
+                .as_ref()
+                .is_some_and(BorderEdge::is_visible)
+        );
+
+        // 3. Table style, alignment, border_pt == 0.0, and cell vAlign
+        let Block::Table(tbl) = &doc.sections[0].blocks[1] else {
+            panic!("expected table");
+        };
+        assert_eq!(tbl.style_id.as_deref(), Some("TableGridCustom"));
+        assert_eq!(tbl.align, Alignment::Center);
+        assert!((tbl.border_pt - 0.0).abs() < 1e-6);
+        assert_eq!(tbl.rows[0].cells[0].valign, CellVAlign::Center);
+        assert_eq!(tbl.rows[0].cells[1].valign, CellVAlign::Bottom);
+        let style_def = doc
+            .styles
+            .styles
+            .get("TableGridCustom")
+            .expect("table style");
+        assert!(style_def.tbl_borders.top.is_some());
+
+        // 4. Section titlePg & first header reference
+        let sp = &doc.sections[0].props;
+        assert!(sp.title_pg);
+        assert_eq!(sp.header_rid.as_deref(), Some("rIdHdrDef"));
+        assert_eq!(sp.header_first_rid.as_deref(), Some("rIdHdrFirst"));
+        assert_eq!(sp.footer_rid.as_deref(), Some("rIdFtrDef"));
     }
 }

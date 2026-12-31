@@ -114,6 +114,12 @@ pub struct StyleDef {
     pub based_on: Option<String>,
     pub ppr: ParaProps,
     pub rpr: RunProps,
+    #[serde(default)]
+    pub tbl_borders: TableBorders,
+    #[serde(default)]
+    pub tbl_cell_mar: Option<[i32; 4]>,
+    #[serde(default)]
+    pub tbl_shading_fill: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +172,12 @@ pub struct SectionProps {
     pub header_rid: Option<String>,
     pub footer_rid: Option<String>,
     #[serde(default)]
+    pub title_pg: bool,
+    #[serde(default)]
+    pub header_first_rid: Option<String>,
+    #[serde(default)]
+    pub footer_first_rid: Option<String>,
+    #[serde(default)]
     pub page_borders: Option<PageBorders>,
 }
 
@@ -188,6 +200,9 @@ impl Default for SectionProps {
             sect_type: SectionBreakType::NextPage,
             header_rid: None,
             footer_rid: None,
+            title_pg: false,
+            header_first_rid: None,
+            footer_first_rid: None,
             page_borders: None,
         }
     }
@@ -641,6 +656,37 @@ pub struct TableBorders {
     pub inside_v: Option<BorderSpec>,
 }
 
+impl TableBorders {
+    pub fn merge_from(&mut self, other: &TableBorders) {
+        if other.top.is_some() {
+            self.top = other.top.clone();
+        }
+        if other.bottom.is_some() {
+            self.bottom = other.bottom.clone();
+        }
+        if other.left.is_some() {
+            self.left = other.left.clone();
+        }
+        if other.right.is_some() {
+            self.right = other.right.clone();
+        }
+        if other.inside_h.is_some() {
+            self.inside_h = other.inside_h.clone();
+        }
+        if other.inside_v.is_some() {
+            self.inside_v = other.inside_v.clone();
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CellVAlign {
+    #[default]
+    Top,
+    Center,
+    Bottom,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CellBorders {
     pub top: Option<BorderSpec>,
@@ -653,6 +699,10 @@ pub struct CellBorders {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Table {
+    #[serde(default)]
+    pub style_id: Option<String>,
+    #[serde(default)]
+    pub align: Alignment,
     pub width: TableWidth,
     pub fixed_layout: bool,
     pub grid_cols_twips: Vec<i32>,
@@ -690,6 +740,8 @@ pub struct TableCell {
     pub width: TableWidth,
     pub grid_span: usize,
     pub vmerge: VMerge,
+    #[serde(default)]
+    pub valign: CellVAlign,
     pub blocks: Vec<Block>,
     #[serde(default)]
     pub shading_fill: Option<String>,

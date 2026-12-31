@@ -849,9 +849,18 @@ pub fn layout_paragraph_with_options(
             }
         }
 
-        // Trim trailing spaces from visual line width
+        // Trim trailing undecorated spaces from visual line width (preserve underlined/struck/highlighted spaces for form fill lines)
         let mut vis_end = line_end;
-        while vis_end > start && atoms[vis_end - 1].is_space {
+        while vis_end > start
+            && atoms[vis_end - 1].is_space
+            && !atom_styles.get(vis_end - 1).is_some_and(|st| {
+                st.underline
+                    || st.double_underline
+                    || st.strike
+                    || st.dstrike
+                    || st.bg_fill.is_some()
+            })
+        {
             vis_end -= 1;
         }
 
@@ -1257,7 +1266,13 @@ fn build_line_geometry(
                         shape: sh.clone(),
                         bbox_pt: [gx, -h, gx + w, 0.0],
                     });
-                } else if !a.is_space {
+                } else if !a.is_space
+                    || st.underline
+                    || st.double_underline
+                    || st.strike
+                    || st.dstrike
+                    || st.bg_fill.is_some()
+                {
                     chars.push(LayoutChar {
                         text: a.ch.to_string(),
                         font: a.font.family.clone(),
