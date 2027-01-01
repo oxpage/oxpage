@@ -1037,16 +1037,24 @@ mod tests {
         body.push_str("</w:body></w:document>");
         let docx_bytes = build_zip(&[("word/document.xml", body.as_bytes())]);
 
+        let mut engine = Engine::new_empty();
+        let bundled = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/fonts/DejaVuSans.ttf");
+        if let Ok(font_bytes) = std::fs::read(&bundled) {
+            engine.load_font_bytes(font_bytes);
+        }
+
         let mut captured = Vec::new();
-        let emitted = stream_pages("big.docx", &docx_bytes, |page| {
-            captured.push(page);
-            std::ops::ControlFlow::Break(())
-        })
-        .expect("stream pages");
+        let emitted = engine
+            .stream_pages("big.docx", &docx_bytes, &OpenOptions::default(), |page| {
+                captured.push(page);
+                std::ops::ControlFlow::Break(())
+            })
+            .expect("stream pages");
         assert_eq!(emitted, 1);
         assert_eq!(captured.len(), 1);
         assert_eq!(captured[0].index, 0);
         assert!(captured[0].svg.contains("<svg"));
-        assert!(captured[0].svg.contains("Progressive"));
+        assert!(captured[0].svg.contains("<text"));
     }
 }

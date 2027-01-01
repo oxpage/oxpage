@@ -5,6 +5,11 @@ All notable changes to `oxpage` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2027-01-01
+
+### Fixed
+- **Deterministic Streaming Facade Test (`oxpage`)**: Uses `Engine::new_empty()` with repository-bundled `DejaVuSans.ttf` in `facade_stream_pages_stops_after_first_page` so CI runs deterministically regardless of host system font configuration.
+
 ## [0.6.0] - 2027-01-01
 
 ### Added
