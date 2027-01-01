@@ -176,13 +176,13 @@ pnpm --dir examples/browser-viewer dev
 | 格式类别 | 扩展名 | 支持状态 | 核心能力 |
 | --- | --- | :---: | --- |
 | **Word 文档** | `.docx` | ✅ 生产可用 | 样式继承、中日韩禁则与方正公文字体映射、竖排表格与文本框、页眉斜排/图片水印、187 预设图形与编组、内嵌图表/ChartEx 与 SmartArt、OMML 公式与动态域 |
-| **PPT 演示** | `.pptx` | ✅ 生产可用 | 母版/版式继承、187 种预设图形、渐变描边艺术字与单段文字特效、无缓存 SmartArt 6 大类自动布局、音视频封面标识、Linear-RGB 色彩、EMF/WMF/SVG |
+| **PPT 演示** | `.pptx` | ✅ 生产可用 | 母版/版式继承、187 种预设图形、渐变描边艺术字与单段文字特效、**12 大类无缓存 SmartArt 自动布局**（含辐射/维恩/时间轴/漏斗）、音视频封面标识、Linear-RGB 色彩、EMF/WMF/SVG |
 | **Excel 表格** | `.xlsx`, `.xlsm` | ✅ 生产可用 | 百万行 SoA 网格、140+ Excel 365 公式（`VSTACK`, `HSTACK`, `TAKE`, `DROP`, `XLOOKUP`, `FILTER`, `XNPV`, `XIRR` 等）与溢出、ChartEx 实时水合、多级透视表、打印页眉页脚码与虚拟视口 |
 | **原生图表** | `c:` & `cx:` | ✅ 三端共享 | 柱/条/折线/面积/饼/**3D 透视挤出（`bar3D`/`pie3D`/`area3D`/`line3D`）**/散点/雷达/双轴组合、ChartEx（瀑布/漏斗/树状/旭日/箱线/帕累托）、趋势线（公式与 `R²`）及 X/Y 误差线 |
 | **文本数据** | `.csv`, `.tsv` | ✅ 生产可用 | `chardetng` 自动识别 UTF-8 / GBK 编码并流式装载进表格引擎 |
-| **加密文档** | OOXML + `.doc`/`.xls` | ✅ 生产可用 | 纯 Rust MS-OFFCRYPTO Standard / Agile AES（OOXML）与 Standard MD5 RC4 / CryptoAPI SHA-1 RC4（`.doc`/`.xls`）加密文档解密（`from_bytes_with_password`） |
+| **加密文档** | OOXML + `.doc`/`.xls`/`.ppt` | ✅ 生产可用 | 纯 Rust MS-OFFCRYPTO Standard / Agile AES（OOXML）与 Standard MD5 RC4 / CryptoAPI SHA-1 RC4（`.doc`/`.xls`/`.ppt`）加密文档解密（`from_bytes_with_password`） |
 | **WPS 格式** | `.wps`, `.et`, `.dps` | ✅ 兼容支持 | 按魔数自动路由：新版 WPS OOXML 直走生产内核；旧版 OLE2 走纯 Rust 二进制解码器 |
-| **旧版 Office** | `.doc`, `.xls`, `.ppt` | ✅ 兼容支持 | 纯 Rust CFBF/OLE2 解码器：WW8（字体表、PAPX/TAPX、SEPX 页边距、页眉页脚、PICF 图片）、BIFF8（调色板、数字格式、公式、冻结窗格、Escher 图片）、PPT97–2003（母版背景、配色方案、30+ 图形、项目符号与图片） |
+| **旧版 Office** | `.doc`, `.xls`, `.ppt` | ✅ 兼容支持 | 纯 Rust CFBF/OLE2 解码器：WW8（字体表、PAPX/TAPX、SEPX 页边距、页眉页脚、PICF 图片、**内嵌 OLE MathType/图表**）、BIFF8（调色板、数字格式、公式、冻结窗格、Escher 图片）、PPT97–2003（母版背景、配色方案、30+ 图形、项目符号、图片与 **OLE 公式/图表**） |
 
 ### 输出后端与能力边界
 

@@ -884,7 +884,7 @@ pub(crate) mod test_writer {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod tests {
+pub(crate) mod tests {
     use super::test_writer::{build_cfbf_v3, build_cfbf_v4};
     use super::*;
 

@@ -454,6 +454,109 @@ pub(crate) fn maybe_decrypt_biff8_stream(
     Ok(Some(out))
 }
 
+/// Detect and decrypt an RC4-encrypted PowerPoint 97-2003 (`PowerPoint Document`) stream.
+///
+/// Per `[MS-PPT]` §2.3.1–§2.3.5:
+/// - `CurrentUserAtom` (`0x0FF6`) in the `Current User` stream flags encryption with
+///   `headerToken == 0xF3D1C4DF`.
+/// - `CryptSession10Container` (`0x2F14`) inside `PowerPoint Document` carries the Standard RC4
+///   or CryptoAPI SHA-1 RC4 encryption header (`LegacyRc4Cipher::from_rc4_header`).
+///
+/// Returns `Ok(None)` if the presentation is not encrypted.
+pub fn decrypt_ppt_stream(
+    ppt_stream: &[u8],
+    current_user: Option<&[u8]>,
+    password: Option<&str>,
+) -> Result<Option<Vec<u8>>, LegacyError> {
+    const RT_CURRENT_USER_ATOM: u16 = 0x0FF6;
+    const RT_CRYPT_SESSION_10_CONTAINER: u16 = 0x2F14;
+    const HEADER_TOKEN_ENCRYPTED: u32 = 0xF3D1_C4DF;
+
+    let mut flagged_encrypted = false;
+    if let Some(cu) = current_user
+        && cu.len() >= 16
+    {
+        let rec_type = u16::from_le_bytes([cu[2], cu[3]]);
+        if rec_type == RT_CURRENT_USER_ATOM {
+            let header_token = u32::from_le_bytes([cu[12], cu[13], cu[14], cu[15]]);
+            if header_token == HEADER_TOKEN_ENCRYPTED {
+                flagged_encrypted = true;
+            }
+        }
+    }
+
+    // Locate `CryptSession10Container` (0x2F14) inside top-level PowerPoint Document records.
+    let mut crypt_range: Option<(usize, usize)> = None;
+    let mut pos = 0usize;
+    while pos + 8 <= ppt_stream.len() {
+        let rec_type = u16::from_le_bytes([ppt_stream[pos + 2], ppt_stream[pos + 3]]);
+        let rec_len = u32::from_le_bytes([
+            ppt_stream[pos + 4],
+            ppt_stream[pos + 5],
+            ppt_stream[pos + 6],
+            ppt_stream[pos + 7],
+        ]) as usize;
+        let pay_start = pos + 8;
+        let Some(pay_end) = pay_start.checked_add(rec_len) else {
+            break;
+        };
+        if pay_end > ppt_stream.len() {
+            break;
+        }
+        if rec_type == RT_CRYPT_SESSION_10_CONTAINER {
+            crypt_range = Some((pos, pay_end));
+            flagged_encrypted = true;
+            break;
+        }
+        pos = pay_end;
+    }
+
+    if !flagged_encrypted {
+        return Ok(None);
+    }
+
+    let pwd = password.ok_or(LegacyError::PasswordRequired)?;
+    let (crypt_rec_start, crypt_rec_end) = crypt_range.ok_or_else(|| {
+        LegacyError::Unsupported(
+            "encrypted .ppt stream missing CryptSession10Container (0x2F14)".into(),
+        )
+    })?;
+    let hdr_payload = &ppt_stream[crypt_rec_start + 8..crypt_rec_end];
+    let (cipher, _) = LegacyRc4Cipher::from_rc4_header(hdr_payload, pwd)?;
+
+    // Decrypt all top-level record payloads outside `CryptSession10Container` (using RC4 block 0
+    // per persist record, matching [MS-PPT] §2.3.5, and also falling back to whole-prefix decryption
+    // when top-level headers themselves were encrypted before CryptSession10Container).
+    let mut out = ppt_stream.to_vec();
+    let mut cur = 0usize;
+    let mut decrypted_any = false;
+    while cur + 8 <= out.len() {
+        let rec_type = u16::from_le_bytes([out[cur + 2], out[cur + 3]]);
+        let rec_len =
+            u32::from_le_bytes([out[cur + 4], out[cur + 5], out[cur + 6], out[cur + 7]]) as usize;
+        let pay_start = cur + 8;
+        let Some(pay_end) = pay_start.checked_add(rec_len) else {
+            break;
+        };
+        if pay_end > out.len() {
+            break;
+        }
+        if rec_type != RT_CRYPT_SESSION_10_CONTAINER && rec_len > 0 {
+            let mut rc4 = cipher.cipher_for_block(0);
+            rc4.apply_keystream(&mut out[pay_start..pay_end]);
+            decrypted_any = true;
+        }
+        cur = pay_end;
+    }
+
+    if !decrypted_any && crypt_rec_start > 0 {
+        // Fallback: encrypted byte slice precedes the CryptSession10Container
+        cipher.decrypt_blocked_in_place(&mut out[..crypt_rec_start], 0, 512);
+    }
+
+    Ok(Some(out))
+}
+
 fn decrypt_slice_with_stream_offsets(
     cipher: &LegacyRc4Cipher,
     slice: &mut [u8],

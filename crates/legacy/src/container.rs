@@ -6,7 +6,7 @@ use crate::cfbf::CfbfArchive;
 use crate::csv_loader::{CsvOptions, parse_csv_bytes, parse_csv_bytes_with_options};
 use crate::decrypt::{decrypt_ooxml, is_encrypted_ooxml};
 use crate::doc::parse_doc_bytes_with_password;
-use crate::ppt::parse_ppt_bytes;
+use crate::ppt::parse_ppt_bytes_with_password;
 use crate::xls::parse_xls_bytes_with_password;
 use std::path::Path;
 
@@ -66,7 +66,9 @@ pub fn load_document(
         Some("doc") => Ok(UnifiedDocument::Docx(parse_doc_bytes_with_password(
             bytes, password,
         )?)),
-        Some("ppt") => Ok(UnifiedDocument::Pptx(parse_ppt_bytes(bytes)?)),
+        Some("ppt") => Ok(UnifiedDocument::Pptx(parse_ppt_bytes_with_password(
+            bytes, password,
+        )?)),
         Some("wps") => {
             if is_zip_container(bytes) {
                 Ok(UnifiedDocument::Docx(oxpage_docx::parse_docx_bytes(bytes)?))
@@ -97,7 +99,9 @@ pub fn load_document(
             if is_zip_container(bytes) {
                 Ok(UnifiedDocument::Pptx(oxpage_pptx::parse_pptx_bytes(bytes)?))
             } else if CfbfArchive::is_cfbf(bytes) {
-                Ok(UnifiedDocument::Pptx(parse_ppt_bytes(bytes)?))
+                Ok(UnifiedDocument::Pptx(parse_ppt_bytes_with_password(
+                    bytes, password,
+                )?))
             } else {
                 Err(LegacyError::InvalidFormat(
                     "unrecognized .dps container (neither ZIP nor OLE2)".into(),
@@ -144,7 +148,9 @@ fn dispatch_by_magic(
             )?));
         }
         if archive.has_stream_ignore_case("PowerPoint Document") {
-            return Ok(UnifiedDocument::Pptx(parse_ppt_bytes(bytes)?));
+            return Ok(UnifiedDocument::Pptx(parse_ppt_bytes_with_password(
+                bytes, password,
+            )?));
         }
     }
     Err(LegacyError::Unsupported(format!(

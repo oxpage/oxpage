@@ -5,6 +5,17 @@ All notable changes to `oxpage` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2027-01-01
+
+### Added
+- **Complex RTL & Indic/SEA OpenType Shaping (`oxpage-shaping`)**: Script-aware OpenType feature routing enabling contextual joining (`init`, `medi`, `fina`, `isol`, `rlig`, `calt`, `curs`) for Arabic, `rlig`/`calt` for Hebrew, conjunct/repha/matra features (`akhn`, `rphf`, `half`, `cjct`, `abvs`, `blws`, `psts`, `haln`) for Indic scripts (Devanagari/Bengali/Tamil/etc.), and `abvm`/`blwm`/`dist` for Thai/Lao/Myanmar/Khmer, while preserving Word's default Latin `liga=0`.
+- **Extended Uncached SmartArt Families (`oxpage-pptx`)**: Added dedicated vector auto-layout synthesizers for **Radial (hub-and-spoke)**, **Venn (overlapping translucent ellipses)**, **Timeline (horizontal milestone spine + alternating callouts)**, and **Funnel (narrowing horizontal bands)** diagrams alongside existing Process, List, Cycle, Hierarchy, Matrix, and Pyramid families.
+- **Legacy `.ppt` RC4 Decryption & Embedded OLE MathType/Chart Recovery (`oxpage-legacy`)**: Added pure-Rust `parse_ppt_bytes_with_password` (`CurrentUserAtom` `0xF3D1C4DF` + `CryptSession10Container` `0x2F14` RC4/CryptoAPI decryption) and `ole_objects` recovery decoding MathType/Equation Editor MTEF (`Equation Native`) expressions and embedded OLE Microsoft Graph / Excel charts (`ObjectPool/*` in `.doc` and `ExOleObjStg` `0x1011` in `.ppt`).
+- **3D Chart & Timeline Showcase Slide (`examples/samples/oxpage-modern-showcase.pptx`)**: Added Slide 3 featuring 3D clustered column (`bar3DChart`), 3D pie (`pie3DChart`), and uncached Timeline SmartArt, verified by an 8th golden SSIM regression baseline (`modern_showcase_s2.png`).
+
+### Fixed
+- **Fontless Linux CI Determinism (`oxpage-shaping`, `.github/workflows/release.yml`)**: `shape_text_run_rustybuzz_kerning_and_advances` now loads the repository's bundled `DejaVuSans.ttf` so `cargo test --workspace` passes 100% deterministically on minimal fontless Linux containers; switched macOS CLI release runner to `macos-14`.
+
 ## [0.3.0] - 2027-01-01
 
 ### Added

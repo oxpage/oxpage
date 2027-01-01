@@ -246,6 +246,12 @@ mod tests {
                 "modern_showcase_s1.png",
                 0.05,
             ),
+            (
+                "oxpage-modern-showcase.pptx",
+                2,
+                "modern_showcase_s2.png",
+                0.05,
+            ),
             ("oxpage-benchmark-en.xlsx", 0, "benchmark_en_p0.png", 0.04),
             ("revenue-summary.csv", 0, "revenue_summary_p0.png", 0.008),
         ];

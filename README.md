@@ -178,13 +178,13 @@ Measured on Linux x86_64 with `bash scripts/bench.sh` (`target/release/oxpage`, 
 | Format | Extensions | Status | Engine Capabilities |
 | --- | --- | :---: | --- |
 | **Word** | `.docx` | ✅ Production | Style inheritance, `rustybuzz` shaping, CJK kinsoku & Founder fonts, vertical cells/textboxes, header watermarks & logos, cross-page tables, 187 shapes & groups, Charts/ChartEx, SmartArt, OMML math, dynamic fields |
-| **Slides** | `.pptx` | ✅ Production | Master/Layout inheritance, 187 preset shapes, gradient WordArt + outlines + per-run effects, uncached SmartArt 6-family auto-layout, video/audio poster badges, linear-RGB colors, `tableStyles`, EMF/WMF/SVG |
+| **Slides** | `.pptx` | ✅ Production | Master/Layout inheritance, 187 preset shapes, gradient WordArt + outlines + per-run effects, **12-family uncached SmartArt auto-layout** (incl. Radial, Venn, Timeline, Funnel), video/audio poster badges, linear-RGB colors, `tableStyles`, EMF/WMF/SVG |
 | **Sheets** | `.xlsx`, `.xlsm` | ✅ Production | 1M-row columnar SoA grid, 140+ Excel 365 formulas (`VSTACK`, `HSTACK`, `TAKE`, `DROP`, `XLOOKUP`, `FILTER`, `LET`, `XNPV`, `XIRR`) + spill, ChartEx live hydration, multi-level PivotTables, print header/footer codes, virtual viewport |
 | **Charts** | `c:` & `cx:` | ✅ Shared | Column, bar, line, area, pie, **3D extruded perspective (`bar3D`/`pie3D`/`area3D`/`line3D`)**, scatter, radar, dual-axis combo, ChartEx (Waterfall, Funnel, Treemap, Sunburst, Box & Whisker, Pareto), trendlines (Eq & `R²`), and X/Y error bars across DOCX/PPTX/XLSX |
 | **CSV / TSV** | `.csv`, `.tsv` | ✅ Production | Automatic UTF-8 / GBK detection via `chardetng` + streaming columnar loader |
-| **Encrypted** | OOXML + `.doc`/`.xls` | ✅ Production | Pure-Rust MS-OFFCRYPTO Standard & Agile AES (OOXML) + Standard MD5 RC4 & CryptoAPI SHA-1 RC4 (`.doc`/`.xls`) decryption (`from_bytes_with_password`) |
+| **Encrypted** | OOXML + `.doc`/`.xls`/`.ppt` | ✅ Production | Pure-Rust MS-OFFCRYPTO Standard & Agile AES (OOXML) + Standard MD5 RC4 & CryptoAPI SHA-1 RC4 (`.doc`/`.xls`/`.ppt`) decryption (`from_bytes_with_password`) |
 | **WPS** | `.wps`, `.et`, `.dps` | ✅ Supported | Auto magic-byte routing: modern WPS OOXML runs on the full production engine; legacy OLE2 falls back to pure-Rust binary decoders |
-| **Legacy Office** | `.doc`, `.xls`, `.ppt` | ✅ Supported | Pure-Rust CFBF/OLE2 decoders: WW8 (fonts, PAPX/TAPX, SEPX, headers/footers, PICF images), BIFF8 (palette, formats, formulas, panes, Escher images), PPT97–2003 (master bg, color schemes, 30+ shapes, bullets, pictures) |
+| **Legacy Office** | `.doc`, `.xls`, `.ppt` | ✅ Supported | Pure-Rust CFBF/OLE2 decoders: WW8 (fonts, PAPX/TAPX, SEPX, headers/footers, PICF images, **OLE MathType & charts**), BIFF8 (palette, formats, formulas, panes, Escher images), PPT97–2003 (master bg, color schemes, 30+ shapes, bullets, pictures, **OLE equations/charts**) |
 
 ### Output Backends & Boundaries
 

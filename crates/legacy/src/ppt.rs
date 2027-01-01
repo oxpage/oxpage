@@ -30,6 +30,7 @@ const RT_STYLE_TEXT_PROP_ATOM: u16 = 0x0FA1;
 const RT_TEXT_BYTES_ATOM: u16 = 0x0FA8;
 const RT_FONT_ENTITY_ATOM: u16 = 0x0FBA;
 const RT_SLIDE_LIST_WITH_TEXT: u16 = 0x0FF0;
+const RT_EX_OLE_OBJ_STG: u16 = 0x1011;
 
 const ESCHER_BSTORE_CONTAINER: u16 = 0xF001;
 const ESCHER_SPGR_CONTAINER: u16 = 0xF003;
@@ -44,7 +45,15 @@ const ESCHER_CLIENT_ANCHOR: u16 = 0xF010;
 /// Parse a binary `.ppt` (PowerPoint 97-2003 inside OLE2/CFBF) file into
 /// `oxpage_pptx::PresentationDoc`.
 pub fn parse_ppt_bytes(bytes: &[u8]) -> Result<PresentationDoc, LegacyError> {
-    parse_ppt_bytes_with_limits(bytes, &SecurityLimits::default())
+    parse_ppt_bytes_with_password(bytes, None)
+}
+
+/// Parse a binary `.ppt` file with an optional password for RC4 / CryptoAPI encrypted presentations.
+pub fn parse_ppt_bytes_with_password(
+    bytes: &[u8],
+    password: Option<&str>,
+) -> Result<PresentationDoc, LegacyError> {
+    parse_ppt_bytes_with_limits_and_password(bytes, &SecurityLimits::default(), password)
 }
 
 /// Parse a binary `.ppt` file enforcing explicit `SecurityLimits`.
@@ -52,8 +61,26 @@ pub fn parse_ppt_bytes_with_limits(
     bytes: &[u8],
     limits: &SecurityLimits,
 ) -> Result<PresentationDoc, LegacyError> {
+    parse_ppt_bytes_with_limits_and_password(bytes, limits, None)
+}
+
+/// Parse a binary `.ppt` file enforcing explicit `SecurityLimits` and optional RC4 decryption password.
+pub fn parse_ppt_bytes_with_limits_and_password(
+    bytes: &[u8],
+    limits: &SecurityLimits,
+    password: Option<&str>,
+) -> Result<PresentationDoc, LegacyError> {
     let archive = CfbfArchive::parse_with_limits(bytes, limits)?;
-    let stream = archive.read_stream_ignore_case("PowerPoint Document")?;
+    let raw_stream = archive.read_stream_ignore_case("PowerPoint Document")?;
+    let current_user = archive.read_stream_ignore_case("Current User").ok();
+    let stream = match crate::legacy_crypto::decrypt_ppt_stream(
+        &raw_stream,
+        current_user.as_deref(),
+        password,
+    )? {
+        Some(decrypted) => decrypted,
+        None => raw_stream,
+    };
     let pictures_stream = archive.read_stream_ignore_case("Pictures").ok();
 
     if stream.len() < 8 {
@@ -77,6 +104,8 @@ pub fn parse_ppt_bytes_with_limits(
         font_names: Vec::new(),
         master_scheme: Vec::new(),
         master_background: None,
+        ole_objects: Vec::new(),
+        limits,
     };
 
     // Pass 1: collect FontEntityAtom, MainMaster ColorScheme & background before slides
@@ -134,6 +163,103 @@ pub fn parse_ppt_bytes_with_limits(
         }
     }
 
+    // Attach recovered embedded OLE MathType equations / legacy OLE charts onto slides
+    if !ctx.ole_objects.is_empty() {
+        if slides.is_empty() {
+            slides.push(Slide {
+                index: 0,
+                slide_id: 256,
+                path: "ppt/slides/slide1.xml".to_string(),
+                background: ctx.master_background.clone(),
+                ..Slide::default()
+            });
+        }
+        let last_idx = slides.len() - 1;
+        let target_slide = &mut slides[last_idx];
+        let mut ole_y = (slide_h as f64 * 0.68) as i64;
+        for (oi, obj) in ctx.ole_objects.iter().enumerate() {
+            let label = match obj {
+                crate::ole_objects::EmbeddedOleObject::Equation { expression } => {
+                    format!("Equation: {expression}")
+                }
+                crate::ole_objects::EmbeddedOleObject::Chart { title, rows } => {
+                    let hdr = title.as_deref().unwrap_or("Embedded Chart");
+                    let preview: String = rows
+                        .iter()
+                        .take(3)
+                        .map(|r| r.join(" | "))
+                        .collect::<Vec<_>>()
+                        .join(" ; ");
+                    if preview.is_empty() {
+                        format!("[OLE Chart] {hdr}")
+                    } else {
+                        format!("[OLE Chart] {hdr}: {preview}")
+                    }
+                }
+                crate::ole_objects::EmbeddedOleObject::PreviewImage { .. } => continue,
+            };
+            target_slide
+                .elements
+                .push(SlideElement::Shape(Box::new(ShapeNode {
+                    id: (9000 + oi as u32).to_string(),
+                    name: format!("Embedded OLE Object {}", oi + 1),
+                    hidden: false,
+                    placeholder: None,
+                    xfrm: Transform2D {
+                        off_x: slide_w / 12,
+                        off_y: ole_y.min(slide_h - 650_000).max(100_000),
+                        ext_cx: (slide_w * 5) / 6,
+                        ext_cy: 520_000,
+                        ..Transform2D::default()
+                    },
+                    geometry: Some(GeometrySpec::Preset {
+                        name: "roundRect".to_string(),
+                        guides: Vec::new(),
+                    }),
+                    fill: Some(PptxFill::Solid(ColorSpec::srgb(Rgba::rgb(
+                        0xF8, 0xFA, 0xFC,
+                    )))),
+                    line: Some(PptxLine {
+                        width_emu: Some(12_700),
+                        fill: Some(PptxFill::Solid(ColorSpec::srgb(Rgba::rgb(
+                            0xCB, 0xD5, 0xE1,
+                        )))),
+                        ..PptxLine::default()
+                    }),
+                    text_body: Some(TextBody {
+                        body_pr: BodyProps::default(),
+                        lst_style: TextStyleLevels::default(),
+                        paragraphs: vec![TextParagraph {
+                            ppr: ParaProps {
+                                algn: Some(TextAlign::Left),
+                                ..ParaProps::default()
+                            },
+                            runs: vec![TextRun {
+                                text: label,
+                                rpr: RunProps {
+                                    size_hundredths_pt: Some(1400),
+                                    italic: Some(matches!(
+                                        obj,
+                                        crate::ole_objects::EmbeddedOleObject::Equation { .. }
+                                    )),
+                                    latin_font: Some("Cambria Math".to_string()),
+                                    fill: Some(PptxFill::Solid(ColorSpec::srgb(Rgba::rgb(
+                                        0x0F, 0x17, 0x2A,
+                                    )))),
+                                    ..RunProps::default()
+                                },
+                                ..TextRun::default()
+                            }],
+                            end_rpr: RunProps::default(),
+                        }],
+                    }),
+                    style: None,
+                    effects: Default::default(),
+                })));
+            ole_y += 580_000;
+        }
+    }
+
     Ok(PresentationDoc {
         slide_width_emu: slide_w,
         slide_height_emu: slide_h,
@@ -153,6 +279,8 @@ struct PptParseContext<'a> {
     font_names: Vec<String>,
     master_scheme: Vec<Rgba>,
     master_background: Option<SlideBackground>,
+    ole_objects: Vec<crate::ole_objects::EmbeddedOleObject>,
+    limits: &'a SecurityLimits,
 }
 
 struct ParsedSlideContainer {
@@ -338,6 +466,14 @@ fn walk_top_level(data: &[u8], ctx: &mut PptParseContext<'_>, depth: usize) {
                 if hdr.rec_instance == 0 {
                     parse_slide_list_with_text(payload, &mut ctx.slwt_slides);
                 }
+            }
+            RT_EX_OLE_OBJ_STG => {
+                let mut objs = crate::ole_objects::extract_ole_objects_from_ppt_stg(
+                    hdr.rec_instance,
+                    payload,
+                    ctx.limits,
+                );
+                ctx.ole_objects.append(&mut objs);
             }
             RT_SLIDE_CONTAINER => {
                 let slide_scheme =
@@ -2174,5 +2310,74 @@ pub(crate) mod tests {
             }
             other => panic!("expected Shape, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn decrypts_rc4_encrypted_ppt_and_recovers_ole_equation_and_chart() {
+        let (rc4_hdr, cipher) =
+            crate::legacy_crypto::tests::make_standard_rc4_header("pptpass", [0x5A; 16]);
+
+        // Plain slide payload
+        let tb_inner = [
+            make_record(0, 0, RT_TEXT_HEADER_ATOM, &0u32.to_le_bytes()),
+            make_record(0, 0, RT_TEXT_BYTES_ATOM, b"Confidential Deck"),
+        ]
+        .concat();
+        let tb = make_record(0x0F, 0, 0xF00D, &tb_inner);
+        let sp = make_record(0x0F, 0, ESCHER_SP_CONTAINER, &tb);
+        let mut slide_payload = sp;
+
+        // Encrypt slide payload with RC4 block 0
+        let mut rc4 = cipher.cipher_for_block(0);
+        rc4.apply_keystream(&mut slide_payload);
+        let slide_rec = make_record(0x0F, 0, RT_SLIDE_CONTAINER, &slide_payload);
+
+        // Embedded OLE MathType equation storage (encrypted payload too)
+        let eq_cfbf = build_cfbf_v3(&[(
+            "Equation Native",
+            &crate::ole_objects::tests::build_sample_mtef_equation(),
+        )]);
+        let mut eq_pay = eq_cfbf;
+        let mut rc4_eq = cipher.cipher_for_block(0);
+        rc4_eq.apply_keystream(&mut eq_pay);
+        let ole_rec = make_record(0, 0, RT_EX_OLE_OBJ_STG, &eq_pay);
+
+        // CryptSession10Container (0x2F14)
+        let crypt_rec = make_record(0x0F, 0, 0x2F14, &rc4_hdr);
+
+        // Current User stream with encrypted headerToken = 0xF3D1C4DF
+        let mut cu_pay = vec![0u8; 20];
+        cu_pay[0..4].copy_from_slice(&20u32.to_le_bytes());
+        cu_pay[4..8].copy_from_slice(&0xF3D1_C4DFu32.to_le_bytes());
+        let cu_rec = make_record(0, 0, 0x0FF6, &cu_pay);
+
+        let stream = [slide_rec, ole_rec, crypt_rec].concat();
+        let cfbf = build_cfbf_v3(&[("PowerPoint Document", &stream), ("Current User", &cu_rec)]);
+
+        assert!(matches!(
+            parse_ppt_bytes(&cfbf),
+            Err(LegacyError::PasswordRequired)
+        ));
+        assert!(matches!(
+            parse_ppt_bytes_with_password(&cfbf, Some("wrong")),
+            Err(LegacyError::InvalidPassword)
+        ));
+        let pres = parse_ppt_bytes_with_password(&cfbf, Some("pptpass")).expect("decrypt .ppt");
+        assert_eq!(pres.slides.len(), 1);
+        let texts: Vec<String> = pres.slides[0]
+            .elements
+            .iter()
+            .filter_map(|e| match e {
+                SlideElement::Shape(s) => s.text_body.as_ref().map(|tb| {
+                    tb.paragraphs
+                        .iter()
+                        .flat_map(|p| p.runs.iter().map(|r| r.text.as_str()))
+                        .collect::<String>()
+                }),
+                _ => None,
+            })
+            .collect();
+        assert!(texts.iter().any(|t| t.contains("Confidential Deck")));
+        assert!(texts.iter().any(|t| t.contains("E=mc^2")));
     }
 }

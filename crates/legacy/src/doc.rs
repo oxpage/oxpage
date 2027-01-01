@@ -157,7 +157,7 @@ fn parse_doc_bytes_with_options(
     let mut media: HashMap<String, Vec<u8>> = HashMap::new();
     let mut media_counter: usize = 0;
 
-    let main_blocks = build_blocks_from_ww8_styled(
+    let mut main_blocks = build_blocks_from_ww8_styled(
         &all_styled_chars[..main_len],
         &papx_runs,
         data_stream_opt.as_deref(),
@@ -223,6 +223,100 @@ fn parse_doc_bytes_with_options(
                     section_props.footer_rid = Some(rid);
                 }
             }
+        }
+    }
+
+    // Recover embedded OLE MathType equations & legacy OLE charts from ObjectPool/* storages
+    for obj in crate::ole_objects::extract_ole_objects_from_archive(&archive, true) {
+        match obj {
+            crate::ole_objects::EmbeddedOleObject::Equation { expression } => {
+                main_blocks.push(Block::Paragraph(Paragraph {
+                    ppr: ParaProps {
+                        jc: Some(Alignment::Center),
+                        space_before_twips: Some(80),
+                        space_after_twips: Some(80),
+                        ..ParaProps::default()
+                    },
+                    rpr_default: RunProps::default(),
+                    items: vec![ParaItem::Run(Run {
+                        rpr: RunProps {
+                            ascii_font: Some("Cambria Math".to_string()),
+                            hansi_font: Some("Cambria Math".to_string()),
+                            italic: Some(true),
+                            size_half_pt: Some(22),
+                            ..RunProps::default()
+                        },
+                        content: RunContent::Text(expression),
+                    })],
+                    ..Paragraph::default()
+                }));
+            }
+            crate::ole_objects::EmbeddedOleObject::Chart { title, rows } => {
+                if let Some(t) = title {
+                    main_blocks.push(Block::Paragraph(Paragraph {
+                        ppr: ParaProps {
+                            space_before_twips: Some(120),
+                            space_after_twips: Some(60),
+                            ..ParaProps::default()
+                        },
+                        rpr_default: RunProps::default(),
+                        items: vec![ParaItem::Run(Run {
+                            rpr: RunProps {
+                                bold: Some(true),
+                                size_half_pt: Some(22),
+                                ..RunProps::default()
+                            },
+                            content: RunContent::Text(format!("[Chart] {t}")),
+                        })],
+                        ..Paragraph::default()
+                    }));
+                }
+                if !rows.is_empty() {
+                    let ncols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+                    let col_w = (9000 / ncols as i32).max(900);
+                    let tbl_rows = rows
+                        .into_iter()
+                        .enumerate()
+                        .map(|(ri, cells)| TableRow {
+                            cells: cells
+                                .into_iter()
+                                .map(|text| TableCell {
+                                    blocks: vec![Block::Paragraph(Paragraph {
+                                        ppr: ParaProps::default(),
+                                        rpr_default: RunProps::default(),
+                                        items: vec![ParaItem::Run(Run {
+                                            rpr: RunProps {
+                                                bold: Some(ri == 0),
+                                                size_half_pt: Some(18),
+                                                ..RunProps::default()
+                                            },
+                                            content: RunContent::Text(text),
+                                        })],
+                                        ..Paragraph::default()
+                                    })],
+                                    width: TableWidth::Dxa(col_w),
+                                    grid_span: 1,
+                                    vmerge: VMerge::None,
+                                    shading_fill: if ri == 0 {
+                                        Some("F1F5F9".to_string())
+                                    } else {
+                                        None
+                                    },
+                                    ..TableCell::default()
+                                })
+                                .collect(),
+                            is_header: ri == 0,
+                            ..TableRow::default()
+                        })
+                        .collect();
+                    main_blocks.push(Block::Table(Table {
+                        grid_cols_twips: vec![col_w; ncols],
+                        rows: tbl_rows,
+                        ..Table::default()
+                    }));
+                }
+            }
+            crate::ole_objects::EmbeddedOleObject::PreviewImage { .. } => {}
         }
     }
 

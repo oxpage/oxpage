@@ -27,6 +27,10 @@ pub(crate) enum SmartArtFamily {
     VerticalList,
     HorizontalList,
     Cycle,
+    Radial,
+    Venn,
+    Timeline,
+    Funnel,
     Hierarchy,
     Matrix,
     Pyramid,
@@ -87,13 +91,19 @@ fn extract_layout_hint(lo_bytes: Option<&[u8]>) -> String {
 
 fn classify_family(hint_raw: &str, has_multilevel_tree: bool) -> SmartArtFamily {
     let h = hint_raw.to_ascii_lowercase();
-    if h.contains("cycle")
-        || h.contains("radial")
-        || h.contains("gear")
-        || h.contains("venn")
-        || h.contains("orbit")
-        || h.contains("target")
-    {
+    if h.contains("venn") || h.contains("overlap") {
+        return SmartArtFamily::Venn;
+    }
+    if h.contains("radial") || h.contains("hub") || h.contains("spoke") || h.contains("orbit") {
+        return SmartArtFamily::Radial;
+    }
+    if h.contains("timeline") || h.contains("milestone") || h.contains("roadmap") {
+        return SmartArtFamily::Timeline;
+    }
+    if h.contains("funnel") || h.contains("invertedpyramid") {
+        return SmartArtFamily::Funnel;
+    }
+    if h.contains("cycle") || h.contains("gear") || h.contains("target") {
         return SmartArtFamily::Cycle;
     }
     if h.contains("hierarchy") || h.contains("orgchart") || h.contains("org") || h.contains("tree")
@@ -103,7 +113,7 @@ fn classify_family(hint_raw: &str, has_multilevel_tree: bool) -> SmartArtFamily 
     if h.contains("matrix") || h.contains("grid") || h.contains("quad") {
         return SmartArtFamily::Matrix;
     }
-    if h.contains("pyramid") || h.contains("funnel") {
+    if h.contains("pyramid") {
         return SmartArtFamily::Pyramid;
     }
     if h.contains("chevron") {
@@ -115,8 +125,7 @@ fn classify_family(hint_raw: &str, has_multilevel_tree: bool) -> SmartArtFamily 
     if h.contains("list") || h.contains("bullet") || h.contains("box") || h.contains("accent") {
         return SmartArtFamily::VerticalList;
     }
-    if h.contains("process") || h.contains("arrow") || h.contains("timeline") || h.contains("step")
-    {
+    if h.contains("process") || h.contains("arrow") || h.contains("step") {
         return SmartArtFamily::Process;
     }
     if has_multilevel_tree {
@@ -273,6 +282,10 @@ pub(crate) fn synthesize_pptx_smartart(
         SmartArtFamily::VerticalList => layout_vertical_list(&nodes, fw, fh),
         SmartArtFamily::HorizontalList => layout_horizontal_list(&nodes, fw, fh),
         SmartArtFamily::Cycle => layout_cycle(&nodes, fw, fh),
+        SmartArtFamily::Radial => layout_radial(&nodes, fw, fh),
+        SmartArtFamily::Venn => layout_venn(&nodes, fw, fh),
+        SmartArtFamily::Timeline => layout_timeline(&nodes, fw, fh),
+        SmartArtFamily::Funnel => layout_funnel(&nodes, fw, fh),
         SmartArtFamily::Hierarchy => layout_hierarchy(&nodes, &valid_edges, fw, fh),
         SmartArtFamily::Matrix => layout_matrix(&nodes, fw, fh),
         SmartArtFamily::Pyramid => layout_pyramid(&nodes, fw, fh),
@@ -901,4 +914,385 @@ fn layout_pyramid(nodes: &[DiagramNode], fw: i64, fh: i64) -> Vec<SlideElement> 
         ));
     }
     out
+}
+
+/// Hub-and-spoke radial diagram: first node is the central hub ellipse, remaining nodes orbit
+/// around it connected by angled spoke connectors.
+fn layout_radial(nodes: &[DiagramNode], fw: i64, fh: i64) -> Vec<SlideElement> {
+    let cx = (fw as f64) * 0.5;
+    let cy = (fh as f64) * 0.5;
+    let min_dim = (fw.min(fh) as f64).max(400_000.0);
+    let hub_d = (min_dim * 0.30).clamp(320_000.0, 1_400_000.0);
+    let sat_count = nodes.len().saturating_sub(1);
+    let mut out = Vec::new();
+    let mut seq = 1usize;
+
+    let sat_w = (min_dim * 0.30).clamp(360_000.0, 1_450_000.0);
+    let sat_h = (sat_w * 0.48).clamp(220_000.0, 620_000.0);
+    let rx = ((fw as f64) * 0.5 - sat_w * 0.56).max(hub_d * 0.72);
+    let ry = ((fh as f64) * 0.5 - sat_h * 0.58).max(hub_d * 0.65);
+
+    // Draw spoke lines behind hub and satellite nodes
+    let spoke_col = PptxFill::Solid(ColorSpec::srgb(Rgba::rgb(0x94, 0xA3, 0xB8)));
+    let spoke_thk = 22_000.0_f64;
+    for i in 0..sat_count {
+        let ang = -FRAC_PI_2 + TAU * (i as f64) / (sat_count as f64);
+        let sx = cx + rx * ang.cos();
+        let sy = cy + ry * ang.sin();
+        let dx = sx - cx;
+        let dy = sy - cy;
+        let len = (dx * dx + dy * dy).sqrt().max(1.0);
+        let mx = (cx + sx) * 0.5;
+        let my = (cy + sy) * 0.5;
+        let deg = dy.atan2(dx).to_degrees();
+        out.push(make_box_shape(
+            seq,
+            (mx - len * 0.5) as i64,
+            (my - spoke_thk * 0.5) as i64,
+            len as i64,
+            spoke_thk as i64,
+            "rect",
+            spoke_col.clone(),
+            None,
+            "",
+            ColorSpec::scheme("dk1"),
+            1000,
+            false,
+            TextAlign::Center,
+            (deg * 60_000.0) as i64,
+        ));
+        seq += 1;
+    }
+
+    // Central hub ellipse (node 0)
+    if let Some(hub) = nodes.first() {
+        out.push(make_box_shape(
+            seq,
+            (cx - hub_d * 0.5) as i64,
+            (cy - hub_d * 0.5) as i64,
+            hub_d as i64,
+            hub_d as i64,
+            "ellipse",
+            PptxFill::Solid(ColorSpec::scheme(ACCENTS[0])),
+            Some(ColorSpec::scheme("lt1")),
+            &hub.text,
+            ColorSpec::scheme("lt1"),
+            1350,
+            true,
+            TextAlign::Center,
+            0,
+        ));
+        seq += 1;
+    }
+
+    // Orbiting satellite nodes
+    let sat_fs = if sat_count <= 5 { 1150 } else { 1000 };
+    for (i, node) in nodes.iter().skip(1).enumerate() {
+        let ang = -FRAC_PI_2 + TAU * (i as f64) / (sat_count.max(1) as f64);
+        let sx = cx + rx * ang.cos() - sat_w * 0.5;
+        let sy = cy + ry * ang.sin() - sat_h * 0.5;
+        out.push(make_box_shape(
+            seq,
+            sx as i64,
+            sy as i64,
+            sat_w as i64,
+            sat_h as i64,
+            "roundRect",
+            PptxFill::Solid(ColorSpec::scheme(ACCENTS[(i + 1) % ACCENTS.len()])),
+            Some(ColorSpec::scheme("lt1")),
+            &node.text,
+            ColorSpec::scheme("lt1"),
+            sat_fs,
+            true,
+            TextAlign::Center,
+            0,
+        ));
+        seq += 1;
+    }
+    out
+}
+
+/// Overlapping translucent circular Venn diagram (2-circle horizontal, 3-circle triangle, or ring).
+fn layout_venn(nodes: &[DiagramNode], fw: i64, fh: i64) -> Vec<SlideElement> {
+    let n = nodes.len().max(1);
+    let cx = (fw as f64) * 0.5;
+    let cy = (fh as f64) * 0.5;
+    let min_dim = (fw.min(fh) as f64).max(400_000.0);
+    let diam = (min_dim * if n <= 2 { 0.62 } else { 0.54 }).clamp(360_000.0, 2_200_000.0);
+    let spread = diam * if n == 2 { 0.34 } else { 0.28 };
+    let venn_palette: [Rgba; 6] = [
+        Rgba::new(0x25, 0x63, 0xEB, 0xB8),
+        Rgba::new(0x10, 0xB9, 0x81, 0xB8),
+        Rgba::new(0xF5, 0x9E, 0x0B, 0xB8),
+        Rgba::new(0x8B, 0x5C, 0xF6, 0xB8),
+        Rgba::new(0xEF, 0x44, 0x44, 0xB8),
+        Rgba::new(0x06, 0xB6, 0xD4, 0xB8),
+    ];
+
+    let mut out = Vec::new();
+    for (i, node) in nodes.iter().enumerate() {
+        let (ox, oy) = if n == 1 {
+            (0.0, 0.0)
+        } else if n == 2 {
+            (if i == 0 { -spread } else { spread }, 0.0)
+        } else {
+            let ang = -FRAC_PI_2 + TAU * (i as f64) / (n as f64);
+            (spread * ang.cos(), spread * ang.sin())
+        };
+        out.push(make_box_shape(
+            i + 1,
+            (cx + ox - diam * 0.5) as i64,
+            (cy + oy - diam * 0.5) as i64,
+            diam as i64,
+            diam as i64,
+            "ellipse",
+            PptxFill::Solid(ColorSpec::srgb(venn_palette[i % venn_palette.len()])),
+            Some(ColorSpec::scheme("lt1")),
+            &node.text,
+            ColorSpec::scheme("lt1"),
+            if n <= 3 { 1300 } else { 1100 },
+            true,
+            TextAlign::Center,
+            0,
+        ));
+    }
+    out
+}
+
+/// Horizontal roadmap timeline: central spine arrow, circular milestone markers, and alternating
+/// top/bottom callout cards with vertical stem connectors.
+fn layout_timeline(nodes: &[DiagramNode], fw: i64, fh: i64) -> Vec<SlideElement> {
+    let n = nodes.len().max(1);
+    let pad_x = fw / 18;
+    let usable_w = (fw - pad_x * 2).max(200_000);
+    let spine_y = fh / 2;
+    let spine_h = 38_100_i64; // 3 pt
+    let mut out = Vec::new();
+    let mut seq = 1usize;
+
+    // Horizontal spine arrow
+    out.push(make_box_shape(
+        seq,
+        pad_x,
+        spine_y - spine_h / 2,
+        usable_w,
+        spine_h,
+        "rightArrow",
+        PptxFill::Solid(ColorSpec::srgb(Rgba::rgb(0x64, 0x74, 0x8B))),
+        None,
+        "",
+        ColorSpec::scheme("lt1"),
+        1000,
+        false,
+        TextAlign::Center,
+        0,
+    ));
+    seq += 1;
+
+    let step_x = usable_w / (n as i64);
+    let card_w = ((step_x as f64) * 0.86).clamp(240_000.0, (fw as f64) * 0.28) as i64;
+    let card_h = ((fh as f64) * 0.28).clamp(200_000.0, 820_000.0) as i64;
+    let dot_d = 152_400_i64; // 12 pt
+    let stem_w = 19_050_i64; // 1.5 pt
+    let stem_h = ((fh as f64) * 0.12).clamp(80_000.0, 320_000.0) as i64;
+    let font_sz = if n <= 4 { 1200 } else { 1050 };
+
+    for (i, node) in nodes.iter().enumerate() {
+        let mx = pad_x + (i as i64) * step_x + step_x / 2;
+        let above = i % 2 == 0;
+        let accent = ACCENTS[i % ACCENTS.len()];
+
+        // Vertical stem connecting spine to callout card
+        let stem_y = if above { spine_y - stem_h } else { spine_y };
+        out.push(make_box_shape(
+            seq,
+            mx - stem_w / 2,
+            stem_y,
+            stem_w,
+            stem_h,
+            "rect",
+            PptxFill::Solid(ColorSpec::scheme(accent)),
+            None,
+            "",
+            ColorSpec::scheme("lt1"),
+            1000,
+            false,
+            TextAlign::Center,
+            0,
+        ));
+        seq += 1;
+
+        // Milestone circular marker on spine
+        out.push(make_box_shape(
+            seq,
+            mx - dot_d / 2,
+            spine_y - dot_d / 2,
+            dot_d,
+            dot_d,
+            "ellipse",
+            PptxFill::Solid(ColorSpec::scheme(accent)),
+            Some(ColorSpec::scheme("lt1")),
+            "",
+            ColorSpec::scheme("lt1"),
+            1000,
+            false,
+            TextAlign::Center,
+            0,
+        ));
+        seq += 1;
+
+        // Alternating top/bottom card
+        let card_y = if above {
+            (spine_y - stem_h - card_h).max(fh / 24)
+        } else {
+            (spine_y + stem_h).min(fh - card_h - fh / 24)
+        };
+        let card_x = (mx - card_w / 2).clamp(pad_x / 2, fw - card_w - pad_x / 2);
+        out.push(make_box_shape(
+            seq,
+            card_x,
+            card_y,
+            card_w,
+            card_h,
+            "roundRect",
+            PptxFill::Solid(ColorSpec::scheme(accent)),
+            Some(ColorSpec::scheme("lt1")),
+            &node.text,
+            ColorSpec::scheme("lt1"),
+            font_sz,
+            true,
+            TextAlign::Center,
+            0,
+        ));
+        seq += 1;
+    }
+    out
+}
+
+/// Inverted narrowing funnel diagram: wide top entry band tapering cleanly to a focused bottom band.
+fn layout_funnel(nodes: &[DiagramNode], fw: i64, fh: i64) -> Vec<SlideElement> {
+    let n = nodes.len() as i64;
+    let pad_x = fw / 20;
+    let pad_y = fh / 20;
+    let usable_w = (fw - pad_x * 2).max(100_000);
+    let usable_h = (fh - pad_y * 2).max(100_000);
+    let gap_y = (usable_h / (n * 8).max(1)).clamp(35_000, 120_000);
+    let band_h = ((usable_h - gap_y * (n - 1).max(0)) / n).max(90_000);
+    let font_sz = if n <= 4 { 1350 } else { 1100 };
+
+    let mut out = Vec::new();
+    for (i, node) in nodes.iter().enumerate() {
+        let frac = if n <= 1 {
+            0.9
+        } else {
+            0.96 - 0.62 * ((i as f64) / ((n - 1) as f64))
+        };
+        let w = ((usable_w as f64) * frac) as i64;
+        let x = pad_x + (usable_w - w) / 2;
+        let y = pad_y + (i as i64) * (band_h + gap_y);
+        out.push(make_box_shape(
+            i + 1,
+            x,
+            y,
+            w,
+            band_h,
+            "roundRect",
+            PptxFill::Solid(ColorSpec::scheme(ACCENTS[i % ACCENTS.len()])),
+            Some(ColorSpec::scheme("lt1")),
+            &node.text,
+            ColorSpec::scheme("lt1"),
+            font_sz,
+            true,
+            TextAlign::Center,
+            0,
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn sample_data_xml(lo_type: &str, labels: &[&str]) -> Vec<u8> {
+        let mut xml = String::from(
+            r#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst>"#,
+        );
+        xml.push_str(&format!(
+            r#"<dgm:pt modelId="doc" type="doc"><dgm:prSet loTypeId="{lo_type}"/></dgm:pt>"#
+        ));
+        for (i, lbl) in labels.iter().enumerate() {
+            xml.push_str(&format!(
+                r#"<dgm:pt modelId="n{i}" type="node"><dgm:t><a:p><a:r><a:t>{lbl}</a:t></a:r></a:p></dgm:t></dgm:pt>"#
+            ));
+        }
+        xml.push_str("</dgm:ptLst><dgm:cxnLst/></dgm:dataModel>");
+        xml.into_bytes()
+    }
+
+    #[test]
+    fn extended_smartart_radial_venn_timeline_and_funnel_synthesize_distinct_geometry() {
+        let fw = 6_000_000;
+        let fh = 3_600_000;
+
+        // Radial: 1 hub ellipse + 3 satellite cards + 3 spoke connectors = 7 shapes
+        let radial = synthesize_pptx_smartart(
+            &sample_data_xml(
+                "urn:microsoft.com/office/officeart/2005/8/layout/radial1",
+                &["Core", "API", "WASM", "CLI"],
+            ),
+            None,
+            fw,
+            fh,
+        );
+        assert_eq!(radial.len(), 7);
+        assert!(radial.iter().any(|e| matches!(e, SlideElement::Shape(s) if matches!(&s.geometry, Some(GeometrySpec::Preset { name, .. }) if name == "ellipse"))));
+
+        // Venn: 3 overlapping translucent ellipses
+        let venn = synthesize_pptx_smartart(
+            &sample_data_xml(
+                "urn:microsoft.com/office/officeart/2005/8/layout/venn1",
+                &["Speed", "Safety", "Fidelity"],
+            ),
+            None,
+            fw,
+            fh,
+        );
+        assert_eq!(venn.len(), 3);
+        assert!(venn.iter().all(|e| matches!(e, SlideElement::Shape(s) if matches!(&s.geometry, Some(GeometrySpec::Preset { name, .. }) if name == "ellipse"))));
+
+        // Timeline: 1 spine rightArrow + 3 * (stem + milestone dot + card) = 10 shapes
+        let timeline = synthesize_pptx_smartart(
+            &sample_data_xml(
+                "urn:microsoft.com/office/officeart/2005/8/layout/timeline1",
+                &["v0.1", "v0.3", "v0.4"],
+            ),
+            None,
+            fw,
+            fh,
+        );
+        assert_eq!(timeline.len(), 10);
+        assert!(timeline.iter().any(|e| matches!(e, SlideElement::Shape(s) if matches!(&s.geometry, Some(GeometrySpec::Preset { name, .. }) if name == "rightArrow"))));
+
+        // Funnel: 3 narrowing bands (top widest, bottom narrowest)
+        let funnel = synthesize_pptx_smartart(
+            &sample_data_xml(
+                "urn:microsoft.com/office/officeart/2005/8/layout/funnel1",
+                &["Visits", "Trials", "Paid"],
+            ),
+            None,
+            fw,
+            fh,
+        );
+        assert_eq!(funnel.len(), 3);
+        let widths: Vec<i64> = funnel
+            .iter()
+            .filter_map(|e| match e {
+                SlideElement::Shape(s) => Some(s.xfrm.ext_cx),
+                _ => None,
+            })
+            .collect();
+        assert!(widths[0] > widths[1] && widths[1] > widths[2]);
+    }
 }
