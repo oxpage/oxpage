@@ -2443,13 +2443,30 @@ fn parse_drawing_xml(
     let mut in_ln = false;
     let mut in_solid_fill = false;
     let mut cur_leaf_tag = String::new();
+    let mut alt_choice_produced: Vec<bool> = Vec::new();
+    let mut alt_choice_start_len: Vec<usize> = Vec::new();
+    let mut skip_fallback_depth: usize = 0;
     let mut buf = Vec::new();
 
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
+                if skip_fallback_depth > 0 {
+                    skip_fallback_depth += 1;
+                    buf.clear();
+                    continue;
+                }
                 let tag = local_name(e.name().as_ref());
                 match tag.as_str() {
+                    "AlternateContent" => {
+                        alt_choice_produced.push(false);
+                    }
+                    "Choice" if !alt_choice_produced.is_empty() => {
+                        alt_choice_start_len.push(objects.len());
+                    }
+                    "Fallback" if alt_choice_produced.last().copied().unwrap_or(false) => {
+                        skip_fallback_depth = 1;
+                    }
                     "twoCellAnchor" => {
                         cur = Some(AnchorBuilder {
                             kind: 2,
@@ -2544,6 +2561,10 @@ fn parse_drawing_xml(
                 }
             }
             Ok(Event::Empty(e)) => {
+                if skip_fallback_depth > 0 {
+                    buf.clear();
+                    continue;
+                }
                 let tag = local_name(e.name().as_ref());
                 match tag.as_str() {
                     "cNvPr" => {
@@ -2601,6 +2622,10 @@ fn parse_drawing_xml(
                 }
             }
             Ok(Event::Text(e)) => {
+                if skip_fallback_depth > 0 {
+                    buf.clear();
+                    continue;
+                }
                 let txt = e.xml_content().map_or_else(
                     |_| String::from_utf8_lossy(e.as_ref()).into_owned(),
                     |c| c.into_owned(),
@@ -2659,8 +2684,24 @@ fn parse_drawing_xml(
                 }
             }
             Ok(Event::End(e)) => {
+                if skip_fallback_depth > 0 {
+                    skip_fallback_depth -= 1;
+                    buf.clear();
+                    continue;
+                }
                 let tag = local_name(e.name().as_ref());
                 match tag.as_str() {
+                    "Choice" if !alt_choice_start_len.is_empty() => {
+                        if let Some(start_len) = alt_choice_start_len.pop()
+                            && objects.len() > start_len
+                            && let Some(flag) = alt_choice_produced.last_mut()
+                        {
+                            *flag = true;
+                        }
+                    }
+                    "AlternateContent" => {
+                        alt_choice_produced.pop();
+                    }
                     "from" => in_from = false,
                     "to" => in_to = false,
                     "ln" => in_ln = false,

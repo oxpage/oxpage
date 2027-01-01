@@ -3036,4 +3036,96 @@ mod tests {
             "expected >= 14 vector math strokes (arrow, bar, brace, box), got {stroke_count}"
         );
     }
+
+    #[test]
+    fn test_chartex_waterfall_inside_mc_alternate_content_renders_in_pptx() {
+        let pres_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+  <p:sldSz cx="9144000" cy="5143500"/>
+</p:presentation>"#;
+
+        let pres_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+</Relationships>"#;
+
+        let slide_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdChartEx" Type="http://schemas.microsoft.com/office/2014/relationships/chartEx" Target="../charts/chartEx1.xml"/>
+</Relationships>"#;
+
+        let slide_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+       xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+       xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+       xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+       xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex">
+  <p:cSld>
+    <p:spTree>
+      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+      <p:grpSpPr/>
+      <mc:AlternateContent>
+        <mc:Choice Requires="cx1">
+          <p:graphicFrame>
+            <p:nvGraphicFramePr><p:cNvPr id="2" name="Waterfall"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+            <p:xfrm><a:off x="914400" y="914400"/><a:ext cx="6400800" cy="3657600"/></p:xfrm>
+            <a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2014/chartex">
+              <cx:chart r:id="rIdChartEx"/>
+            </a:graphicData></a:graphic>
+          </p:graphicFrame>
+        </mc:Choice>
+        <mc:Fallback>
+          <p:sp><p:nvSpPr><p:cNvPr id="3" name="Fallback"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+            <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr>
+            <p:txBody><a:bodyPr/><a:p><a:r><a:t>FallbackUnsupported</a:t></a:r></a:p></p:txBody>
+          </p:sp>
+        </mc:Fallback>
+      </mc:AlternateContent>
+    </p:spTree>
+  </p:cSld>
+</p:sld>"#;
+
+        let chartex_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex">
+  <cx:chartData><cx:data id="0">
+    <cx:strDim type="cat"><cx:lvl ptCount="3"><cx:pt idx="0">Start</cx:pt><cx:pt idx="1">Delta</cx:pt><cx:pt idx="2">End</cx:pt></cx:lvl></cx:strDim>
+    <cx:numDim type="val"><cx:lvl ptCount="3"><cx:pt idx="0">100</cx:pt><cx:pt idx="1">-35</cx:pt><cx:pt idx="2">65</cx:pt></cx:lvl></cx:numDim>
+  </cx:data></cx:chartData>
+  <cx:chart>
+    <cx:plotArea><cx:plotAreaRegion>
+      <cx:series layoutId="waterfall"><cx:dataId val="0"/><cx:layoutPr><cx:subtotals><cx:idx val="0"/><cx:idx val="2"/></cx:subtotals></cx:layoutPr></cx:series>
+    </cx:plotAreaRegion></cx:plotArea>
+  </cx:chart>
+</cx:chartSpace>"#;
+
+        let bytes = make_zip(&[
+            ("ppt/presentation.xml", pres_xml),
+            ("ppt/_rels/presentation.xml.rels", pres_rels),
+            ("ppt/slides/slide1.xml", slide_xml),
+            ("ppt/slides/_rels/slide1.xml.rels", slide_rels),
+            ("ppt/charts/chartEx1.xml", chartex_xml),
+        ]);
+
+        let doc = parse_pptx_bytes(&bytes).expect("parse chartEx pptx");
+        assert_eq!(doc.slides[0].elements.len(), 1);
+        assert!(matches!(doc.slides[0].elements[0], SlideElement::Chart(_)));
+
+        let mut fonts = FontManager::new_empty();
+        let res = layout_presentation(&doc, &mut fonts);
+        let wf_bars = res.scene.pages[0]
+            .cmds
+            .iter()
+            .filter(|c| matches!(c, oxpage_model::SceneCmd::FillPath { tag: Some(t), .. } if t == "chartex_waterfall_bar"))
+            .count();
+        assert_eq!(wf_bars, 3);
+        let has_fallback = res.scene.pages[0].cmds.iter().any(
+            |c| matches!(c, oxpage_model::SceneCmd::DrawText(t) if t.text.contains("FallbackUnsupported")),
+        );
+        assert!(
+            !has_fallback,
+            "mc:Fallback shape must not render when ChartEx succeeds"
+        );
+    }
 }

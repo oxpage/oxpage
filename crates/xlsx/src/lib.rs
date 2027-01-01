@@ -2115,4 +2115,124 @@ mod tests {
             )
         );
     }
+
+    #[test]
+    fn test_chartex_funnel_inside_mc_alternate_content_skips_fallback() {
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut cursor);
+            let opts = zip::write::SimpleFileOptions::default();
+
+            zip.start_file("xl/workbook.xml", opts).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+          xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="Funnel" sheetId="1" r:id="rId1"/></sheets>
+</workbook>"#,
+            )
+            .unwrap();
+
+            zip.start_file("xl/_rels/workbook.xml.rels", opts).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>"#,
+            )
+            .unwrap();
+
+            zip.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+           xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Stage</t></is></c></row></sheetData>
+  <drawing r:id="rId1"/>
+</worksheet>"#,
+            )
+            .unwrap();
+
+            zip.start_file("xl/worksheets/_rels/sheet1.xml.rels", opts)
+                .unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>
+</Relationships>"#,
+            )
+            .unwrap();
+
+            zip.start_file("xl/drawings/drawing1.xml", opts).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
+          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+          xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+          xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+          xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex">
+  <mc:AlternateContent>
+    <mc:Choice Requires="cx1">
+      <xdr:twoCellAnchor>
+        <xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+        <xdr:to><xdr:col>6</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>15</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
+        <xdr:graphicFrame><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2014/chartex">
+          <cx:chart r:id="rId1"/>
+        </a:graphicData></a:graphic></xdr:graphicFrame>
+      </xdr:twoCellAnchor>
+    </mc:Choice>
+    <mc:Fallback>
+      <xdr:twoCellAnchor>
+        <xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+        <xdr:to><xdr:col>6</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>15</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
+        <xdr:sp><xdr:txBody><a:p><a:r><a:t>Unsupported fallback placeholder</a:t></a:r></a:p></xdr:txBody></xdr:sp>
+      </xdr:twoCellAnchor>
+    </mc:Fallback>
+  </mc:AlternateContent>
+</xdr:wsDr>"#,
+            )
+            .unwrap();
+
+            zip.start_file("xl/drawings/_rels/drawing1.xml.rels", opts)
+                .unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2014/relationships/chartEx" Target="../charts/chartEx1.xml"/>
+</Relationships>"#,
+            )
+            .unwrap();
+
+            zip.start_file("xl/charts/chartEx1.xml", opts).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex">
+  <cx:chartData><cx:data id="0">
+    <cx:strDim type="cat"><cx:lvl ptCount="3"><cx:pt idx="0">Leads</cx:pt><cx:pt idx="1">SQL</cx:pt><cx:pt idx="2">Won</cx:pt></cx:lvl></cx:strDim>
+    <cx:numDim type="val"><cx:lvl ptCount="3"><cx:pt idx="0">500</cx:pt><cx:pt idx="1">210</cx:pt><cx:pt idx="2">80</cx:pt></cx:lvl></cx:numDim>
+  </cx:data></cx:chartData>
+  <cx:chart><cx:plotArea><cx:plotAreaRegion>
+    <cx:series layoutId="funnel"><cx:dataId val="0"/></cx:series>
+  </cx:plotAreaRegion></cx:plotArea></cx:chart>
+</cx:chartSpace>"#,
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+
+        let wb = parse_xlsx_bytes(&cursor.into_inner()).expect("parse xlsx chartEx");
+        assert_eq!(
+            wb.sheets[0].drawings.len(),
+            1,
+            "mc:Fallback placeholder must be skipped when mc:Choice ChartEx succeeds"
+        );
+        let mut fonts = FontManager::new();
+        let res = layout_workbook_print(&wb, &mut fonts);
+        let funnel_bars = res.scene.pages[0]
+            .cmds
+            .iter()
+            .filter(|c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "chartex_funnel_bar"))
+            .count();
+        assert_eq!(funnel_bars, 3);
+    }
 }

@@ -9,6 +9,8 @@
     clippy::print_stderr
 )]
 
+mod chartex;
+
 use oxpage_font::FontManager;
 use oxpage_model::{
     Affine2D, FillStyle, GradientStop, PathOp, Rgba, SceneCmd, SceneText, StrokeStyle,
@@ -45,6 +47,12 @@ pub enum ChartKind {
     Doughnut,
     Scatter,
     Radar,
+    Waterfall,
+    Funnel,
+    Treemap,
+    Sunburst,
+    BoxWhisker,
+    Histogram,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +98,20 @@ pub struct ChartSeries {
     pub explosion_pct: f64,
     #[serde(default)]
     pub point_colors: HashMap<usize, Rgba>,
+    #[serde(default)]
+    pub parent_categories: Vec<String>,
+    #[serde(default)]
+    pub subtotals: Vec<usize>,
+    #[serde(default)]
+    pub show_connector_lines: Option<bool>,
+    #[serde(default)]
+    pub show_mean_markers: Option<bool>,
+    #[serde(default)]
+    pub show_mean_line: Option<bool>,
+    #[serde(default)]
+    pub show_outlier_points: Option<bool>,
+    #[serde(default)]
+    pub quartile_inclusive: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -314,6 +336,9 @@ fn parse_dlbl_pos(val: &str) -> DataLabelPos {
 
 /// Parse OOXML `xl/charts/chart*.xml` or `ppt/charts/chart*.xml` into a format-agnostic `ChartModel`.
 pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
+    if chartex::is_chartex_xml(xml) {
+        return chartex::parse_chartex_xml(xml);
+    }
     let mut reader = Reader::from_reader(xml);
     // Preserve whitespace so adjacent Event::Text + Event::GeneralRef never drop spaces around `&amp;`.
     reader.config_mut().trim_text(false);
@@ -2020,7 +2045,9 @@ pub fn render_chart_to_scene_with_options(
     // Legend items: (label, color, is_line, has_marker, marker_idx)
     let has_legend = model.legend_pos != LegendPos::None && !model.series.is_empty();
     let mut legend_items: Vec<(String, Rgba, bool, bool, usize)> = if has_legend {
-        if matches!(model.primary_kind, ChartKind::Pie | ChartKind::Doughnut) {
+        if let Some(cx_items) = chartex::build_chartex_legend_items(model, theme_acc) {
+            cx_items
+        } else if matches!(model.primary_kind, ChartKind::Pie | ChartKind::Doughnut) {
             model
                 .series
                 .first()
@@ -2121,7 +2148,11 @@ pub fn render_chart_to_scene_with_options(
 
     // Dynamic plot area padding calibrated to PresentationML geometry
     let mut bottom_pad = match model.primary_kind {
-        ChartKind::Pie | ChartKind::Doughnut => 12.0,
+        ChartKind::Pie
+        | ChartKind::Doughnut
+        | ChartKind::Funnel
+        | ChartKind::Treemap
+        | ChartKind::Sunburst => 12.0,
         ChartKind::Radar => {
             if has_legend && model.legend_pos == LegendPos::Bottom {
                 (base_fs * 1.1).max(12.0)
@@ -2136,7 +2167,12 @@ pub fn render_chart_to_scene_with_options(
     }
 
     let mut left_pad = match model.primary_kind {
-        ChartKind::Pie | ChartKind::Doughnut | ChartKind::Radar => 11.0,
+        ChartKind::Pie
+        | ChartKind::Doughnut
+        | ChartKind::Radar
+        | ChartKind::Funnel
+        | ChartKind::Treemap
+        | ChartKind::Sunburst => 11.0,
         ChartKind::Bar | ChartKind::BarStacked | ChartKind::BarPercentStacked => {
             let max_cat_w = model
                 .series
@@ -2181,6 +2217,14 @@ pub fn render_chart_to_scene_with_options(
     };
     let mut right_pad = if has_sec {
         sec_axis_w
+    } else if model.primary_kind == ChartKind::Histogram
+        && model
+            .series
+            .iter()
+            .skip(1)
+            .any(|s| s.secondary_axis && s.plot_kind == Some(ChartKind::Line))
+    {
+        36.0
     } else if matches!(
         model.primary_kind,
         ChartKind::Bar | ChartKind::BarStacked | ChartKind::BarPercentStacked
@@ -2252,6 +2296,33 @@ pub fn render_chart_to_scene_with_options(
     let tick_len = 4.0;
 
     match model.primary_kind {
+        ChartKind::Waterfall
+        | ChartKind::Funnel
+        | ChartKind::Treemap
+        | ChartKind::Sunburst
+        | ChartKind::BoxWhisker
+        | ChartKind::Histogram => {
+            chartex::render_chartex_plot(
+                &mut cmds,
+                &mut label_placer,
+                model,
+                px,
+                py,
+                pw,
+                ph,
+                bx,
+                base_fs,
+                dlbl_fs,
+                grid_gray,
+                grid_w,
+                tick_len,
+                text_black,
+                prim_ax,
+                prim_fmt,
+                theme_acc,
+                fonts,
+            );
+        }
         ChartKind::Pie | ChartKind::Doughnut => {
             if let Some(ser) = model.series.first() {
                 let total: f64 = ser.values.iter().copied().filter(|v| *v > 0.0).sum();
