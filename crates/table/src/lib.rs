@@ -47,11 +47,12 @@ pub struct LaidOutTableRow {
     pub height_pt: f64,
     pub lines: Vec<LayoutLine>,                // y relative to row top = 0
     pub styled_lines: Vec<StyledTableLine>,    // full-color parallel metadata for ScenePage
-    pub graphic_lines: Vec<LayoutGraphicLine>, // relative to row top = 0
-    pub borders: Vec<LaidOutTableBorder>,      // resolved colored/styled/diagonal borders
-    pub cell_fills: Vec<LaidOutCellRect>,      // cell shading rects relative to row top = 0
-    pub images: Vec<LayoutImage>,              // inline images in cells relative to row top = 0
-    pub shapes: Vec<(DocxShape, [f64; 4])>,    // inline shapes in cells relative to row top = 0
+    pub graphic_lines: Vec<LayoutGraphicLine>, // relative to row top = 0 (all rules + borders)
+    pub inline_rules: Vec<LayoutGraphicLine>, // inline paragraph/OMML rules (fraction bars, radical vinculums)
+    pub borders: Vec<LaidOutTableBorder>,     // resolved colored/styled/diagonal borders
+    pub cell_fills: Vec<LaidOutCellRect>,     // cell shading rects relative to row top = 0
+    pub images: Vec<LayoutImage>,             // inline images in cells relative to row top = 0
+    pub shapes: Vec<(DocxShape, [f64; 4])>,   // inline shapes in cells relative to row top = 0
     pub footnote_refs: Vec<i32>,
     pub endnote_refs: Vec<i32>,
 }
@@ -587,6 +588,7 @@ pub fn layout_table_with_options(
         let mut row_lines: Vec<LayoutLine> = Vec::new();
         let mut row_styled: Vec<StyledTableLine> = Vec::new();
         let mut row_glines: Vec<LayoutGraphicLine> = Vec::new();
+        let mut row_inline_rules: Vec<LayoutGraphicLine> = Vec::new();
         let mut row_borders: Vec<LaidOutTableBorder> = Vec::new();
         let mut row_fills: Vec<LaidOutCellRect> = Vec::new();
         let mut row_images: Vec<LayoutImage> = Vec::new();
@@ -641,6 +643,7 @@ pub fn layout_table_with_options(
             }
             row_lines.extend(cb.lines);
             row_styled.extend(cb.styled_lines);
+            row_inline_rules.extend(cb.graphic_lines.iter().cloned());
             row_glines.extend(cb.graphic_lines);
             row_borders.extend(cb.borders);
             row_fills.extend(cb.cell_fills);
@@ -846,6 +849,7 @@ pub fn layout_table_with_options(
             lines: row_lines,
             styled_lines: row_styled,
             graphic_lines: row_glines,
+            inline_rules: row_inline_rules,
             borders: row_borders,
             cell_fills: row_fills,
             images: row_images,
@@ -933,7 +937,11 @@ fn solve_column_widths(
                 _ => grid_sum.min(avail_width_pt),
             };
             let scale = desired / grid_sum;
-            return grid_pts.into_iter().map(|w| w * scale).collect();
+            let mut widths: Vec<f64> = grid_pts.into_iter().map(|w| w * scale).collect();
+            if !tbl.fixed_layout {
+                autofit_unbreakable_words(doc, tbl, section, &mut widths, fonts);
+            }
+            return widths;
         }
     }
 
@@ -1018,6 +1026,108 @@ fn solve_column_widths(
             .zip(max_w.iter())
             .map(|(&mn, &mx)| mn + avail_extra * ((mx - mn).max(0.0) / denom))
             .collect()
+    }
+}
+
+/// For non-fixed (`tblLayout != fixed`) tables with explicit `tblGrid`, gently borrow spare width
+/// from spacious columns so single unbreakable ASCII words (e.g. `Medium`, `High`) stay on one line.
+fn autofit_unbreakable_words(
+    doc: &Document,
+    tbl: &Table,
+    section: &SectionProps,
+    widths: &mut [f64],
+    fonts: &mut FontManager,
+) {
+    let ncols = widths.len();
+    if ncols < 2 {
+        return;
+    }
+    let pad = twips_to_pt(tbl.cell_mar_left + tbl.cell_mar_right) + 1.0;
+    let mut min_word_w = vec![0.0_f64; ncols];
+    let mut max_line_w = vec![0.0_f64; ncols];
+
+    for row in &tbl.rows {
+        let mut c_idx = 0usize;
+        for cell in &row.cells {
+            let span = cell.grid_span.max(1);
+            if span == 1 && c_idx < ncols {
+                for blk in &cell.blocks {
+                    if let Block::Paragraph(p) = blk {
+                        let lp = layout_paragraph_with_options(
+                            doc,
+                            p,
+                            section,
+                            0.0,
+                            10000.0,
+                            None,
+                            &[],
+                            0.0,
+                            fonts,
+                            LayoutOptions::default(),
+                        );
+                        for line in &lp.lines {
+                            let lw = (line.x_end_pt - line.x_start_pt).max(0.0);
+                            max_line_w[c_idx] = max_line_w[c_idx].max(lw + pad);
+                            // Measure contiguous ASCII non-space words
+                            let mut cur_w = 0.0_f64;
+                            for ch in &line.chars {
+                                let is_ascii_word = ch
+                                    .text
+                                    .chars()
+                                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+                                if is_ascii_word && !ch.text.is_empty() {
+                                    cur_w += ch.adv_pt;
+                                    min_word_w[c_idx] = min_word_w[c_idx].max(cur_w + pad);
+                                } else {
+                                    cur_w = 0.0;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            c_idx += span;
+        }
+    }
+
+    let mut deficits = vec![0.0_f64; ncols];
+    let mut total_deficit = 0.0_f64;
+    for c in 0..ncols {
+        // Only borrow modest word-fit deficits (<= 45% of column width) so long URLs don't distort tables
+        let desired = min_word_w[c].min(widths[c] * 1.45);
+        if desired > widths[c] + 0.1 {
+            let d = desired - widths[c];
+            deficits[c] = d;
+            total_deficit += d;
+        }
+    }
+    if total_deficit <= 0.1 {
+        return;
+    }
+
+    let mut slacks = vec![0.0_f64; ncols];
+    let mut total_slack = 0.0_f64;
+    for c in 0..ncols {
+        if deficits[c] <= 0.0 {
+            let floor_w = max_line_w[c].max(pad + 6.0);
+            let s = (widths[c] - floor_w).max(0.0);
+            slacks[c] = s;
+            total_slack += s;
+        }
+    }
+    if total_slack <= 0.1 {
+        return;
+    }
+
+    let ratio = (total_deficit / total_slack).min(1.0);
+    let actual_borrowed = total_slack * ratio;
+    let grant_ratio = (actual_borrowed / total_deficit).min(1.0);
+    for c in 0..ncols {
+        if deficits[c] > 0.0 {
+            widths[c] += deficits[c] * grant_ratio;
+        } else if slacks[c] > 0.0 {
+            widths[c] -= slacks[c] * ratio;
+        }
     }
 }
 
@@ -1397,6 +1507,102 @@ mod tests {
             "vMerge height should be distributed across spanned rows: r0={} r1={}",
             laid_vm.rows[0].height_pt,
             laid_vm.rows[1].height_pt
+        );
+    }
+
+    #[test]
+    fn preserves_omml_inline_rules_and_autofit_prevents_midword_breaks() {
+        let mut fonts = FontManager::new_empty();
+        let doc = Document::default();
+        let sec = SectionProps::default();
+
+        // 1. OMML fraction inside table cell must populate row.inline_rules
+        let eq_tbl = Table {
+            grid_cols_twips: vec![4000, 1000],
+            rows: vec![TableRow {
+                cells: vec![
+                    TableCell {
+                        grid_span: 1,
+                        blocks: vec![Block::Paragraph(Paragraph {
+                            items: vec![ParaItem::Math(OmmlNode::Frac {
+                                num: Box::new(OmmlNode::Run("a".to_string())),
+                                den: Box::new(OmmlNode::Run("b".to_string())),
+                            })],
+                            ..Paragraph::default()
+                        })],
+                        ..TableCell::default()
+                    },
+                    TableCell {
+                        grid_span: 1,
+                        blocks: vec![Block::Paragraph(Paragraph {
+                            items: vec![ParaItem::Run(Run {
+                                rpr: RunProps::default(),
+                                content: RunContent::Text("(2.1)".to_string()),
+                            })],
+                            ..Paragraph::default()
+                        })],
+                        ..TableCell::default()
+                    },
+                ],
+                ..TableRow::default()
+            }],
+            ..Table::default()
+        };
+        let laid_eq = layout_table(&doc, &eq_tbl, &sec, 72.0, 400.0, &mut fonts);
+        assert!(
+            !laid_eq.rows[0].inline_rules.is_empty(),
+            "OMML fraction bar inside table cell must be preserved in inline_rules"
+        );
+
+        // 2. Non-fixed table with tight column for "Medium" / "High" borrows slack so words don't wrap mid-word
+        let hdr_tbl = Table {
+            fixed_layout: false,
+            cell_mar_left: 108,
+            cell_mar_right: 108,
+            grid_cols_twips: vec![1200, 700, 560], // col 0 empty slack, col 1="Medium", col 2="High"
+            rows: vec![TableRow {
+                cells: vec![
+                    TableCell {
+                        grid_span: 1,
+                        blocks: vec![Block::Paragraph(Paragraph::default())],
+                        ..TableCell::default()
+                    },
+                    TableCell {
+                        grid_span: 1,
+                        blocks: vec![Block::Paragraph(Paragraph {
+                            items: vec![ParaItem::Run(Run {
+                                rpr: RunProps::default(),
+                                content: RunContent::Text("Medium".to_string()),
+                            })],
+                            ..Paragraph::default()
+                        })],
+                        ..TableCell::default()
+                    },
+                    TableCell {
+                        grid_span: 1,
+                        blocks: vec![Block::Paragraph(Paragraph {
+                            items: vec![ParaItem::Run(Run {
+                                rpr: RunProps::default(),
+                                content: RunContent::Text("High".to_string()),
+                            })],
+                            ..Paragraph::default()
+                        })],
+                        ..TableCell::default()
+                    },
+                ],
+                ..TableRow::default()
+            }],
+            ..Table::default()
+        };
+        let laid_hdr = layout_table(&doc, &hdr_tbl, &sec, 72.0, 300.0, &mut fonts);
+        let texts: Vec<&str> = laid_hdr.rows[0]
+            .lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect();
+        assert!(
+            texts.contains(&"Medium") && texts.contains(&"High"),
+            "AutoFit should keep Medium and High unbroken on 1 line, got: {texts:?}"
         );
     }
 }

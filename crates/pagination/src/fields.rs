@@ -43,6 +43,10 @@ pub(crate) struct FieldEvalContext {
     pub style_labels_by_page: Vec<HashMap<String, String>>,
     /// Running sequence counters keyed by lowercase sequence identifier.
     pub seq_counters: HashMap<String, i32>,
+    /// Heading encounter epochs per 0-based level (0..9) for `SEQ <id> \s <level>` resets.
+    pub heading_epochs: [u32; 9],
+    /// Last heading epoch observed per `(seq_id, reset_level)` pair.
+    pub seq_reset_epochs: HashMap<(String, u8), u32>,
     pub core_props: CoreProperties,
     /// Optional resolved page numbers for body `PAGE` fields keyed by occurrence index.
     pub body_page_field_pages: HashMap<usize, usize>,
@@ -50,6 +54,16 @@ pub(crate) struct FieldEvalContext {
 }
 
 impl FieldEvalContext {
+    pub(crate) fn on_heading(&mut self, level_1based: u8) {
+        if (1..=9).contains(&level_1based) {
+            let idx = (level_1based - 1) as usize;
+            self.heading_epochs[idx] = self.heading_epochs[idx].saturating_add(1);
+            for slot in &mut self.heading_epochs[(idx + 1)..] {
+                *slot = slot.saturating_add(1);
+            }
+        }
+    }
+
     pub(crate) fn display_label_for_physical_page(&self, physical_page_1based: usize) -> String {
         let idx = physical_page_1based.saturating_sub(1);
         if let Some(lbl) = self.page_display_labels.get(idx)
@@ -342,8 +356,8 @@ fn first_positional_arg(tokens: &[String]) -> Option<&str> {
         if tokens[i].starts_with('\\') {
             // Switch possibly taking a value
             if matches!(
-                tokens[i].as_str(),
-                "\\@" | "\\#" | "\\o" | "\\r" | "\\*" | "\\d" | "\\t"
+                tokens[i].to_ascii_lowercase().as_str(),
+                "\\@" | "\\#" | "\\o" | "\\r" | "\\*" | "\\d" | "\\t" | "\\s"
             ) {
                 i += 2;
             } else {
@@ -586,6 +600,17 @@ pub(crate) fn evaluate_scalar_field(
             let seq_id = first_positional_arg(&tokens)
                 .unwrap_or("default")
                 .to_ascii_lowercase();
+            if let Some(s_str) = find_switch_value(&tokens, "\\s")
+                && let Ok(lvl) = s_str.parse::<u8>()
+                && (1..=9).contains(&lvl)
+            {
+                let cur_epoch = ctx.heading_epochs[(lvl - 1) as usize];
+                let key = (seq_id.clone(), lvl);
+                if ctx.seq_reset_epochs.get(&key).copied() != Some(cur_epoch) {
+                    ctx.seq_reset_epochs.insert(key, cur_epoch);
+                    ctx.seq_counters.insert(seq_id.clone(), 0);
+                }
+            }
             if let Some(reset_str) = find_switch_value(&tokens, "\\r")
                 && let Ok(val) = reset_str.parse::<i32>()
             {
@@ -718,6 +743,7 @@ fn build_toc_paragraphs(
 /// Resolve all fields in a slice of `Block`s (`TOC` expands into multiple paragraphs; scalar fields
 /// become `RunContent::Text`). Returns `(resolved_blocks, page_field_counts_per_block)`.
 pub(crate) fn resolve_blocks_fields(
+    doc: &Document,
     blocks: &[Block],
     col_width_pt: f64,
     ctx: &mut FieldEvalContext,
@@ -729,6 +755,9 @@ pub(crate) fn resolve_blocks_fields(
     for blk in blocks {
         match blk {
             Block::Paragraph(p) => {
+                if !is_header_or_footer && let Some(hlvl) = extract_heading_level(doc, p) {
+                    ctx.on_heading(hlvl);
+                }
                 // Check if paragraph contains a TOC field -> expand into multiple TOC lines
                 let toc_match = p.items.iter().find_map(|item| {
                     if let ParaItem::Run(r) = item
@@ -768,6 +797,7 @@ pub(crate) fn resolve_blocks_fields(
                             }
                             RunContent::Shape(sh) if !sh.textbox_blocks.is_empty() => {
                                 sh.textbox_blocks = resolve_blocks_fields(
+                                    doc,
                                     &sh.textbox_blocks,
                                     sh.width_pt.max(20.0),
                                     ctx,
@@ -788,6 +818,7 @@ pub(crate) fn resolve_blocks_fields(
                 for row in &mut t_copy.rows {
                     for cell in &mut row.cells {
                         cell.blocks = resolve_blocks_fields(
+                            doc,
                             &cell.blocks,
                             col_width_pt,
                             ctx,

@@ -937,13 +937,24 @@ pub fn layout_paragraph_with_options(
                 let next_ch = atoms[line_end].ch;
                 if KINSOKU_NO_START.contains(&next_ch) {
                     let mut handled = false;
+                    // Count how many consecutive NO_START punctuation chars follow at line_end
+                    // (e.g. `”。`, `”，`, `）。`) so push-in/hang never strands a lone `。` on the next line!
+                    let mut push_end = line_end;
+                    while push_end < atoms.len() && KINSOKU_NO_START.contains(&atoms[push_end].ch) {
+                        push_end += 1;
+                    }
+                    let consec_no_start = push_end - line_end;
+
                     // Q7: Push-in 50% compression on trailing full-width CJK punctuation when active
-                    if punct_compress_active && COMPRESSIBLE_CLOSING_PUNCT.contains(&next_ch) {
-                        let base_w: f64 =
-                            atoms[start..=line_end].iter().map(|a| a.advance_pt).sum();
-                        let mut overflow = base_w - avail_w;
+                    if punct_compress_active
+                        && atoms[line_end..push_end]
+                            .iter()
+                            .all(|a| COMPRESSIBLE_CLOSING_PUNCT.contains(&a.ch))
+                    {
+                        let base_w: f64 = atoms[start..push_end].iter().map(|a| a.advance_pt).sum();
+                        let mut overflow = base_w - line_avail_w;
                         let mut compress_indices = Vec::new();
-                        let mut idx = line_end;
+                        let mut idx = push_end - 1;
                         loop {
                             if COMPRESSIBLE_CLOSING_PUNCT.contains(&atoms[idx].ch) {
                                 compress_indices.push(idx);
@@ -963,7 +974,7 @@ pub fn layout_paragraph_with_options(
                             for ci in compress_indices {
                                 atoms[ci].advance_pt *= 0.5;
                             }
-                            line_end += 1;
+                            line_end = push_end;
                             next_start = line_end;
                             handled = true;
                         }
@@ -971,9 +982,10 @@ pub fn layout_paragraph_with_options(
                     if !handled {
                         if overflow_punct
                             && jc == Alignment::Both
+                            && consec_no_start == 1
                             && OVERFLOW_HANG_PUNCT.contains(&next_ch)
                         {
-                            // Hang 1 punctuation char past right margin
+                            // Hang 1 punctuation char past right margin only when it does NOT strand another NO_START char
                             line_end += 1;
                             next_start = line_end;
                         } else {
@@ -1842,5 +1854,37 @@ mod tests {
             "page number must stay flush-right at end of line: {}",
             laid.lines[0].text
         );
+    }
+
+    #[test]
+    fn kinsoku_never_strands_lone_period_after_closing_quote_under_both_justify() {
+        let mut fonts = FontManager::new_empty();
+        let doc = Document::default();
+        let sec = SectionProps::default();
+        // 10 chars * 12pt = 120pt -> `”` and `。` are chars 11 & 12 (consecutive NO_START)
+        let para = Paragraph {
+            ppr: ParaProps {
+                kinsoku: Some(true),
+                overflow_punct: Some(true),
+                jc: Some(Alignment::Both),
+                ..ParaProps::default()
+            },
+            items: vec![ParaItem::Run(Run {
+                rpr: RunProps {
+                    size_half_pt: Some(24),
+                    ..RunProps::default()
+                },
+                content: RunContent::Text("一二三四五六七八九行”。".to_string()),
+            })],
+            ..Paragraph::default()
+        };
+        let laid = layout_paragraph(&doc, &para, &sec, 90.0, 120.0, None, &[], 72.0, &mut fonts);
+        for line in &laid.lines {
+            assert!(
+                !line.text.starts_with('。') && !line.text.starts_with('”'),
+                "NO_START punctuation must never start a line: {:?}",
+                laid.lines.iter().map(|l| &l.text).collect::<Vec<_>>()
+            );
+        }
     }
 }

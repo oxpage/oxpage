@@ -516,6 +516,8 @@ fn paginate_core(
     tracker.record_pass1 = false;
     tracker.ctx.num_pages = pass1_doc.page_count.max(1);
     tracker.ctx.seq_counters.clear();
+    tracker.ctx.heading_epochs = [0; 9];
+    tracker.ctx.seq_reset_epochs.clear();
     tracker.ctx.body_page_field_cursor = 0;
 
     run_single_pass(doc, fonts, options, build_scene, Some(&mut tracker))
@@ -909,7 +911,8 @@ fn run_single_pass(
         let resolved_blocks: Vec<Block>;
         let pf_counts: Vec<usize>;
         let blocks_ref: &[Block] = if let Some(tr) = tracker.as_deref_mut() {
-            let (rb, pfc) = resolve_blocks_fields(&sec.blocks, col_w, &mut tr.ctx, false, fonts);
+            let (rb, pfc) =
+                resolve_blocks_fields(doc, &sec.blocks, col_w, &mut tr.ctx, false, fonts);
             resolved_blocks = rb;
             pf_counts = pfc;
             &resolved_blocks
@@ -1454,6 +1457,21 @@ fn emit_table_row(page: &mut PageBuilder, row: &LaidOutTableRow, fonts: &mut Fon
         for b in &row.borders {
             emit_table_border_scene(b, y0, &mut page.scene_mid);
         }
+        for r in &row.inline_rules {
+            page.scene_mid.push(SceneCmd::StrokePath {
+                ops: vec![
+                    PathOp::MoveTo(r.x0, r.y0 + y0),
+                    PathOp::LineTo(r.x1, r.y1 + y0),
+                ],
+                stroke: StrokeStyle {
+                    color: Rgba::BLACK,
+                    width_pt: r.linewidth.max(0.4),
+                    dash: Vec::new(),
+                    round_cap: false,
+                },
+                tag: Some("math-rule".to_string()),
+            });
+        }
         for sl in &row.styled_lines {
             let mut lc = sl.line.clone();
             lc.y_top_pt += y0;
@@ -1576,6 +1594,27 @@ fn emit_split_table_row(
                 y1: y0 + slice_h,
                 linewidth: 0.5,
             });
+        }
+
+        if page.build_scene {
+            let dy = y0 - slice_start_y;
+            for r in &row.inline_rules {
+                if r.y0 >= slice_start_y - 0.01 && r.y0 < slice_end_y - 0.01 {
+                    page.scene_mid.push(SceneCmd::StrokePath {
+                        ops: vec![
+                            PathOp::MoveTo(r.x0, r.y0 + dy),
+                            PathOp::LineTo(r.x1, r.y1 + dy),
+                        ],
+                        stroke: StrokeStyle {
+                            color: Rgba::BLACK,
+                            width_pt: r.linewidth.max(0.4),
+                            dash: Vec::new(),
+                            round_cap: false,
+                        },
+                        tag: Some("math-rule".to_string()),
+                    });
+                }
+            }
         }
 
         for sl in &row.styled_lines {
@@ -2103,7 +2142,7 @@ fn layout_header_for_rid(
     let cw = (twips_to_pt(sec.width_twips - sec.margin_left - sec.margin_right)).max(1.0);
     let resolved;
     let blocks = if let Some(c) = ctx {
-        resolved = resolve_blocks_fields(raw_blocks, cw, c, true, fonts).0;
+        resolved = resolve_blocks_fields(doc, raw_blocks, cw, c, true, fonts).0;
         &resolved
     } else {
         raw_blocks
@@ -2204,7 +2243,7 @@ fn layout_footer_for_rid(
     let cw = (twips_to_pt(sec.width_twips - sec.margin_left - sec.margin_right)).max(1.0);
     let resolved;
     let blocks = if let Some(c) = ctx {
-        resolved = resolve_blocks_fields(raw_blocks, cw, c, true, fonts).0;
+        resolved = resolve_blocks_fields(doc, raw_blocks, cw, c, true, fonts).0;
         &resolved
     } else {
         raw_blocks
@@ -3580,6 +3619,118 @@ mod tests {
             l1.x_start_pt < 100.0,
             "outdented line must not wrap right by col_width, got {}",
             l1.x_start_pt
+        );
+    }
+
+    #[test]
+    fn emits_omml_math_rules_in_table_scene_and_resets_seq_on_heading_s_switch() {
+        let mut fonts = FontManager::new_empty();
+        let mut doc = Document::default();
+        doc.styles.styles.insert(
+            "Heading1".to_string(),
+            StyleDef {
+                id: "Heading1".to_string(),
+                name: Some("heading 1".to_string()),
+                kind: StyleKind::Paragraph,
+                ppr: ParaProps {
+                    outline_lvl: Some(0),
+                    ..ParaProps::default()
+                },
+                ..StyleDef::default()
+            },
+        );
+        let h1 = |title: &str| {
+            Block::Paragraph(Paragraph {
+                ppr: ParaProps {
+                    style_id: Some("Heading1".to_string()),
+                    ..ParaProps::default()
+                },
+                items: vec![ParaItem::Run(Run {
+                    rpr: RunProps::default(),
+                    content: RunContent::Text(title.to_string()),
+                })],
+                ..Paragraph::default()
+            })
+        };
+        let fig_seq = || {
+            Block::Paragraph(Paragraph {
+                items: vec![
+                    ParaItem::Run(Run {
+                        rpr: RunProps::default(),
+                        content: RunContent::Text("FIG=".to_string()),
+                    }),
+                    ParaItem::Run(Run {
+                        rpr: RunProps::default(),
+                        content: RunContent::Field {
+                            instruction: r#"SEQ 图 \* ARABIC \S 1"#.to_string(),
+                            cached_text: "99".to_string(),
+                        },
+                    }),
+                ],
+                ..Paragraph::default()
+            })
+        };
+        let eq_tbl = Block::Table(Table {
+            grid_cols_twips: vec![4000, 1000],
+            rows: vec![TableRow {
+                cells: vec![
+                    TableCell {
+                        grid_span: 1,
+                        blocks: vec![Block::Paragraph(Paragraph {
+                            items: vec![ParaItem::Math(OmmlNode::Frac {
+                                num: Box::new(OmmlNode::Run("x".to_string())),
+                                den: Box::new(OmmlNode::Run("2".to_string())),
+                            })],
+                            ..Paragraph::default()
+                        })],
+                        ..TableCell::default()
+                    },
+                    TableCell {
+                        grid_span: 1,
+                        blocks: vec![Block::Paragraph(text_para("(1.1)"))],
+                        ..TableCell::default()
+                    },
+                ],
+                ..TableRow::default()
+            }],
+            ..Table::default()
+        });
+        doc.sections.push(Section {
+            props: SectionProps::default(),
+            blocks: vec![
+                h1("Ch1"),
+                fig_seq(),
+                fig_seq(),
+                h1("Ch2"),
+                fig_seq(),
+                eq_tbl,
+            ],
+        });
+
+        let (layout, scene) =
+            paginate_core(&doc, &mut fonts, DocxPaginationOptions::default(), true);
+        let texts: Vec<&str> = layout.pages[0]
+            .lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect();
+        // Ch1 -> FIG=1, FIG=2; Ch2 -> resets to FIG=1!
+        let figs: Vec<&str> = texts
+            .iter()
+            .copied()
+            .filter(|t| t.starts_with("FIG="))
+            .collect();
+        assert_eq!(figs, vec!["FIG=1", "FIG=2", "FIG=1"]);
+
+        let scene = scene.expect("scene");
+        let math_rules = scene.pages[0]
+            .cmds
+            .iter()
+            .filter(|c| matches!(c, SceneCmd::StrokePath { tag: Some(t), .. } if t == "math-rule"))
+            .count();
+        assert!(
+            math_rules >= 1,
+            "OMML fraction bar inside table cell must emit math-rule StrokePath in ScenePage"
         );
     }
 }
