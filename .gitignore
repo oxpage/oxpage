@@ -6,6 +6,7 @@ node_modules/
 *.pdf
 !assets/*.png
 !assets/*.svg
+!crates/testing/golden/*.png
 .DS_Store
 .idea/
 .vscode/

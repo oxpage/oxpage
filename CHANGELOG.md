@@ -5,6 +5,11 @@ All notable changes to `oxpage` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2027-01-01
+
+### Fixed
+- **CI Golden PNG Baselines (`oxpage-testing`)**: Un-ignored `crates/testing/golden/*.png` in `.gitignore` and committed all 7 deterministic SSIM visual regression baselines so `cargo test --workspace` passes out-of-the-box in headless CI.
+
 ## [0.2.1] - 2027-01-01
 
 ### Added
