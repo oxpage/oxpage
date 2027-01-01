@@ -11,7 +11,7 @@ interface WindowWithLocalFonts extends Window {
 }
 
 const OFFICE_FAMILY_KEYWORDS = [
-  // Chinese Office / Windows / macOS
+  // Chinese Office / Windows / macOS / Gov / WPS
   "microsoft yahei",
   "微软雅黑",
   "simsun",
@@ -22,18 +22,43 @@ const OFFICE_FAMILY_KEYWORDS = [
   "黑体",
   "kaiti",
   "stkaiti",
+  "simkai",
   "楷体",
   "fangsong",
   "stfangsong",
+  "simfang",
   "仿宋",
   "dengxian",
   "等线",
   "stsong",
   "stheiti",
+  "stxihei",
+  "stzhongsong",
   "pingfang",
+  "苹方",
   "songti",
   "heiti",
   "华文",
+  "lisu",
+  "隶书",
+  "youyuan",
+  "幼圆",
+  "方正",
+  "fzxbs",
+  "fzss",
+  "fzht",
+  "fzkt",
+  "fzfs",
+  "source han",
+  "思源",
+  "noto sans sc",
+  "noto serif sc",
+  "noto sans cjk",
+  "noto serif cjk",
+  "wenquanyi",
+  "文泉驿",
+  "wqy",
+  "harmonyos",
   // Japanese Office / Windows / macOS
   "ms gothic",
   "ms pgothic",
@@ -50,18 +75,28 @@ const OFFICE_FAMILY_KEYWORDS = [
   "yu mincho",
   "游明朝",
   "hiragino",
-  // Western & Math Office core families
+  // Western, Linux & Math Office core families
   "calibri",
   "cambria",
+  "carlito",
+  "caladea",
   "arial",
+  "helvetica",
   "times new roman",
   "courier new",
   "consolas",
   "segoe ui",
+  "tahoma",
+  "verdana",
+  "georgia",
+  "trebuchet",
+  "liberation sans",
+  "liberation serif",
+  "liberation mono",
+  "dejavu sans",
+  "dejavu serif",
   "symbol",
   "wingdings",
-  "noto sans cjk",
-  "noto serif cjk",
 ];
 
 const MAX_SINGLE_FONT_BYTES = 36 * 1024 * 1024;
@@ -106,17 +141,39 @@ export async function isLocalFontAccessGranted(): Promise<boolean> {
   }
 }
 
+function isStandardStyle(styleRaw: string): boolean {
+  const style = styleRaw.trim().toLowerCase();
+  if (!style) return true;
+  return [
+    "regular",
+    "normal",
+    "bold",
+    "italic",
+    "bold italic",
+    "oblique",
+    "medium",
+    "roman",
+    "book",
+    "semibold",
+    "demibold",
+    "w3",
+    "w4",
+    "w6",
+    "常规",
+    "标准",
+    "正常",
+    "粗体",
+    "加粗",
+    "斜体",
+    "中等",
+    "中黑",
+  ].some((ok) => style === ok || style.includes(ok));
+}
+
 function isPriorityOfficeFont(fd: LocalFontData): boolean {
   const fam = fd.family.trim().toLowerCase();
   const full = fd.fullName.trim().toLowerCase();
-  const style = fd.style.trim().toLowerCase();
-  // Keep Regular / Bold / Italic weights; skip rare Light/Condensed/Black variants to save RAM
-  if (
-    style &&
-    !["regular", "normal", "bold", "italic", "bold italic", "oblique", "medium", "roman", "w3", "w6"].some(
-      (ok) => style === ok || style.includes(ok),
-    )
-  ) {
+  if (!isStandardStyle(fd.style)) {
     return false;
   }
   return OFFICE_FAMILY_KEYWORDS.some((kw) => fam.includes(kw) || full.includes(kw));
@@ -149,7 +206,26 @@ export async function syncLocalOfficeFonts(
     return { loadedBlobs: 0, matchedFamilies: 0, familySample: [], denied: true };
   }
 
-  const matched = allFonts.filter(isPriorityOfficeFont);
+  // Chromium resolves to [] instead of rejecting when Local Font permission is denied/dismissed.
+  if (allFonts.length === 0) {
+    try {
+      if (typeof navigator !== "undefined" && "permissions" in navigator) {
+        const status = await navigator.permissions.query({ name: "local-fonts" as PermissionName });
+        if (status.state === "denied") {
+          return { loadedBlobs: 0, matchedFamilies: 0, familySample: [], denied: true };
+        }
+      }
+    } catch {
+      // ignore unsupported permission query
+    }
+    return { loadedBlobs: 0, matchedFamilies: 0, familySample: [], denied: false };
+  }
+
+  let matched = allFonts.filter(isPriorityOfficeFont);
+  if (matched.length === 0) {
+    // Fallback for minimal Linux / custom desktop font setups: take up to 12 standard faces
+    matched = allFonts.filter((fd) => isStandardStyle(fd.style)).slice(0, 12);
+  }
   const uniqueFamilies = Array.from(new Set(matched.map((f) => f.family.trim()).filter(Boolean)));
   const matchedFamilies = uniqueFamilies.length;
   const familySample = uniqueFamilies.slice(0, 8);

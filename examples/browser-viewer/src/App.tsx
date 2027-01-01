@@ -99,6 +99,7 @@ export function App() {
   const [syncedFontSummary, setSyncedFontSummary] = useState<{ count: number; families: string[] } | null>(null);
   const [fontBannerDismissed, setFontBannerDismissed] = useState<boolean>(false);
   const [showFontGuideModal, setShowFontGuideModal] = useState<boolean>(false);
+  const [fontGuideHandled, setFontGuideHandled] = useState<boolean>(false);
   const [coachmarkDismissed, setCoachmarkDismissed] = useState<boolean>(false);
   const canSyncSystemFonts = supportsLocalFontAccess();
   const manualFontTriggerRef = useRef<(() => void) | null>(null);
@@ -596,7 +597,9 @@ export function App() {
     await openBytes(file.name, new Uint8Array(await file.arrayBuffer()), "");
     if (systemFontState !== "synced" && !customFontsUploaded) {
       void ensureExtendedCjkFontsLoaded();
-      setShowFontGuideModal(true);
+      if (!fontGuideHandled) {
+        setShowFontGuideModal(true);
+      }
     }
   };
   openLocalFileRef.current = handleOpenLocalFile;
@@ -609,6 +612,7 @@ export function App() {
     }
     setFontFaceCount(total);
     setCustomFontsUploaded(true);
+    setFontGuideHandled(true);
     setShowFontGuideModal(false);
     const prev = lastOpenedRef.current;
     if (prev && total > 0) {
@@ -631,6 +635,8 @@ export function App() {
       const res = await syncLocalOfficeFonts((bytes) => engine.loadFont(bytes));
       const total = engine.fontFaceCount;
       setFontFaceCount(total);
+      setFontGuideHandled(true);
+      setShowFontGuideModal(false);
       if (res.denied) {
         setSystemFontState("denied");
         return;
@@ -641,13 +647,13 @@ export function App() {
       }
       setSystemFontState("synced");
       setSyncedFontSummary({ count: res.matchedFamilies, families: res.familySample });
-      setShowFontGuideModal(false);
       const prev = lastOpenedRef.current;
       if (prev) {
         await openBytes(prev.filename, prev.bytes, prev.sampleId, currentPage);
       }
     } catch {
       setSystemFontState("idle");
+      setShowFontGuideModal(false);
     }
   };
 
@@ -848,7 +854,10 @@ export function App() {
           systemFontState={systemFontState}
           onSyncSystemFonts={() => void handleSyncSystemFonts()}
           onManualUpload={() => manualFontTriggerRef.current?.()}
-          onClose={() => setShowFontGuideModal(false)}
+          onClose={() => {
+            setFontGuideHandled(true);
+            setShowFontGuideModal(false);
+          }}
         />
       </div>
     </TooltipProvider>
