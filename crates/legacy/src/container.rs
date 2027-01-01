@@ -6,7 +6,9 @@ use crate::cfbf::CfbfArchive;
 use crate::csv_loader::{CsvOptions, parse_csv_bytes, parse_csv_bytes_with_options};
 use crate::decrypt::{decrypt_ooxml, is_encrypted_ooxml};
 use crate::doc::parse_doc_bytes_with_password;
+use crate::odf::{OdfKind, detect_odf_kind, parse_odp_bytes, parse_ods_bytes, parse_odt_bytes};
 use crate::ppt::parse_ppt_bytes_with_password;
+use crate::rtf::{is_rtf_bytes, parse_rtf_bytes};
 use crate::xls::parse_xls_bytes_with_password;
 use std::path::Path;
 
@@ -69,6 +71,10 @@ pub fn load_document(
         Some("ppt") => Ok(UnifiedDocument::Pptx(parse_ppt_bytes_with_password(
             bytes, password,
         )?)),
+        Some("rtf") => Ok(UnifiedDocument::Docx(parse_rtf_bytes(bytes)?)),
+        Some("odt") => Ok(UnifiedDocument::Docx(parse_odt_bytes(bytes)?)),
+        Some("ods") => Ok(UnifiedDocument::Xlsx(parse_ods_bytes(bytes)?)),
+        Some("odp") => Ok(UnifiedDocument::Pptx(parse_odp_bytes(bytes)?)),
         Some("wps") => {
             if is_zip_container(bytes) {
                 Ok(UnifiedDocument::Docx(oxpage_docx::parse_docx_bytes(bytes)?))
@@ -132,7 +138,17 @@ fn dispatch_by_magic(
     bytes: &[u8],
     password: Option<&str>,
 ) -> Result<UnifiedDocument, LegacyError> {
+    if is_rtf_bytes(bytes) {
+        return Ok(UnifiedDocument::Docx(parse_rtf_bytes(bytes)?));
+    }
     if is_zip_container(bytes) {
+        if let Some(odf) = detect_odf_kind(bytes) {
+            return match odf {
+                OdfKind::Odt => Ok(UnifiedDocument::Docx(parse_odt_bytes(bytes)?)),
+                OdfKind::Ods => Ok(UnifiedDocument::Xlsx(parse_ods_bytes(bytes)?)),
+                OdfKind::Odp => Ok(UnifiedDocument::Pptx(parse_odp_bytes(bytes)?)),
+            };
+        }
         return sniff_zip_ooxml(bytes);
     }
     if CfbfArchive::is_cfbf(bytes) {

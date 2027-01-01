@@ -185,6 +185,7 @@ Measured on Linux x86_64 with `bash scripts/bench.sh` (`target/release/oxpage`, 
 | **Encrypted** | OOXML + `.doc`/`.xls`/`.ppt` | ✅ Production | Pure-Rust MS-OFFCRYPTO Standard & Agile AES (OOXML) + Standard MD5 RC4 & CryptoAPI SHA-1 RC4 (`.doc`/`.xls`/`.ppt`) decryption (`from_bytes_with_password`) |
 | **WPS** | `.wps`, `.et`, `.dps` | ✅ Supported | Auto magic-byte routing: modern WPS OOXML runs on the full production engine; legacy OLE2 falls back to pure-Rust binary decoders |
 | **Legacy Office** | `.doc`, `.xls`, `.ppt` | ✅ Supported | Pure-Rust CFBF/OLE2 decoders: WW8 (fonts, PAPX/TAPX, SEPX, headers/footers, PICF images, **OLE MathType & charts**), BIFF8 (palette, formats, formulas, panes, Escher images), PPT97–2003 (master bg, color schemes, 30+ shapes, bullets, pictures, **OLE equations/charts**) |
+| **RTF & ODF** | `.rtf`, `.odt`, `.ods`, `.odp` | ✅ Supported | Pure-Rust RTF 1.5–1.9 (styles, GBK/Unicode, tables, `\pict` images) and OpenDocument 1.2/1.3 Writer/Calc/Impress frontends sharing the unified `ScenePage` pipeline |
 
 ### Output Backends & Boundaries
 

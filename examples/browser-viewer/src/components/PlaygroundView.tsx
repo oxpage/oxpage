@@ -1,6 +1,7 @@
-import { useEffect, useRef, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
   ArrowUpRight,
+  Box,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -11,6 +12,7 @@ import {
   ImageDown,
   Info,
   Loader2,
+  Lock,
   Maximize2,
   Minimize2,
   Minus,
@@ -81,6 +83,10 @@ export interface PlaygroundViewProps {
   isFullscreen: boolean;
   onToggleFullscreen: (el: HTMLElement | null) => void;
   onSelectFormat: (kind: SampleKind) => void;
+  onOpen3dShowcase: () => void;
+  passwordPrompt: { filename: string; invalidAttempt: boolean } | null;
+  onSubmitPassword: (password: string) => void;
+  onCancelPassword: () => void;
   onOpenLocalFile: (file: File) => void;
   onLoadFonts: (files: FileList) => void;
   onExportPng: () => void;
@@ -128,6 +134,10 @@ export function PlaygroundView({
   isFullscreen,
   onToggleFullscreen,
   onSelectFormat,
+  onOpen3dShowcase,
+  passwordPrompt,
+  onSubmitPassword,
+  onCancelPassword,
   onOpenLocalFile,
   onLoadFonts,
   onExportPng,
@@ -141,6 +151,11 @@ export function PlaygroundView({
   const frameRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fontInputRef = useRef<HTMLInputElement>(null);
+  const [pwdInput, setPwdInput] = useState("");
+
+  useEffect(() => {
+    if (!passwordPrompt) setPwdInput("");
+  }, [passwordPrompt]);
 
   useEffect(() => {
     onRegisterFontPicker(() => fontInputRef.current?.click());
@@ -213,7 +228,7 @@ export function PlaygroundView({
                 ref={fileInputRef}
                 type="file"
                 className="hidden"
-                accept=".docx,.pptx,.xlsx,.xlsm,.csv,.tsv,.doc,.xls,.ppt,.wps,.et,.dps"
+                accept=".docx,.pptx,.xlsx,.xlsm,.csv,.tsv,.doc,.xls,.ppt,.wps,.et,.dps,.rtf,.odt,.ods,.odp"
                 onChange={handleFileChange}
               />
 
@@ -238,7 +253,7 @@ export function PlaygroundView({
               <Separator orientation="vertical" className="hidden h-3.5 sm:block" />
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-semibold text-slate-500">{c.fmtPreview}:</span>
-                {[".wps", ".et", ".dps", ".doc", ".xls", ".ppt"].map((ext) => (
+                {[".wps", ".et", ".dps", ".doc", ".xls", ".ppt", ".rtf", ".odt", ".ods", ".odp"].map((ext) => (
                   <Badge key={ext} variant="outline" className="px-2 py-0 font-mono text-[11px]">
                     {ext}
                   </Badge>
@@ -312,17 +327,28 @@ export function PlaygroundView({
               </button>
             </div>
 
-            {/* Format Switcher Pills */}
-            <Tabs value={currentKind} onValueChange={(val) => onSelectFormat(val as SampleKind)}>
-              <TabsList className="h-8">
-                {(["pptx", "xlsx", "docx", "csv"] as SampleKind[]).map((kind) => (
-                  <TabsTrigger key={kind} value={kind} className="h-6.5 px-2.5 uppercase">
-                    <span className={cn("inline-block size-1.5 rounded-full", DOT_COLORS[kind])} />
-                    <span>{kind}</span>
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
+            {/* Format Switcher Pills + 3D Showcase Quick Entry */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Tabs value={currentKind} onValueChange={(val) => onSelectFormat(val as SampleKind)}>
+                <TabsList className="h-8">
+                  {(["pptx", "xlsx", "docx", "csv"] as SampleKind[]).map((kind) => (
+                    <TabsTrigger key={kind} value={kind} className="h-6.5 px-2.5 uppercase">
+                      <span className={cn("inline-block size-1.5 rounded-full", DOT_COLORS[kind])} />
+                      <span>{kind}</span>
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
+              <Button
+                variant={activeSampleId === "oxpage-modern-showcase" ? "secondary" : "outline"}
+                size="sm"
+                onClick={onOpen3dShowcase}
+                className="h-8 gap-1.5 px-2.5 text-xs font-semibold"
+              >
+                <Box className="size-3.5 text-primary" />
+                <span>{lang === "zh" ? "3D 图表" : "3D Charts"}</span>
+              </Button>
+            </div>
 
             {/* Right Tools */}
             <div className="flex flex-wrap items-center gap-1.5 py-1.5">
@@ -613,7 +639,51 @@ export function PlaygroundView({
               )}
 
               <div className="relative flex min-h-[210px] min-w-0 flex-1 flex-col items-center overflow-auto px-3 pt-3 pb-3 md:min-h-0 md:px-7 md:pt-7 md:pb-24">
-                {loadingMessage || errorMessage ? (
+                {passwordPrompt ? (
+                  <div className="m-auto w-full max-w-[420px] rounded-2xl border border-border bg-white p-6 shadow-xl shadow-slate-900/10">
+                    <div className="mb-3 flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                      <Lock className="size-5" />
+                    </div>
+                    <h3 className="text-base font-bold text-foreground">
+                      {lang === "zh" ? "文档受打开密码保护" : "Password-Protected Document"}
+                    </h3>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                      {lang === "zh"
+                        ? `文件「${passwordPrompt.filename}」将在浏览器 WebAssembly 沙箱内 100% 本地离线解密，原始文件与密码均不会上传任何服务器。`
+                        : `"${passwordPrompt.filename}" will be decrypted 100% locally inside your browser's WebAssembly sandbox — zero bytes leave your device.`}
+                    </p>
+                    <form
+                      className="mt-4 space-y-3"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!pwdInput.trim()) return;
+                        onSubmitPassword(pwdInput);
+                      }}
+                    >
+                      <input
+                        type="password"
+                        autoFocus
+                        value={pwdInput}
+                        onChange={(e) => setPwdInput(e.target.value)}
+                        placeholder={lang === "zh" ? "请输入文档打开密码" : "Enter document password"}
+                        className="h-9.5 w-full rounded-lg border border-border bg-white px-3 text-sm text-foreground outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
+                      />
+                      {passwordPrompt.invalidAttempt && (
+                        <p className="text-xs font-medium text-red-600" role="alert">
+                          {lang === "zh" ? "密码错误，请重新输入。" : "Invalid password. Please try again."}
+                        </p>
+                      )}
+                      <div className="flex items-center justify-end gap-2">
+                        <Button type="button" variant="outline" size="sm" onClick={onCancelPassword}>
+                          {lang === "zh" ? "取消" : "Cancel"}
+                        </Button>
+                        <Button type="submit" variant="default" size="sm" disabled={!pwdInput.trim()}>
+                          {lang === "zh" ? "本地解密预览" : "Decrypt Locally"}
+                        </Button>
+                      </div>
+                    </form>
+                  </div>
+                ) : loadingMessage || errorMessage ? (
                   <div
                     className={cn(
                       "m-auto rounded-xl border bg-white/95 px-6 py-4 text-[13.5px] shadow-xs",

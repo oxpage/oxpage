@@ -5,6 +5,14 @@ All notable changes to `oxpage` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2027-01-01
+
+### Added
+- **Pure-Rust RTF Frontend (`oxpage-legacy`)**: Decodes Rich Text Format (`.rtf`) `\fonttbl`, `\colortbl`, character/paragraph styles, Unicode `\uN` + codepage `\'hh` (Windows-1252 / GBK / Big5 / Shift-JIS / UTF-8), tables (`\trowd`/`\cellx`/`\cell`/`\row`), page setup, and embedded `\pict` (`\pngblip`/`\jpegblip`) directly into `oxpage_model::Document`.
+- **Pure-Rust OpenDocument (`.odt`, `.ods`, `.odp`) Frontends (`oxpage-legacy`)**: Decodes ODF 1.2/1.3 `content.xml` + `styles.xml` + `Pictures/*` for Writer (`.odt` paragraphs, headings, lists, tables, inline images), Calc (`.ods` multi-sheet cells, repeated rows/cols, merged ranges, typed values), and Impress (`.odp` positioned slides, text frames, pictures) with automatic magic-byte & `mimetype` routing.
+- **Selectable SVG Text & Transparent Overlay (`oxpage-render`)**: Enabled crisp native text selection (`user-select:text`) without obstructing `<path>`/`<image>` hits in `render_scene_svg_with_media`, and added `render_scene_text_layer_svg` to emit a 1:1 aligned transparent `<svg class="oxpage-text-layer">` for PNG/Canvas viewers.
+- **Offline Password Unlock & 3D Showcase Entry (`oxpage.cc`)**: Added 100% client-side encrypted document password unlock modal for local `.docx`/`.xlsx`/`.pptx`/`.doc`/`.xls`/`.ppt` uploads, `.rtf`/`.odt`/`.ods`/`.odp` picker support, and a one-click `3D Charts` switcher in the Playground toolbar.
+
 ## [0.4.0] - 2027-01-01
 
 ### Added

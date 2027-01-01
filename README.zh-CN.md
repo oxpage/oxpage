@@ -183,6 +183,7 @@ pnpm --dir examples/browser-viewer dev
 | **加密文档** | OOXML + `.doc`/`.xls`/`.ppt` | ✅ 生产可用 | 纯 Rust MS-OFFCRYPTO Standard / Agile AES（OOXML）与 Standard MD5 RC4 / CryptoAPI SHA-1 RC4（`.doc`/`.xls`/`.ppt`）加密文档解密（`from_bytes_with_password`） |
 | **WPS 格式** | `.wps`, `.et`, `.dps` | ✅ 兼容支持 | 按魔数自动路由：新版 WPS OOXML 直走生产内核；旧版 OLE2 走纯 Rust 二进制解码器 |
 | **旧版 Office** | `.doc`, `.xls`, `.ppt` | ✅ 兼容支持 | 纯 Rust CFBF/OLE2 解码器：WW8（字体表、PAPX/TAPX、SEPX 页边距、页眉页脚、PICF 图片、**内嵌 OLE MathType/图表**）、BIFF8（调色板、数字格式、公式、冻结窗格、Escher 图片）、PPT97–2003（母版背景、配色方案、30+ 图形、项目符号、图片与 **OLE 公式/图表**） |
+| **RTF 与 ODF** | `.rtf`, `.odt`, `.ods`, `.odp` | ✅ 兼容支持 | 纯 Rust RTF 富文本（样式/GBK/Unicode/表格/`\pict` 插图）与 OpenDocument 1.2/1.3 文档/表格/演示前端，直连统一排版渲染管线 |
 
 ### 输出后端与能力边界
 

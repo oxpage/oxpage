@@ -899,7 +899,7 @@ pub fn render_scene_svg(page: &ScenePage) -> String {
 }
 
 /// Render a `ScenePage` to SVG vector markup, expanding any embedded EMF/WMF metafiles in `media`
-/// into native vector SVG paths and text.
+/// into native vector SVG paths and text, with native browser text selection enabled.
 pub fn render_scene_svg_with_media(page: &ScenePage, media: &HashMap<String, Vec<u8>>) -> String {
     let mut svg = String::with_capacity(8192);
     let _ = writeln!(
@@ -907,6 +907,7 @@ pub fn render_scene_svg_with_media(page: &ScenePage, media: &HashMap<String, Vec
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{:.2}pt" height="{:.2}pt" viewBox="0 0 {:.2} {:.2}">"#,
         page.width_pt, page.height_pt, page.width_pt, page.height_pt
     );
+    svg.push_str("  <style>path,image{pointer-events:none;user-select:none;-webkit-user-select:none;}text{user-select:text;-webkit-user-select:text;cursor:text;}</style>\n");
     let mut st = SvgEmitState {
         clip_id: 0,
         filter_id: 0,
@@ -923,6 +924,63 @@ pub fn render_scene_svg_with_media(page: &ScenePage, media: &HashMap<String, Vec
         svg.push_str("  </g>\n");
     }
     svg.push_str("</svg>\n");
+    svg
+}
+
+/// Render a lightweight transparent selectable text-overlay SVG (`class="oxpage-text-layer"`)
+/// aligned 1:1 with `page`'s coordinate space (`viewBox="0 0 width_pt height_pt"`).
+///
+/// Designed for overlaying on top of PNG rasterized pages or `<canvas>` viewers so users can
+/// highlight, search, and copy exact text without duplicating visible vector glyphs.
+pub fn render_scene_text_layer_svg(page: &ScenePage) -> String {
+    let mut svg = String::with_capacity(2048);
+    let _ = writeln!(
+        svg,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" class="oxpage-text-layer" width="{:.2}pt" height="{:.2}pt" viewBox="0 0 {:.2} {:.2}">"#,
+        page.width_pt, page.height_pt, page.width_pt, page.height_pt
+    );
+    svg.push_str("  <style>text{fill:transparent;fill-opacity:0;user-select:text;-webkit-user-select:text;cursor:text;}</style>\n");
+    svg.push_str("  <g class=\"oxpage-text-layer\">\n");
+    for cmd in &page.cmds {
+        if let SceneCmd::DrawText(t) = cmd {
+            if t.text.is_empty() {
+                continue;
+            }
+            let esc = t
+                .text
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            let font_family = svg_font_family_stack(&t.font);
+            let tf_attr = if t.transform == Affine2D::identity() {
+                String::new()
+            } else {
+                format!(
+                    r#" transform="matrix({:.4} {:.4} {:.4} {:.4} {:.2} {:.2})""#,
+                    t.transform.a,
+                    t.transform.b,
+                    t.transform.c,
+                    t.transform.d,
+                    t.transform.tx,
+                    t.transform.ty
+                )
+            };
+            let text_len_attr = if should_emit_svg_text_length(&t.text, t.size_pt, t.width_pt) {
+                format!(
+                    r#" textLength="{:.2}" lengthAdjust="spacingAndGlyphs""#,
+                    t.width_pt
+                )
+            } else {
+                String::new()
+            };
+            let _ = writeln!(
+                svg,
+                r#"    <text x="{:.2}" y="{:.2}" xml:space="preserve" font-family="{font_family}" font-size="{:.2}" fill="transparent" fill-opacity="0"{text_len_attr}{tf_attr}>{esc}</text>"#,
+                t.x_pt, t.y_baseline_pt, t.size_pt
+            );
+        }
+    }
+    svg.push_str("  </g>\n</svg>\n");
     svg
 }
 

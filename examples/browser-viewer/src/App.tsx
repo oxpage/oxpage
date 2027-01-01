@@ -84,6 +84,13 @@ export function App() {
   thumbnailsRef.current = thumbnails;
   const [loadingMessage, setLoadingMessage] = useState<string | null>(() => UI_COPY[lang].initLoading);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [passwordPrompt, setPasswordPrompt] = useState<{
+    filename: string;
+    bytes: Uint8Array;
+    sampleId: string;
+    initialPage: number;
+    invalidAttempt: boolean;
+  } | null>(null);
   const [timing, setTiming] = useState<{ openMs: string | null; renderMs: string } | null>(null);
   const [fontFaceCount, setFontFaceCount] = useState<number>(0);
   const [systemFontState, setSystemFontState] = useState<"idle" | "syncing" | "synced" | "denied" | "empty">("idle");
@@ -140,7 +147,7 @@ export function App() {
   );
 
   const openBytes = useCallback(
-    async (filename: string, bytes: Uint8Array, sampleId = "", initialPage = 0) => {
+    async (filename: string, bytes: Uint8Array, sampleId = "", initialPage = 0, password?: string) => {
       const engine = engineRef.current;
       if (!engine) return;
       setLoadingMessage(UI_COPY[lang].parsing(filename));
@@ -152,9 +159,10 @@ export function App() {
           await prevDoc.dispose();
         }
         const t0 = performance.now();
-        const doc = await engine.open(filename, bytes);
+        const doc = await engine.open(filename, bytes, password);
         const openMs = (performance.now() - t0).toFixed(1);
         docRef.current = doc;
+        setPasswordPrompt(null);
 
         const targetPage = Math.min(Math.max(0, initialPage), Math.max(0, doc.pageCount - 1));
         lastOpenedRef.current = {
@@ -208,7 +216,21 @@ export function App() {
         }
       } catch (err) {
         setLoadingMessage(null);
-        setErrorMessage(UI_COPY[lang].parseFailed(filename, err instanceof Error ? err.message : String(err)));
+        const msg = err instanceof Error ? err.message : String(err);
+        const lower = msg.toLowerCase();
+        if (lower.includes("password required") || lower.includes("invalid password")) {
+          setPasswordPrompt({
+            filename,
+            bytes,
+            sampleId,
+            initialPage,
+            invalidAttempt: Boolean(password) || lower.includes("invalid password"),
+          });
+          setErrorMessage(null);
+        } else {
+          setPasswordPrompt(null);
+          setErrorMessage(UI_COPY[lang].parseFailed(filename, msg));
+        }
       }
     },
     [lang, renderPageFromDoc],
@@ -218,7 +240,7 @@ export function App() {
   openBytesRef.current = openBytes;
 
   const loadCatalogSample = useCallback(
-    async (sampleId: string) => {
+    async (sampleId: string, pageOverride?: number) => {
       const entry = SHOWCASE_CATALOG.find((item) => item.id === sampleId) ?? SHOWCASE_CATALOG[0];
       const prefetched =
         initialSampleBytesRef.current && sampleId === getPrimarySampleIdForKind("pptx", lang)
@@ -227,7 +249,7 @@ export function App() {
       if (prefetched) initialSampleBytesRef.current = null;
       const bytes = (prefetched ? await prefetched : null) ?? (await fetchCachedBytes(assetUrl(`samples/${entry.file}`)));
       if (!bytes) return;
-      await openBytes(entry.file, bytes, entry.id, entry.initialPage);
+      await openBytes(entry.file, bytes, entry.id, pageOverride ?? entry.initialPage);
     },
     [lang, openBytes],
   );
@@ -709,6 +731,19 @@ export function App() {
               isFullscreen={isFullscreen}
               onToggleFullscreen={handleToggleFullscreen}
               onSelectFormat={(kind: SampleKind) => void loadCatalogSample(getPrimarySampleIdForKind(kind, lang))}
+              onOpen3dShowcase={() => void loadCatalogSample("oxpage-modern-showcase", 2)}
+              passwordPrompt={passwordPrompt ? { filename: passwordPrompt.filename, invalidAttempt: passwordPrompt.invalidAttempt } : null}
+              onSubmitPassword={(pwd) => {
+                if (!passwordPrompt) return;
+                void openBytes(
+                  passwordPrompt.filename,
+                  passwordPrompt.bytes,
+                  passwordPrompt.sampleId,
+                  passwordPrompt.initialPage,
+                  pwd,
+                );
+              }}
+              onCancelPassword={() => setPasswordPrompt(null)}
               onOpenLocalFile={(f) => void handleOpenLocalFile(f)}
               onLoadFonts={(fs) => void handleLoadFonts(fs)}
               onExportPng={() => void handleExportPng()}

@@ -16,7 +16,8 @@ pub use effects::gaussian_blur_pixmap;
 pub use emf_wmf::{decode_metafile_to_scene, extract_emf_bitmap_png, is_emf, is_wmf};
 pub use pdf_export::{layout_page_to_scene, render_layout_pages_pdf, render_scene_pages_pdf};
 pub use scene_render::{
-    render_scene_png, render_scene_svg, render_scene_svg_with_media, svg_to_pixmap,
+    render_scene_png, render_scene_svg, render_scene_svg_with_media, render_scene_text_layer_svg,
+    svg_to_pixmap,
 };
 
 use oxpage_font::FontManager;
@@ -1554,5 +1555,35 @@ mod tests {
         let pdf = render_scene_pages_pdf(&[page], &media, &mut fonts).expect("pdf ok");
         assert!(pdf.starts_with(b"%PDF-1.7"));
         assert!(String::from_utf8_lossy(&pdf).contains("/XObject"));
+    }
+
+    #[test]
+    fn render_scene_svg_enables_selection_and_text_layer_overlay_is_transparent() {
+        let page = ScenePage {
+            page_index: 0,
+            name: "TextLayer".to_string(),
+            width_pt: 400.0,
+            height_pt: 200.0,
+            cmds: vec![SceneCmd::DrawText(SceneText {
+                text: "Copyable Vector Text".to_string(),
+                font: "DejaVu Sans".to_string(),
+                size_pt: 12.0,
+                color: Rgba::rgb(15, 23, 42),
+                bold: false,
+                italic: false,
+                x_pt: 24.0,
+                y_baseline_pt: 48.0,
+                width_pt: 140.0,
+                transform: Affine2D::identity(),
+            })],
+        };
+        let svg = render_scene_svg(&page);
+        assert!(svg.contains("user-select:text"));
+        assert_eq!(svg.matches("Copyable Vector Text").count(), 1);
+
+        let overlay = render_scene_text_layer_svg(&page);
+        assert!(overlay.contains(r#"class="oxpage-text-layer""#));
+        assert!(overlay.contains(r#"fill="transparent""#));
+        assert!(overlay.contains("Copyable Vector Text"));
     }
 }
