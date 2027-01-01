@@ -615,6 +615,11 @@ fn parse_numbering(xml: &str) -> NumberingDefinitions {
                         l.lvl_text = attr_str(e, b"val").unwrap_or_default();
                     }
                 }
+                b"isLgl" => {
+                    if let Some(ref mut l) = cur_lvl {
+                        l.is_lgl = attr_bool_val(e);
+                    }
+                }
                 b"ind" => {
                     if let Some(ref mut l) = cur_lvl {
                         l.indent_left_twips = attr_i32(e, b"left");
@@ -1048,10 +1053,18 @@ fn apply_ppr_leaf(e: &BytesStart<'_>, pp: &mut ParaProps, in_num_pr: bool) {
                 Some("clear") => TabKind::Clear,
                 _ => TabKind::Left,
             };
+            let leader = match attr_str(e, b"leader").as_deref() {
+                Some("dot") => TabLeader::Dot,
+                Some("hyphen") => TabLeader::Hyphen,
+                Some("underscore") | Some("heavy") => TabLeader::Underscore,
+                Some("middleDot") => TabLeader::MiddleDot,
+                _ => TabLeader::None,
+            };
             if let Some(pos) = attr_i32(e, b"pos") {
                 pp.tabs.push(TabStop {
                     kind,
                     pos_twips: pos,
+                    leader,
                 });
             }
         }

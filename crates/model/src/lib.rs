@@ -146,6 +146,8 @@ pub struct NumLevel {
     pub start: i32,
     pub num_fmt: String,
     pub lvl_text: String,
+    #[serde(default)]
+    pub is_lgl: bool,
     pub indent_left_twips: Option<i32>,
     pub indent_hanging_twips: Option<i32>,
 }
@@ -338,12 +340,25 @@ impl ParaProps {
         ov!(space_before_lines);
         ov!(space_after_lines);
         ov!(contextual_spacing);
-        ov!(indent_left_twips);
         ov!(indent_right_twips);
-        ov!(indent_first_line_twips);
-        ov!(indent_hanging_twips);
-        ov!(indent_first_line_chars);
-        ov!(indent_left_chars);
+        if other.indent_left_chars.is_some() {
+            self.indent_left_chars = other.indent_left_chars;
+            if other.indent_left_twips.is_some() {
+                self.indent_left_twips = other.indent_left_twips;
+            }
+        } else if other.indent_left_twips.is_some() {
+            self.indent_left_twips = other.indent_left_twips;
+            self.indent_left_chars = None;
+        }
+        if other.indent_first_line_chars.is_some() {
+            self.indent_first_line_chars = other.indent_first_line_chars;
+            self.indent_first_line_twips = other.indent_first_line_twips;
+            self.indent_hanging_twips = other.indent_hanging_twips;
+        } else if other.indent_first_line_twips.is_some() || other.indent_hanging_twips.is_some() {
+            self.indent_first_line_chars = None;
+            self.indent_first_line_twips = other.indent_first_line_twips;
+            self.indent_hanging_twips = other.indent_hanging_twips;
+        }
         ov!(kinsoku);
         ov!(overflow_punct);
         ov!(auto_space_de);
@@ -358,8 +373,13 @@ impl ParaProps {
         ov!(outline_lvl);
         ov!(shading_fill);
         self.borders.merge_from(&other.borders);
-        if !other.tabs.is_empty() {
-            self.tabs = other.tabs.clone();
+        // OOXML §17.3.1.38: paragraph tab stops merge additively by position; `clear` removes an inherited stop.
+        for t in &other.tabs {
+            self.tabs
+                .retain(|existing| existing.pos_twips != t.pos_twips);
+            if t.kind != TabKind::Clear {
+                self.tabs.push(t.clone());
+            }
         }
     }
 }
@@ -386,6 +406,18 @@ pub enum LineSpacingRule {
 pub struct TabStop {
     pub kind: TabKind,
     pub pos_twips: i32,
+    #[serde(default)]
+    pub leader: TabLeader,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TabLeader {
+    #[default]
+    None,
+    Dot,
+    Hyphen,
+    Underscore,
+    MiddleDot,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -37,8 +37,10 @@ pub(crate) struct FieldEvalContext {
     pub num_pages: usize,
     pub headings: Vec<HeadingEntry>,
     pub bookmarks: HashMap<String, BookmarkTarget>,
-    /// Per 0-based page index: normalized style key -> latest paragraph text on that page.
+    /// Per 0-based page index: normalized style key -> first paragraph text on that page.
     pub style_texts_by_page: Vec<HashMap<String, String>>,
+    /// Per 0-based page index: normalized style key -> first paragraph list label (`STYLEREF \n`) on that page.
+    pub style_labels_by_page: Vec<HashMap<String, String>>,
     /// Running sequence counters keyed by lowercase sequence identifier.
     pub seq_counters: HashMap<String, i32>,
     pub core_props: CoreProperties,
@@ -75,6 +77,28 @@ impl FieldEvalContext {
                 && !txt.is_empty()
             {
                 return Some(txt.clone());
+            }
+        }
+        None
+    }
+
+    pub(crate) fn lookup_styleref_label(
+        &self,
+        target_style: &str,
+        page_num_1based: usize,
+    ) -> Option<String> {
+        let key = normalize_style_key(target_style);
+        if key.is_empty() || self.style_labels_by_page.is_empty() {
+            return None;
+        }
+        let max_idx = page_num_1based
+            .saturating_sub(1)
+            .min(self.style_labels_by_page.len().saturating_sub(1));
+        for p_idx in (0..=max_idx).rev() {
+            if let Some(lbl) = self.style_labels_by_page[p_idx].get(&key)
+                && !lbl.is_empty()
+            {
+                return Some(lbl.clone());
             }
         }
         None
@@ -159,23 +183,40 @@ fn heading_level_from_name(s: &str) -> Option<u8> {
     }
 }
 
-/// Collect all normalized style keys matching a paragraph (both `styleId` and `StyleDef::name`).
+/// Collect all normalized style keys matching a paragraph (both `styleId`, `StyleDef::name`,
+/// and canonical English/Chinese built-in Heading aliases like `heading1` <-> `标题1`).
 pub(crate) fn paragraph_style_keys(doc: &Document, para: &Paragraph) -> Vec<String> {
     let ppr = resolve_paragraph_props(doc, &para.ppr);
     let mut keys = Vec::new();
-    if let Some(ref sid) = ppr.style_id {
-        let k = normalize_style_key(sid);
-        if !k.is_empty() {
+    let push_key = |keys: &mut Vec<String>, k: String| {
+        if !k.is_empty() && !keys.contains(&k) {
             keys.push(k);
         }
+    };
+    if let Some(ref sid) = ppr.style_id {
+        push_key(&mut keys, normalize_style_key(sid));
         if let Some(def) = doc.styles.styles.get(sid)
             && let Some(ref name) = def.name
         {
-            let nk = normalize_style_key(name);
-            if !nk.is_empty() && !keys.contains(&nk) {
-                keys.push(nk);
-            }
+            push_key(&mut keys, normalize_style_key(name));
         }
+    }
+    let mut aliases = Vec::new();
+    for k in &keys {
+        if let Some(rest) = k.strip_prefix("heading")
+            && rest.len() == 1
+            && rest.bytes().all(|b| b.is_ascii_digit())
+        {
+            aliases.push(format!("标题{rest}"));
+        } else if let Some(rest) = k.strip_prefix("标题")
+            && rest.len() == 1
+            && rest.bytes().all(|b| b.is_ascii_digit())
+        {
+            aliases.push(format!("heading{rest}"));
+        }
+    }
+    for a in aliases {
+        push_key(&mut keys, a);
     }
     keys
 }
@@ -526,10 +567,18 @@ pub(crate) fn evaluate_scalar_field(
             cached_text.to_string()
         }
         "STYLEREF" => {
-            if let Some(style_arg) = first_positional_arg(&tokens)
-                && let Some(found) = ctx.lookup_styleref(style_arg, ctx.page_num.max(1))
-            {
-                return found;
+            if let Some(style_arg) = first_positional_arg(&tokens) {
+                let want_num = has_switch(&tokens, "\\n")
+                    || has_switch(&tokens, "\\r")
+                    || has_switch(&tokens, "\\w");
+                let found = if want_num {
+                    ctx.lookup_styleref_label(style_arg, ctx.page_num.max(1))
+                } else {
+                    ctx.lookup_styleref(style_arg, ctx.page_num.max(1))
+                };
+                if let Some(f) = found {
+                    return f;
+                }
             }
             cached_text.to_string()
         }
@@ -634,6 +683,7 @@ fn build_toc_paragraphs(
         ppr.tabs.push(TabStop {
             kind: TabKind::Right,
             pos_twips: (col_width_pt * TWIPS_PER_PT).round() as i32,
+            leader: TabLeader::None,
         });
 
         out.push(Paragraph {

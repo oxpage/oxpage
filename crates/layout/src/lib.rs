@@ -117,7 +117,71 @@ pub struct ParagraphLine {
 }
 
 pub fn format_list_label(num_fmt: &str, lvl_text: &str, counter: i32) -> String {
-    let val = match num_fmt {
+    let val = format_num_value(num_fmt, counter);
+    if lvl_text.contains("%1") {
+        lvl_text.replace("%1", &val)
+    } else if lvl_text.contains("%2") {
+        lvl_text.replace("%2", &val)
+    } else {
+        val
+    }
+}
+
+/// Format a multi-level OOXML list label replacing all `%1`..`%9` level placeholders,
+/// respecting `<w:isLgl/>` (legal decimal formatting for ancestor levels) and Chinese/Roman numerals.
+pub fn format_multilevel_list_label(
+    levels: &std::collections::HashMap<i32, NumLevel>,
+    ilvl: i32,
+    counters: &std::collections::HashMap<(i32, i32), i32>,
+    num_id: i32,
+) -> String {
+    let Some(cur_lvl) = levels.get(&ilvl) else {
+        return String::new();
+    };
+    if cur_lvl.num_fmt == "bullet" {
+        return if cur_lvl.lvl_text.is_empty() {
+            "•".to_string()
+        } else {
+            cur_lvl.lvl_text.clone()
+        };
+    }
+    if cur_lvl.num_fmt == "none" {
+        return cur_lvl.lvl_text.clone();
+    }
+    let mut out = cur_lvl.lvl_text.clone();
+    let mut replaced_any = false;
+    for level_1based in 1..=9_i32 {
+        let placeholder = format!("%{level_1based}");
+        if !out.contains(&placeholder) {
+            continue;
+        }
+        let target_ilvl = level_1based - 1;
+        let target_def = levels.get(&target_ilvl);
+        let cnt = counters
+            .get(&(num_id, target_ilvl))
+            .copied()
+            .unwrap_or_else(|| target_def.map(|d| d.start).unwrap_or(1));
+        let fmt = if cur_lvl.is_lgl && target_ilvl != ilvl {
+            "decimal"
+        } else {
+            target_def.map(|d| d.num_fmt.as_str()).unwrap_or("decimal")
+        };
+        let rendered = format_num_value(fmt, cnt);
+        out = out.replace(&placeholder, &rendered);
+        replaced_any = true;
+    }
+    if !replaced_any {
+        let cnt = counters
+            .get(&(num_id, ilvl))
+            .copied()
+            .unwrap_or(cur_lvl.start);
+        return format_num_value(&cur_lvl.num_fmt, cnt);
+    }
+    out
+}
+
+fn format_num_value(num_fmt: &str, counter: i32) -> String {
+    match num_fmt {
         "lowerLetter" => {
             let idx = ((counter - 1).rem_euclid(26)) as u8;
             char::from(b'a' + idx).to_string()
@@ -126,16 +190,86 @@ pub fn format_list_label(num_fmt: &str, lvl_text: &str, counter: i32) -> String 
             let idx = ((counter - 1).rem_euclid(26)) as u8;
             char::from(b'A' + idx).to_string()
         }
+        "lowerRoman" => format_roman_list(counter, false),
+        "upperRoman" => format_roman_list(counter, true),
+        "decimalZero" => format!("{counter:02}"),
+        "chineseCounting"
+        | "chineseCountingThousand"
+        | "ideographTraditional"
+        | "chineseLegalSimplified" => format_chinese_counting(counter),
         "bullet" => "•".to_string(),
+        "none" => String::new(),
         _ => counter.to_string(),
-    };
-    if lvl_text.contains("%1") {
-        lvl_text.replace("%1", &val)
-    } else if lvl_text.contains("%2") {
-        lvl_text.replace("%2", &val)
-    } else {
-        val
     }
+}
+
+fn format_roman_list(counter: i32, upper: bool) -> String {
+    if counter <= 0 || counter > 3999 {
+        return counter.to_string();
+    }
+    const TABLE: &[(i32, &str)] = &[
+        (1000, "M"),
+        (900, "CM"),
+        (500, "D"),
+        (400, "CD"),
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    ];
+    let mut n = counter;
+    let mut out = String::new();
+    for &(v, sym) in TABLE {
+        while n >= v {
+            out.push_str(sym);
+            n -= v;
+        }
+    }
+    if upper { out } else { out.to_ascii_lowercase() }
+}
+
+fn format_chinese_counting(counter: i32) -> String {
+    const DIGITS: [char; 10] = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+    if counter <= 0 || counter >= 10_000 {
+        return counter.to_string();
+    }
+    if counter < 10 {
+        return DIGITS[counter as usize].to_string();
+    }
+    if counter < 20 {
+        let ones = counter % 10;
+        return if ones == 0 {
+            "十".to_string()
+        } else {
+            format!("十{}", DIGITS[ones as usize])
+        };
+    }
+    let units = [(1000, '千'), (100, '百'), (10, '十'), (1, '\0')];
+    let mut rem = counter;
+    let mut out = String::new();
+    let mut need_zero = false;
+    for (div, unit) in units {
+        let d = (rem / div) as usize;
+        rem %= div;
+        if d > 0 {
+            if need_zero && !out.is_empty() {
+                out.push('零');
+            }
+            need_zero = false;
+            out.push(DIGITS[d]);
+            if unit != '\0' {
+                out.push(unit);
+            }
+        } else if !out.is_empty() {
+            need_zero = true;
+        }
+    }
+    out
 }
 
 fn char_style_from_rpr(rpr: &RunProps, active_comment: Option<i32>) -> CharStyleSpan {
@@ -699,6 +833,9 @@ pub fn layout_paragraph_with_options(
             };
 
         // Greedy fit with break opportunities & tabs
+        // Allow explicit custom tab stops positioned inside the right-indent gutter (e.g. TOC right-aligned page numbers)
+        let mut line_avail_w = avail_w;
+        let max_tab_avail_w = (col_left_pt + col_width_pt - line_left + 2.0).max(avail_w);
         let mut x = 0.0;
         let mut end = start;
         let mut last_break_opp: Option<usize> = None;
@@ -710,20 +847,27 @@ pub fn layout_paragraph_with_options(
                 break;
             }
             let step = if matches!(atoms[end].kind, AtomKind::Tab) {
-                next_tab_advance_for_segment(
+                let (adv, custom_tab_x) = next_tab_advance_for_segment(
                     &atoms,
                     end,
                     line_left + x,
                     col_left_pt,
                     &ppr.tabs,
                     default_tab_pt,
-                )
+                );
+                if let Some(tx) = custom_tab_x {
+                    let rel_target = tx - line_left;
+                    if rel_target > line_avail_w && rel_target <= max_tab_avail_w {
+                        line_avail_w = rel_target;
+                    }
+                }
+                adv
             } else {
                 atoms[end].advance_pt
             };
 
             // Check overflow (trailing space does not force wrap!)
-            if !atoms[end].is_space && x + step > avail_w + 0.001 && end > start {
+            if !atoms[end].is_space && x + step > line_avail_w + 0.001 && end > start {
                 // Under jc="both", WordprocessingML allows mild inter-word ASCII space compression
                 // so a word that only slightly overflows the right margin stays on the line.
                 if jc == Alignment::Both
@@ -880,7 +1024,7 @@ pub fn layout_paragraph_with_options(
             &comment_ref_map,
             line_left,
             col_left_pt,
-            avail_w,
+            line_avail_w,
             jc,
             is_last_line && !expand_shift_return,
             &ppr,
@@ -889,6 +1033,7 @@ pub fn layout_paragraph_with_options(
             default_tab_pt,
             explicit_break,
             para_shading,
+            fonts,
         );
         sim_y += built.box_height_pt;
         lines.push(built);
@@ -945,7 +1090,7 @@ fn next_tab_advance_for_segment(
     col_left: f64,
     custom_tabs: &[TabStop],
     default_step: f64,
-) -> f64 {
+) -> (f64, Option<f64>) {
     let rel_x = cur_abs_x - col_left;
     let next_custom = custom_tabs
         .iter()
@@ -975,12 +1120,12 @@ fn next_tab_advance_for_segment(
                 (tab_x - pre_dot).max(cur_abs_x)
             }
         };
-        return (target_x - cur_abs_x).max(0.0);
+        return ((target_x - cur_abs_x).max(0.0), Some(tab_x));
     }
 
     let step = default_step.max(1.0);
     let target_rel = ((rel_x / step).floor() + 1.0) * step;
-    (target_rel - rel_x).max(0.0)
+    ((target_rel - rel_x).max(0.0), None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1003,9 +1148,11 @@ fn build_line_geometry(
     default_tab_pt: f64,
     break_after: Option<BreakKind>,
     para_shading: Option<Rgba>,
+    fonts: &mut FontManager,
 ) -> ParagraphLine {
     // First pass: position atoms left-to-right honoring snapToChars grid & custom tabs
     let mut xs: Vec<f64> = Vec::with_capacity(slice.len());
+    let mut tab_leaders: Vec<(usize, f64, f64, TabLeader)> = Vec::new();
     let mut x = line_left;
     let has_tab = slice.iter().any(|a| matches!(a.kind, AtomKind::Tab));
     if let Some(grid_pitch) = char_grid_pitch_pt
@@ -1063,6 +1210,7 @@ fn build_line_geometry(
                 let seg_w: f64 = slice[seg_start..seg_end].iter().map(|a| a.advance_pt).sum();
 
                 if let Some(tab) = next_custom {
+                    let tab_start_x = x;
                     let tab_x = col_left + twips_to_pt(tab.pos_twips);
                     x = match tab.kind {
                         TabKind::Left | TabKind::Clear => tab_x,
@@ -1077,6 +1225,9 @@ fn build_line_geometry(
                             (tab_x - pre_dot).max(x)
                         }
                     };
+                    if tab.leader != TabLeader::None && x > tab_start_x + 4.0 {
+                        tab_leaders.push((i, tab_start_x, x, tab.leader));
+                    }
                 } else {
                     let step = default_tab_pt.max(1.0);
                     let next_rel = ((rel_x / step).floor() + 1.0) * step;
@@ -1211,7 +1362,50 @@ fn build_line_geometry(
         }
 
         match &a.kind {
-            AtomKind::Tab | AtomKind::Break(_) => {}
+            AtomKind::Tab => {
+                if let Some(&(_, start_x, end_x, leader)) =
+                    tab_leaders.iter().find(|&&(ti, _, _, _)| ti == idx)
+                {
+                    let leader_ch = match leader {
+                        TabLeader::Dot => '.',
+                        TabLeader::MiddleDot => '·',
+                        TabLeader::Hyphen => '-',
+                        TabLeader::Underscore => '_',
+                        TabLeader::None => continue,
+                    };
+                    let prefer_cjk = leader_ch == '·';
+                    let loaded = fonts.resolve(&a.font.family, false, false, prefer_cjk);
+                    let (gid, adv) = loaded.glyph_advance_pt(leader_ch, a.effective_size_pt);
+                    let step = match leader {
+                        TabLeader::Dot | TabLeader::MiddleDot => {
+                            adv.max(a.effective_size_pt * 0.36).max(3.0)
+                        }
+                        _ => adv.max(2.0),
+                    };
+                    let leader_style = CharStyleSpan {
+                        color: Rgba::rgb(0x44, 0x44, 0x44),
+                        ..CharStyleSpan::default()
+                    };
+                    let mut lx = start_x + 2.0;
+                    while lx + adv <= end_x - 2.0 {
+                        chars.push(LayoutChar {
+                            text: leader_ch.to_string(),
+                            font: loaded.family.clone(),
+                            size_pt: a.effective_size_pt,
+                            x_pt: lx,
+                            y_baseline_pt: 0.0,
+                            adv_pt: adv,
+                            glyph_id: gid,
+                            scale_x: 1.0,
+                            bold: false,
+                            italic: false,
+                        });
+                        char_styles.push(leader_style.clone());
+                        lx += step;
+                    }
+                }
+            }
+            AtomKind::Break(_) => {}
             AtomKind::InlineDrawing {
                 width_pt,
                 height_pt,
@@ -1543,5 +1737,110 @@ mod tests {
         // Closing 〕 must NOT start line 2; previous char pulls onto line 2 with 〕。
         assert!(!laid2.lines[1].text.starts_with('〕'));
         assert!(laid2.lines[1].text.starts_with("十〕。"));
+    }
+
+    #[test]
+    fn multilevel_chinese_numbering_is_lgl_and_right_tab_dot_leader_in_gutter() {
+        let mut levels = std::collections::HashMap::new();
+        levels.insert(
+            0,
+            NumLevel {
+                ilvl: 0,
+                start: 1,
+                num_fmt: "chineseCountingThousand".to_string(),
+                lvl_text: "第%1章".to_string(),
+                is_lgl: false,
+                indent_left_twips: None,
+                indent_hanging_twips: None,
+            },
+        );
+        levels.insert(
+            1,
+            NumLevel {
+                ilvl: 1,
+                start: 1,
+                num_fmt: "decimal".to_string(),
+                lvl_text: "%1.%2".to_string(),
+                is_lgl: true,
+                indent_left_twips: None,
+                indent_hanging_twips: None,
+            },
+        );
+        let mut counters = std::collections::HashMap::new();
+        counters.insert((1, 0), 2);
+        counters.insert((1, 1), 3);
+        assert_eq!(
+            format_multilevel_list_label(&levels, 0, &counters, 1),
+            "第二章"
+        );
+        assert_eq!(
+            format_multilevel_list_label(&levels, 1, &counters, 1),
+            "2.3"
+        );
+
+        // TOC right-tab positioned in right-indent gutter (pos=8948 twips > col_w - right_ind)
+        // must stay on the same line and emit dot leader glyphs!
+        let mut fonts = FontManager::new_empty();
+        let doc = Document::default();
+        let sec = SectionProps::default();
+        let para = Paragraph {
+            ppr: ParaProps {
+                indent_left_twips: Some(960),
+                indent_right_twips: Some(360),
+                indent_hanging_twips: Some(960),
+                tabs: vec![
+                    TabStop {
+                        kind: TabKind::Left,
+                        pos_twips: 1560,
+                        leader: TabLeader::None,
+                    },
+                    TabStop {
+                        kind: TabKind::Right,
+                        pos_twips: 8948,
+                        leader: TabLeader::Dot,
+                    },
+                ],
+                ..ParaProps::default()
+            },
+            items: vec![
+                ParaItem::Run(Run {
+                    rpr: RunProps::default(),
+                    content: RunContent::Text("图 1.2".to_string()),
+                }),
+                ParaItem::Run(Run {
+                    rpr: RunProps::default(),
+                    content: RunContent::Tab,
+                }),
+                ParaItem::Run(Run {
+                    rpr: RunProps::default(),
+                    content: RunContent::Text("测试标题".to_string()),
+                }),
+                ParaItem::Run(Run {
+                    rpr: RunProps::default(),
+                    content: RunContent::Tab,
+                }),
+                ParaItem::Run(Run {
+                    rpr: RunProps::default(),
+                    content: RunContent::Text("12".to_string()),
+                }),
+            ],
+            ..Paragraph::default()
+        };
+        let laid = layout_paragraph(&doc, &para, &sec, 73.7, 447.9, None, &[], 72.0, &mut fonts);
+        assert_eq!(
+            laid.lines.len(),
+            1,
+            "TOC entry with right tab in right-indent gutter must stay on 1 line"
+        );
+        assert!(
+            laid.lines[0].text.contains("..."),
+            "dot leader glyphs must be emitted: {}",
+            laid.lines[0].text
+        );
+        assert!(
+            laid.lines[0].text.ends_with("12"),
+            "page number must stay flush-right at end of line: {}",
+            laid.lines[0].text
+        );
     }
 }

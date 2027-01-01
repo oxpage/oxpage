@@ -23,7 +23,7 @@ use oxpage_docx::resolve_paragraph_props;
 use oxpage_drawing::{ExclusionZone, place_floating_drawing_with_polygon, place_floating_shape};
 use oxpage_font::FontManager;
 use oxpage_layout::{
-    LaidOutParagraph, LayoutOptions, ParagraphLine, format_list_label,
+    LaidOutParagraph, LayoutOptions, ParagraphLine, format_multilevel_list_label,
     layout_paragraph_with_options,
 };
 use oxpage_model::*;
@@ -1063,10 +1063,25 @@ fn run_single_pass(
                         while tr.ctx.style_texts_by_page.len() <= p_idx {
                             tr.ctx.style_texts_by_page.push(HashMap::new());
                         }
+                        while tr.ctx.style_labels_by_page.len() <= p_idx {
+                            tr.ctx.style_labels_by_page.push(HashMap::new());
+                        }
                         let plain = extract_paragraph_plain_text(para, false);
+                        let style_keys = paragraph_style_keys(doc, para);
                         if !plain.is_empty() {
-                            for sk in paragraph_style_keys(doc, para) {
-                                tr.ctx.style_texts_by_page[p_idx].insert(sk, plain.clone());
+                            for sk in &style_keys {
+                                tr.ctx.style_texts_by_page[p_idx]
+                                    .entry(sk.clone())
+                                    .or_insert_with(|| plain.clone());
+                            }
+                        }
+                        if let Some(ref list_lbl) = lbl
+                            && !list_lbl.is_empty()
+                        {
+                            for sk in &style_keys {
+                                tr.ctx.style_labels_by_page[p_idx]
+                                    .entry(sk.clone())
+                                    .or_insert_with(|| list_lbl.clone());
                             }
                         }
                         if extract_heading_level(doc, para).is_some()
@@ -1802,10 +1817,12 @@ fn place_paragraph_with_constraints(
             first_placed_page = Some(env.current_page_num_1based());
         }
 
-        let x_shift = page.col_left_pt()
-            - (orig_col_left
-                - (orig_col_left - page.margin_left_pt)
-                    .rem_euclid(page.col_width_pt + page.col_space_pt));
+        let col_stride = (page.col_width_pt + page.col_space_pt).max(1.0);
+        let orig_col_idx = ((orig_col_left - page.margin_left_pt) / col_stride)
+            .floor()
+            .max(0.0);
+        let orig_col_origin = page.margin_left_pt + orig_col_idx * col_stride;
+        let x_shift = page.col_left_pt() - orig_col_origin;
         let mut hit_explicit: Option<BreakKind> = None;
         let is_first_slice = line_idx == 0;
         let is_last_slice = line_idx + actual_take >= total_lines;
@@ -2044,12 +2061,12 @@ fn compute_list_label(
     let num_id = ppr.num_id?;
     let ilvl = ppr.ilvl.unwrap_or(0);
     let abs_id = *doc.numbering.num_to_abstract.get(&num_id)?;
-    let lvl = doc.numbering.abstract_nums.get(&abs_id)?.get(&ilvl)?;
-    let val = {
+    let levels = doc.numbering.abstract_nums.get(&abs_id)?;
+    let lvl = levels.get(&ilvl)?;
+    {
         let entry = counters.entry((num_id, ilvl)).or_insert(lvl.start - 1);
         *entry += 1;
-        *entry
-    };
+    }
     let to_reset: Vec<(i32, i32)> = counters
         .keys()
         .copied()
@@ -2058,7 +2075,7 @@ fn compute_list_label(
     for k in to_reset {
         counters.remove(&k);
     }
-    Some(format_list_label(&lvl.num_fmt, &lvl.lvl_text, val))
+    Some(format_multilevel_list_label(levels, ilvl, counters, num_id))
 }
 
 fn layout_header_for_rid(
@@ -3366,6 +3383,203 @@ mod tests {
         assert!(
             p4_text.contains("|1") || p4_text.ends_with("1"),
             "restarted Arabic page 1 expected: {p4_text}"
+        );
+    }
+
+    #[test]
+    fn styleref_localized_heading_alias_and_n_switch_list_label() {
+        let mut fonts = FontManager::new_empty();
+        let mut doc = Document::default();
+        doc.styles.styles.insert(
+            "1".to_string(),
+            StyleDef {
+                id: "1".to_string(),
+                name: Some("heading 1".to_string()),
+                kind: StyleKind::Paragraph,
+                ppr: ParaProps {
+                    num_id: Some(1),
+                    ilvl: Some(0),
+                    ..ParaProps::default()
+                },
+                ..StyleDef::default()
+            },
+        );
+        doc.numbering.num_to_abstract.insert(1, 0);
+        let mut lvls = HashMap::new();
+        lvls.insert(
+            0,
+            NumLevel {
+                ilvl: 0,
+                start: 1,
+                num_fmt: "chineseCountingThousand".to_string(),
+                lvl_text: "第%1章".to_string(),
+                is_lgl: false,
+                indent_left_twips: None,
+                indent_hanging_twips: None,
+            },
+        );
+        doc.numbering.abstract_nums.insert(0, lvls);
+        doc.headers.insert(
+            "rIdH".to_string(),
+            vec![Block::Paragraph(Paragraph {
+                items: vec![
+                    ParaItem::Run(Run {
+                        rpr: RunProps::default(),
+                        content: RunContent::Field {
+                            instruction: r#"STYLEREF "标题 1" \n \* MERGEFORMAT"#.to_string(),
+                            cached_text: "STALE_NUM".to_string(),
+                        },
+                    }),
+                    ParaItem::Run(Run {
+                        rpr: RunProps::default(),
+                        content: RunContent::Text(" ".to_string()),
+                    }),
+                    ParaItem::Run(Run {
+                        rpr: RunProps::default(),
+                        content: RunContent::Field {
+                            instruction: r#"STYLEREF "标题 1" \* MERGEFORMAT"#.to_string(),
+                            cached_text: "STALE_TXT".to_string(),
+                        },
+                    }),
+                ],
+                ..Paragraph::default()
+            })],
+        );
+        doc.sections.push(Section {
+            props: SectionProps {
+                header_rid: Some("rIdH".to_string()),
+                ..SectionProps::default()
+            },
+            blocks: vec![Block::Paragraph(Paragraph {
+                ppr: ParaProps {
+                    style_id: Some("1".to_string()),
+                    ..ParaProps::default()
+                },
+                items: vec![ParaItem::Run(Run {
+                    rpr: RunProps::default(),
+                    content: RunContent::Text("研究背景".to_string()),
+                })],
+                ..Paragraph::default()
+            })],
+        });
+
+        let layout = paginate_document(&doc, &mut fonts);
+        assert_eq!(layout.page_count, 1);
+        let p1_text: String = layout.pages[0]
+            .lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>()
+            .join("|");
+        assert!(
+            p1_text.contains("第一章") && p1_text.contains("研究背景"),
+            "STYLEREF should resolve localized 标题 1 label and text: {p1_text}"
+        );
+        assert!(
+            !p1_text.contains("STALE"),
+            "STYLEREF must not fall back to stale cached text: {p1_text}"
+        );
+    }
+
+    #[test]
+    fn para_props_merges_tabs_overrides_left_chars_and_preserves_negative_hanging_indent() {
+        let mut fonts = FontManager::new_empty();
+        let mut doc = Document::default();
+        doc.styles.styles.insert(
+            "TOC1".to_string(),
+            StyleDef {
+                id: "TOC1".to_string(),
+                name: Some("toc 1".to_string()),
+                kind: StyleKind::Paragraph,
+                ppr: ParaProps {
+                    indent_left_chars: Some(170),
+                    indent_left_twips: Some(395),
+                    tabs: vec![TabStop {
+                        kind: TabKind::Right,
+                        pos_twips: 8200,
+                        leader: TabLeader::Dot,
+                    }],
+                    ..ParaProps::default()
+                },
+                ..StyleDef::default()
+            },
+        );
+        doc.sections.push(Section {
+            props: SectionProps::default(),
+            blocks: vec![
+                // Direct left="948" must clear inherited leftChars="170", and direct left-tab must
+                // merge with (not wipe out) TOC1's 8948 right dot-leader tab!
+                Block::Paragraph(Paragraph {
+                    ppr: ParaProps {
+                        style_id: Some("TOC1".to_string()),
+                        indent_left_twips: Some(948),
+                        indent_hanging_twips: Some(540),
+                        tabs: vec![TabStop {
+                            kind: TabKind::Left,
+                            pos_twips: 1560,
+                            leader: TabLeader::None,
+                        }],
+                        ..ParaProps::default()
+                    },
+                    items: vec![
+                        ParaItem::Run(Run {
+                            rpr: RunProps::default(),
+                            content: RunContent::Text("1.1".to_string()),
+                        }),
+                        ParaItem::Run(Run {
+                            rpr: RunProps::default(),
+                            content: RunContent::Tab,
+                        }),
+                        ParaItem::Run(Run {
+                            rpr: RunProps::default(),
+                            content: RunContent::Text("Title".to_string()),
+                        }),
+                        ParaItem::Run(Run {
+                            rpr: RunProps::default(),
+                            content: RunContent::Tab,
+                        }),
+                        ParaItem::Run(Run {
+                            rpr: RunProps::default(),
+                            content: RunContent::Text("7".to_string()),
+                        }),
+                    ],
+                    ..Paragraph::default()
+                }),
+                // Negative outdent (hanging > left) must NOT wrap off the right edge of the page!
+                Block::Paragraph(Paragraph {
+                    ppr: ParaProps {
+                        indent_left_twips: Some(200),
+                        indent_hanging_twips: Some(400),
+                        ..ParaProps::default()
+                    },
+                    items: vec![ParaItem::Run(Run {
+                        rpr: RunProps::default(),
+                        content: RunContent::Text("Outdent".to_string()),
+                    })],
+                    ..Paragraph::default()
+                }),
+            ],
+        });
+
+        let layout = paginate_document(&doc, &mut fonts);
+        assert_eq!(layout.page_count, 1);
+        assert_eq!(layout.pages[0].lines.len(), 2);
+        let l0 = &layout.pages[0].lines[0];
+        assert!(
+            l0.text.contains("...") && l0.text.ends_with('7'),
+            "inherited right dot-leader tab must be preserved: {}",
+            l0.text
+        );
+        assert!(
+            l0.x_start_pt < 150.0,
+            "TOC line must stay near left margin, got {}",
+            l0.x_start_pt
+        );
+        let l1 = &layout.pages[0].lines[1];
+        assert!(
+            l1.x_start_pt < 100.0,
+            "outdented line must not wrap right by col_width, got {}",
+            l1.x_start_pt
         );
     }
 }
