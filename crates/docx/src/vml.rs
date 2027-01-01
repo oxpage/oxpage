@@ -328,6 +328,7 @@ pub(crate) fn parse_vml_pict(r: &mut Reader<&[u8]>) -> Vec<DocxShape> {
 
 /// Result of parsing `<w:drawing>...</w:drawing>`: either a plain backward-compatible `Drawing`
 /// or a rich `DocxShape` (DrawingML textbox, preset shape, or image with `wp:wrapPolygon`).
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum ParsedDrawing {
     Simple(Drawing),
     Rich(DocxShape),
@@ -357,11 +358,17 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
     let mut textbox_blocks: Vec<Block> = Vec::new();
     let mut is_wsp = false;
     let mut prst_geom: Option<String> = None;
+    let mut av_guides: Vec<(String, i64)> = Vec::new();
     let mut fill_color: Option<String> = None;
     let mut no_fill = false;
     let mut stroke_color: Option<String> = None;
     let mut stroke_width_pt = 0.75;
     let mut stroke_dash: Option<String> = None;
+    let mut head_end: Option<String> = None;
+    let mut tail_end: Option<String> = None;
+    let mut flip_h = false;
+    let mut flip_v = false;
+    let mut group_children: Vec<DocxShape> = Vec::new();
 
     let mut buf = Vec::new();
     let mut in_pos_h = false;
@@ -371,6 +378,7 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
     let mut in_sp_pr = false;
     let mut in_ln = false;
     let mut in_solid_fill = false;
+    let mut in_av_lst = false;
 
     while let Ok(ev) = r.read_event_into(&mut buf) {
         match ev {
@@ -398,6 +406,11 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
                 b"wrapTight" | b"wrapThrough" => drw.wrap = WrapMode::Tight,
                 b"wrapNone" => drw.wrap = WrapMode::None,
                 b"wrapPolygon" => in_wrap_polygon = true,
+                b"wgp" => {
+                    let target_w = emu_to_pt(drw.cx_emu).max(1.0);
+                    let target_h = emu_to_pt(drw.cy_emu).max(1.0);
+                    group_children = parse_wpg_group(r, target_w, target_h);
+                }
                 b"wsp" => is_wsp = true,
                 b"spPr" => in_sp_pr = true,
                 b"ln" if in_sp_pr => {
@@ -410,9 +423,16 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
                 b"prstGeom" if in_sp_pr => {
                     prst_geom = attr_str(e, b"prst");
                 }
+                b"avLst" if in_sp_pr => in_av_lst = true,
                 b"xfrm" => {
                     if let Some(rot) = attr_i64(e, b"rot") {
                         drw.rot_deg = (rot as f64) / 60000.0;
+                    }
+                    if attr_str(e, b"flipH").is_some_and(|v| v == "1" || v == "true") {
+                        flip_h = true;
+                    }
+                    if attr_str(e, b"flipV").is_some_and(|v| v == "1" || v == "true") {
+                        flip_v = true;
                     }
                 }
                 b"blip" => {
@@ -477,6 +497,13 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
                 b"prstGeom" if in_sp_pr => {
                     prst_geom = attr_str(e, b"prst");
                 }
+                b"gd" if in_av_lst => {
+                    if let (Some(name), Some(fmla)) = (attr_str(e, b"name"), attr_str(e, b"fmla"))
+                        && let Some(val) = parse_guide_val(&fmla)
+                    {
+                        av_guides.push((name, val));
+                    }
+                }
                 b"srgbClr" if in_solid_fill => {
                     if let Some(v) = attr_str(e, b"val") {
                         if in_ln {
@@ -485,6 +512,23 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
                             fill_color = Some(v);
                         }
                     }
+                }
+                b"schemeClr" if in_solid_fill => {
+                    if let Some(v) = attr_str(e, b"val")
+                        && let Some(hex) = scheme_color_to_hex(&v)
+                    {
+                        if in_ln {
+                            stroke_color = Some(hex.to_string());
+                        } else {
+                            fill_color = Some(hex.to_string());
+                        }
+                    }
+                }
+                b"headEnd" if in_ln => {
+                    head_end = attr_str(e, b"type").filter(|t| t != "none");
+                }
+                b"tailEnd" if in_ln => {
+                    tail_end = attr_str(e, b"type").filter(|t| t != "none");
                 }
                 b"noFill" if in_sp_pr => {
                     if in_ln {
@@ -516,8 +560,12 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
                 b"positionV" => in_pos_v = false,
                 b"wrapPolygon" => in_wrap_polygon = false,
                 b"solidFill" => in_solid_fill = false,
+                b"avLst" => in_av_lst = false,
                 b"ln" => in_ln = false,
-                b"spPr" => in_sp_pr = false,
+                b"spPr" => {
+                    in_sp_pr = false;
+                    in_av_lst = false;
+                }
                 b"drawing" => break,
                 _ => {}
             },
@@ -527,17 +575,24 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
         buf.clear();
     }
 
-    if drw.cx_emu <= 0 && drw.cy_emu <= 0 && textbox_blocks.is_empty() {
+    if drw.cx_emu <= 0 && drw.cy_emu <= 0 && textbox_blocks.is_empty() && group_children.is_empty()
+    {
         return None;
     }
 
-    let needs_rich =
-        is_wsp || !textbox_blocks.is_empty() || !wrap_polygon.is_empty() || drw.rid.is_none();
+    let needs_rich = is_wsp
+        || !group_children.is_empty()
+        || !textbox_blocks.is_empty()
+        || !wrap_polygon.is_empty()
+        || prst_geom.is_some()
+        || drw.rid.is_none();
     if !needs_rich {
         return Some(ParsedDrawing::Simple(drw));
     }
 
-    let kind = if !textbox_blocks.is_empty() && prst_geom.is_none() {
+    let kind = if !group_children.is_empty() {
+        ShapeKind::Custom
+    } else if !textbox_blocks.is_empty() && prst_geom.is_none() {
         ShapeKind::TextBox
     } else if drw.rid.is_some() && !is_wsp && textbox_blocks.is_empty() {
         ShapeKind::Image
@@ -545,7 +600,7 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
         match prst_geom.as_deref() {
             Some("roundRect") => ShapeKind::RoundRect,
             Some("ellipse") => ShapeKind::Oval,
-            Some("line") => ShapeKind::Line,
+            Some("line") | Some("straightConnector1") => ShapeKind::Line,
             _ => {
                 if !textbox_blocks.is_empty() {
                     ShapeKind::TextBox
@@ -582,7 +637,276 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
         line_from: None,
         line_to: None,
         vml_path: None,
+        prst_geom,
+        av_guides,
+        head_end,
+        tail_end,
+        flip_h,
+        flip_v,
+        children: group_children,
     }))
+}
+
+fn parse_guide_val(fmla: &str) -> Option<i64> {
+    let trimmed = fmla.trim();
+    trimmed
+        .strip_prefix("val ")
+        .unwrap_or(trimmed)
+        .trim()
+        .parse::<i64>()
+        .ok()
+}
+
+fn scheme_color_to_hex(val: &str) -> Option<&'static str> {
+    match val {
+        "accent1" => Some("4472C4"),
+        "accent2" => Some("ED7D31"),
+        "accent3" => Some("A5A5A5"),
+        "accent4" => Some("FFC000"),
+        "accent5" => Some("5B9BD5"),
+        "accent6" => Some("70AD47"),
+        "dk1" | "tx1" => Some("1E293B"),
+        "lt1" | "bg1" => Some("FFFFFF"),
+        "dk2" | "tx2" => Some("334155"),
+        "lt2" | "bg2" => Some("F1F5F9"),
+        _ => None,
+    }
+}
+
+/// Recursively parse a `<wpg:wgp>` WordprocessingML DrawingML group shape, projecting child
+/// `<wps:wsp>` and nested `<wpg:wgp>` bounds from `(chOff, chExt)` into `(0..target_w, 0..target_h)`.
+fn parse_wpg_group(r: &mut Reader<&[u8]>, target_w_pt: f64, target_h_pt: f64) -> Vec<DocxShape> {
+    let mut ch_off_x: i64 = 0;
+    let mut ch_off_y: i64 = 0;
+    let mut ch_ext_cx: i64 = 0;
+    let mut ch_ext_cy: i64 = 0;
+    let mut in_grp_sp_pr = false;
+    let mut raw_children: Vec<(i64, i64, i64, i64, DocxShape)> = Vec::new();
+    let mut buf = Vec::new();
+
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"grpSpPr" => in_grp_sp_pr = true,
+                b"wsp" => {
+                    if let Some((ox, oy, cx, cy, sh)) = parse_grouped_wsp(r) {
+                        raw_children.push((ox, oy, cx, cy, sh));
+                    }
+                }
+                b"wgp" => {
+                    // Nested group: parse with own chExt then scale below
+                    let nested = parse_wpg_group(r, target_w_pt, target_h_pt);
+                    for nsh in nested {
+                        raw_children.push((
+                            (nsh.x_pt * 12700.0) as i64,
+                            (nsh.y_pt * 12700.0) as i64,
+                            (nsh.width_pt * 12700.0) as i64,
+                            (nsh.height_pt * 12700.0) as i64,
+                            nsh,
+                        ));
+                    }
+                }
+                _ => {}
+            },
+            Event::Empty(ref e) => match local_name(e.name().as_ref()) {
+                b"chOff" if in_grp_sp_pr => {
+                    ch_off_x = attr_i64(e, b"x").unwrap_or(0);
+                    ch_off_y = attr_i64(e, b"y").unwrap_or(0);
+                }
+                b"chExt" if in_grp_sp_pr => {
+                    ch_ext_cx = attr_i64(e, b"cx").unwrap_or(0);
+                    ch_ext_cy = attr_i64(e, b"cy").unwrap_or(0);
+                }
+                _ => {}
+            },
+            Event::End(ref e) => match local_name(e.name().as_ref()) {
+                b"grpSpPr" => in_grp_sp_pr = false,
+                b"wgp" => break,
+                _ => {}
+            },
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    let sx = if ch_ext_cx > 0 {
+        target_w_pt / (ch_ext_cx as f64)
+    } else {
+        1.0 / 12700.0
+    };
+    let sy = if ch_ext_cy > 0 {
+        target_h_pt / (ch_ext_cy as f64)
+    } else {
+        1.0 / 12700.0
+    };
+
+    raw_children
+        .into_iter()
+        .map(|(ox, oy, cx, cy, mut sh)| {
+            sh.x_pt = ((ox - ch_off_x) as f64) * sx;
+            sh.y_pt = ((oy - ch_off_y) as f64) * sy;
+            sh.width_pt = ((cx as f64) * sx).max(1.0);
+            sh.height_pt = ((cy as f64) * sy).max(1.0);
+            sh
+        })
+        .collect()
+}
+
+fn parse_grouped_wsp(r: &mut Reader<&[u8]>) -> Option<(i64, i64, i64, i64, DocxShape)> {
+    let mut ox: i64 = 0;
+    let mut oy: i64 = 0;
+    let mut cx: i64 = 0;
+    let mut cy: i64 = 0;
+    let mut rot_deg = 0.0;
+    let mut flip_h = false;
+    let mut flip_v = false;
+    let mut prst_geom: Option<String> = None;
+    let mut av_guides: Vec<(String, i64)> = Vec::new();
+    let mut fill_color: Option<String> = None;
+    let mut no_fill = false;
+    let mut stroke_color: Option<String> = None;
+    let mut stroke_width_pt = 0.75;
+    let mut stroke_dash: Option<String> = None;
+    let mut head_end: Option<String> = None;
+    let mut tail_end: Option<String> = None;
+    let mut textbox_blocks: Vec<Block> = Vec::new();
+
+    let mut in_sp_pr = false;
+    let mut in_ln = false;
+    let mut in_solid_fill = false;
+    let mut in_av_lst = false;
+    let mut buf = Vec::new();
+
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"spPr" => in_sp_pr = true,
+                b"ln" if in_sp_pr => {
+                    in_ln = true;
+                    if let Some(w) = attr_i64(e, b"w") {
+                        stroke_width_pt = emu_to_pt(w);
+                    }
+                }
+                b"solidFill" if in_sp_pr => in_solid_fill = true,
+                b"prstGeom" if in_sp_pr => prst_geom = attr_str(e, b"prst"),
+                b"avLst" if in_sp_pr => in_av_lst = true,
+                b"xfrm" if in_sp_pr => {
+                    if let Some(rot) = attr_i64(e, b"rot") {
+                        rot_deg = (rot as f64) / 60000.0;
+                    }
+                    flip_h = attr_str(e, b"flipH").is_some_and(|v| v == "1" || v == "true");
+                    flip_v = attr_str(e, b"flipV").is_some_and(|v| v == "1" || v == "true");
+                }
+                b"txbxContent" => textbox_blocks = parse_blocks_until(r, b"txbxContent"),
+                _ => {}
+            },
+            Event::Empty(ref e) => match local_name(e.name().as_ref()) {
+                b"off" if in_sp_pr => {
+                    ox = attr_i64(e, b"x").unwrap_or(0);
+                    oy = attr_i64(e, b"y").unwrap_or(0);
+                }
+                b"ext" if in_sp_pr => {
+                    cx = attr_i64(e, b"cx").unwrap_or(0);
+                    cy = attr_i64(e, b"cy").unwrap_or(0);
+                }
+                b"prstGeom" if in_sp_pr => prst_geom = attr_str(e, b"prst"),
+                b"gd" if in_av_lst => {
+                    if let (Some(name), Some(fmla)) = (attr_str(e, b"name"), attr_str(e, b"fmla"))
+                        && let Some(val) = parse_guide_val(&fmla)
+                    {
+                        av_guides.push((name, val));
+                    }
+                }
+                b"srgbClr" if in_solid_fill => {
+                    if let Some(v) = attr_str(e, b"val") {
+                        if in_ln {
+                            stroke_color = Some(v);
+                        } else {
+                            fill_color = Some(v);
+                        }
+                    }
+                }
+                b"schemeClr" if in_solid_fill => {
+                    if let Some(v) = attr_str(e, b"val")
+                        && let Some(hex) = scheme_color_to_hex(&v)
+                    {
+                        if in_ln {
+                            stroke_color = Some(hex.to_string());
+                        } else {
+                            fill_color = Some(hex.to_string());
+                        }
+                    }
+                }
+                b"noFill" if in_sp_pr => {
+                    if in_ln {
+                        stroke_color = None;
+                    } else {
+                        no_fill = true;
+                        fill_color = None;
+                    }
+                }
+                b"prstDash" if in_ln => stroke_dash = attr_str(e, b"val"),
+                b"headEnd" if in_ln => head_end = attr_str(e, b"type").filter(|t| t != "none"),
+                b"tailEnd" if in_ln => tail_end = attr_str(e, b"type").filter(|t| t != "none"),
+                _ => {}
+            },
+            Event::End(ref e) => match local_name(e.name().as_ref()) {
+                b"solidFill" => in_solid_fill = false,
+                b"avLst" => in_av_lst = false,
+                b"ln" => in_ln = false,
+                b"spPr" => {
+                    in_sp_pr = false;
+                    in_av_lst = false;
+                }
+                b"wsp" => break,
+                _ => {}
+            },
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    if cx <= 0 && cy <= 0 && textbox_blocks.is_empty() {
+        return None;
+    }
+
+    let kind = match prst_geom.as_deref() {
+        Some("roundRect") => ShapeKind::RoundRect,
+        Some("ellipse") => ShapeKind::Oval,
+        Some("line") | Some("straightConnector1") => ShapeKind::Line,
+        _ if !textbox_blocks.is_empty() && prst_geom.is_none() => ShapeKind::TextBox,
+        _ => ShapeKind::Rect,
+    };
+
+    Some((
+        ox,
+        oy,
+        cx,
+        cy,
+        DocxShape {
+            kind,
+            inline: false,
+            width_pt: emu_to_pt(cx).max(1.0),
+            height_pt: emu_to_pt(cy).max(1.0),
+            x_pt: emu_to_pt(ox),
+            y_pt: emu_to_pt(oy),
+            rot_deg,
+            fill_color: if no_fill { None } else { fill_color },
+            stroke_color,
+            stroke_width_pt,
+            stroke_dash,
+            textbox_blocks,
+            prst_geom,
+            av_guides,
+            head_end,
+            tail_end,
+            flip_h,
+            flip_v,
+            ..DocxShape::default()
+        },
+    ))
 }
 
 fn parse_rel_from(s: Option<&str>) -> RelFrom {

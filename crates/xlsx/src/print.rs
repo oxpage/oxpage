@@ -2055,38 +2055,105 @@ fn emit_region_cmds(
                     cmds.push(SceneCmd::PopClip);
                 }
                 DrawingObjectKind::Shape {
-                    text, fill, stroke, ..
+                    text,
+                    fill,
+                    stroke,
+                    prst_geom,
+                    av_guides,
+                    stroke_width_pt,
+                    head_end,
+                    tail_end,
+                    rot_deg,
+                    flip_h,
+                    flip_v,
+                    ..
                 } => {
-                    if let Some(fc) = fill {
+                    let prst = prst_geom.as_deref().unwrap_or("rect");
+                    let is_connector =
+                        prst == "line" || prst == "lineInv" || prst.contains("Connector");
+                    let local_ops = oxpage_drawing::build_preset_shape_ops(prst, av_guides, pw, ph);
+                    let placed_ops = oxpage_drawing::place_shape_ops(
+                        &local_ops, px, py, pw, ph, *rot_deg, *flip_h, *flip_v,
+                    );
+                    let bb = oxpage_model::compute_path_bbox(&placed_ops);
+
+                    if !is_connector && let Some(fc) = fill {
                         cmds.push(SceneCmd::FillPath {
-                            ops: rect_path_ops(px, py, pw, ph),
+                            ops: placed_ops.clone(),
                             fill: FillStyle::Solid(*fc),
-                            bbox_pt: [px, py, px + pw, py + ph],
+                            bbox_pt: bb,
                             tag: Some("drawing_shape".to_string()),
                         });
                     }
+                    let sw = if *stroke_width_pt > 0.0 {
+                        *stroke_width_pt * scale
+                    } else {
+                        0.75 * scale
+                    };
                     if let Some(sc) = stroke {
                         cmds.push(SceneCmd::StrokePath {
-                            ops: rect_path_ops(px, py, pw, ph),
+                            ops: placed_ops.clone(),
                             stroke: StrokeStyle {
                                 color: *sc,
-                                width_pt: 0.75 * scale,
+                                width_pt: sw,
                                 dash: Vec::new(),
                                 round_cap: false,
                             },
                             tag: Some("drawing_shape_border".to_string()),
                         });
+                        if (head_end.is_some() || tail_end.is_some())
+                            && let Some(ep) = oxpage_drawing::path_endpoints(&placed_ops)
+                        {
+                            if let Some(hk) = head_end.as_deref()
+                                && let Some(hops) = oxpage_drawing::build_arrow_head(
+                                    ep.start, ep.next, sw, hk, "med", "med",
+                                )
+                            {
+                                let hbb = oxpage_model::compute_path_bbox(&hops);
+                                cmds.push(SceneCmd::FillPath {
+                                    ops: hops,
+                                    fill: FillStyle::Solid(*sc),
+                                    bbox_pt: hbb,
+                                    tag: Some("drawing_shape_arrow".to_string()),
+                                });
+                            }
+                            if let Some(tk) = tail_end.as_deref()
+                                && let Some(tops) = oxpage_drawing::build_arrow_head(
+                                    ep.end, ep.prev, sw, tk, "med", "med",
+                                )
+                            {
+                                let tbb = oxpage_model::compute_path_bbox(&tops);
+                                cmds.push(SceneCmd::FillPath {
+                                    ops: tops,
+                                    fill: FillStyle::Solid(*sc),
+                                    bbox_pt: tbb,
+                                    tag: Some("drawing_shape_arrow".to_string()),
+                                });
+                            }
+                        }
                     }
                     if let Some(txt) = text {
+                        let fg = if let Some(bg) = fill {
+                            let lum = 0.2126 * (bg.r as f64)
+                                + 0.7152 * (bg.g as f64)
+                                + 0.0722 * (bg.b as f64);
+                            if lum < 145.0 {
+                                Rgba::WHITE
+                            } else {
+                                Rgba::BLACK
+                            }
+                        } else {
+                            Rgba::BLACK
+                        };
                         cmds.push(SceneCmd::DrawText(SceneText {
                             text: txt.clone(),
                             font: "Calibri".to_string(),
                             size_pt: 10.0 * scale,
-                            color: Rgba::BLACK,
+                            color: fg,
                             bold: false,
                             italic: false,
                             x_pt: px + 4.0 * scale,
-                            y_baseline_pt: py + 14.0 * scale,
+                            y_baseline_pt: py + ph * 0.5 + 3.5 * scale,
                             width_pt: (pw - 8.0 * scale).max(1.0),
                             transform: Affine2D::identity(),
                         }));

@@ -358,35 +358,53 @@ pub(crate) fn emit_shape_frame_scene(
         });
     }
 
-    let raw_ops = match shape.kind {
-        ShapeKind::Rect | ShapeKind::TextBox | ShapeKind::Custom => rect_path_ops(x, y, w, h),
-        ShapeKind::RoundRect => round_rect_path_ops(x, y, w, h, w.min(h) * 0.16),
-        ShapeKind::Oval => ellipse_path_ops(x, y, w, h),
-        ShapeKind::Line => {
-            if let (Some((fx, fy)), Some((tx, ty))) = (shape.line_from, shape.line_to) {
-                vec![
-                    PathOp::MoveTo(x + fx, y + fy),
-                    PathOp::LineTo(x + tx, y + ty),
-                ]
-            } else {
-                vec![PathOp::MoveTo(x, y), PathOp::LineTo(x + w, y + h)]
+    let is_connector = shape.kind == ShapeKind::Line
+        || shape
+            .prst_geom
+            .as_deref()
+            .is_some_and(|p| p == "line" || p == "lineInv" || p.contains("Connector"));
+
+    let ops: Vec<PathOp> = if let Some(ref prst) = shape.prst_geom {
+        let local_ops = oxpage_drawing::build_preset_shape_ops(prst, &shape.av_guides, w, h);
+        oxpage_drawing::place_shape_ops(
+            &local_ops,
+            x,
+            y,
+            w,
+            h,
+            shape.rot_deg,
+            shape.flip_h,
+            shape.flip_v,
+        )
+    } else {
+        let raw_ops = match shape.kind {
+            ShapeKind::Rect | ShapeKind::TextBox | ShapeKind::Custom => rect_path_ops(x, y, w, h),
+            ShapeKind::RoundRect => round_rect_path_ops(x, y, w, h, w.min(h) * 0.16),
+            ShapeKind::Oval => ellipse_path_ops(x, y, w, h),
+            ShapeKind::Line => {
+                if let (Some((fx, fy)), Some((tx, ty))) = (shape.line_from, shape.line_to) {
+                    vec![
+                        PathOp::MoveTo(x + fx, y + fy),
+                        PathOp::LineTo(x + tx, y + ty),
+                    ]
+                } else {
+                    vec![PathOp::MoveTo(x, y), PathOp::LineTo(x + w, y + h)]
+                }
             }
+            ShapeKind::Image => Vec::new(),
+        };
+        if tf == Affine2D::identity() {
+            raw_ops
+        } else {
+            raw_ops.iter().map(|op| op.transform(tf)).collect()
         }
-        ShapeKind::Image => Vec::new(),
     };
 
-    if raw_ops.is_empty() {
+    if ops.is_empty() {
         return;
     }
 
-    let ops: Vec<PathOp> = if tf == Affine2D::identity() {
-        raw_ops
-    } else {
-        raw_ops.iter().map(|op| op.transform(tf)).collect()
-    };
-
-    if shape.kind != ShapeKind::Line
-        && let Some(fill_col) = shape.fill_color.as_deref().and_then(parse_ooxml_color)
+    if !is_connector && let Some(fill_col) = shape.fill_color.as_deref().and_then(parse_ooxml_color)
     {
         cmds.push(SceneCmd::FillPath {
             bbox_pt: compute_path_bbox(&ops),
@@ -400,21 +418,50 @@ pub(crate) fn emit_shape_frame_scene(
         && shape.stroke_width_pt > 0.0
     {
         let dash = match shape.stroke_dash.as_deref() {
-            Some("dash") | Some("shortDash") | Some("longDash") => vec![4.0, 2.5],
-            Some("dot") | Some("shortDot") => vec![1.0, 2.0],
-            Some("dashDot") => vec![4.0, 2.0, 1.0, 2.0],
+            Some("dash") | Some("shortDash") | Some("longDash") | Some("sysDash")
+            | Some("lgDash") => vec![4.0, 2.5],
+            Some("dot") | Some("shortDot") | Some("sysDot") => vec![1.0, 2.0],
+            Some("dashDot") | Some("lgDashDot") => vec![4.0, 2.0, 1.0, 2.0],
             _ => Vec::new(),
         };
+        let sw = shape.stroke_width_pt;
         cmds.push(SceneCmd::StrokePath {
-            ops,
+            ops: ops.clone(),
             stroke: StrokeStyle {
                 color: stroke_col,
-                width_pt: shape.stroke_width_pt,
+                width_pt: sw,
                 dash,
                 round_cap: false,
             },
             tag: Some("vml-shape-stroke".to_string()),
         });
+
+        if (shape.head_end.is_some() || shape.tail_end.is_some())
+            && let Some(ep) = oxpage_drawing::path_endpoints(&ops)
+        {
+            if let Some(hk) = shape.head_end.as_deref()
+                && let Some(hops) =
+                    oxpage_drawing::build_arrow_head(ep.start, ep.next, sw, hk, "med", "med")
+            {
+                cmds.push(SceneCmd::FillPath {
+                    bbox_pt: compute_path_bbox(&hops),
+                    ops: hops,
+                    fill: FillStyle::Solid(stroke_col),
+                    tag: Some("vml-shape-arrow".to_string()),
+                });
+            }
+            if let Some(tk) = shape.tail_end.as_deref()
+                && let Some(tops) =
+                    oxpage_drawing::build_arrow_head(ep.end, ep.prev, sw, tk, "med", "med")
+            {
+                cmds.push(SceneCmd::FillPath {
+                    bbox_pt: compute_path_bbox(&tops),
+                    ops: tops,
+                    fill: FillStyle::Solid(stroke_col),
+                    tag: Some("vml-shape-arrow".to_string()),
+                });
+            }
+        }
     }
 }
 

@@ -1457,6 +1457,14 @@ mod tests {
                     text: Some("Wide Banner".to_string()),
                     fill: Some(Rgba::rgb(0xEE, 0xF2, 0xFF)),
                     stroke: Some(Rgba::rgb(0x44, 0x72, 0xC4)),
+                    prst_geom: None,
+                    av_guides: Vec::new(),
+                    stroke_width_pt: 0.75,
+                    head_end: None,
+                    tail_end: None,
+                    rot_deg: 0.0,
+                    flip_h: false,
+                    flip_v: false,
                 },
             });
         }
@@ -2234,5 +2242,79 @@ mod tests {
             .filter(|c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "chartex_funnel_bar"))
             .count();
         assert_eq!(funnel_bars, 3);
+    }
+
+    #[test]
+    fn test_xlsx_preset_shape_and_arrow_connector_render() {
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut cursor);
+            let opts = zip::write::SimpleFileOptions::default();
+
+            zip.start_file("xl/workbook.xml", opts).unwrap();
+            zip.write_all(
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Shapes" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+            )
+            .unwrap();
+            zip.start_file("xl/_rels/workbook.xml.rels", opts).unwrap();
+            zip.write_all(
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            )
+            .unwrap();
+            zip.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+            zip.write_all(
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Flow</t></is></c></row></sheetData><drawing r:id="rId1"/></worksheet>"#,
+            )
+            .unwrap();
+            zip.start_file("xl/worksheets/_rels/sheet1.xml.rels", opts)
+                .unwrap();
+            zip.write_all(
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>"#,
+            )
+            .unwrap();
+            zip.start_file("xl/drawings/drawing1.xml", opts).unwrap();
+            zip.write_all(
+                br#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                  <xdr:twoCellAnchor>
+                    <xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+                    <xdr:to><xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
+                    <xdr:sp>
+                      <xdr:spPr><a:prstGeom prst="rightArrow"/><a:solidFill><a:schemeClr val="accent1"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="1E293B"/></a:solidFill></a:ln></xdr:spPr>
+                      <xdr:txBody><a:p><a:r><a:t>Next</a:t></a:r></a:p></xdr:txBody>
+                    </xdr:sp>
+                  </xdr:twoCellAnchor>
+                  <xdr:twoCellAnchor>
+                    <xdr:from><xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>3</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+                    <xdr:to><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>3</xdr:row><xdr:rowOff>127000</xdr:rowOff></xdr:to>
+                    <xdr:cxnSp>
+                      <xdr:spPr><a:prstGeom prst="straightConnector1"/><a:ln w="19050"><a:solidFill><a:srgbClr val="EF4444"/></a:solidFill><a:tailEnd type="triangle"/></a:ln></xdr:spPr>
+                    </xdr:cxnSp>
+                  </xdr:twoCellAnchor>
+                </xdr:wsDr>"#,
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+
+        let wb = parse_xlsx_bytes(&cursor.into_inner()).expect("parse xlsx shapes");
+        assert_eq!(wb.sheets[0].drawings.len(), 2);
+        let mut fonts = FontManager::new();
+        let res = layout_workbook_print(&wb, &mut fonts);
+        let cmds = &res.scene.pages[0].cmds;
+        let shapes = cmds
+            .iter()
+            .filter(
+                |c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "drawing_shape"),
+            )
+            .count();
+        let arrows = cmds
+            .iter()
+            .filter(|c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "drawing_shape_arrow"))
+            .count();
+        assert_eq!(shapes, 1, "rightArrow preset shape must render filled path");
+        assert_eq!(
+            arrows, 1,
+            "cxnSp connector tailEnd=triangle must render arrow head"
+        );
     }
 }

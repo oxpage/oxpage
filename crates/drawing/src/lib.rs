@@ -8,6 +8,12 @@
     clippy::print_stderr
 )]
 
+pub mod preset_shapes;
+pub use preset_shapes::{
+    ALL_187_PRESET_SHAPES, GuideEnv, PathEndpoints, append_elliptical_arc, build_arrow_head,
+    build_preset_shape_ops, path_endpoints, place_shape_ops,
+};
+
 use oxpage_model::*;
 
 #[derive(Debug, Clone)]

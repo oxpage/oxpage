@@ -531,6 +531,25 @@ pub struct DocxShape {
     pub line_from: Option<(f64, f64)>,
     pub line_to: Option<(f64, f64)>,
     pub vml_path: Option<String>,
+    /// Exact ECMA-376 `a:prstGeom` preset name (all 187 standard shapes, e.g. `rightArrow`, `star5`, `flowChartDecision`).
+    #[serde(default)]
+    pub prst_geom: Option<String>,
+    /// DrawingML `a:avLst` adjustment guide values (`name`, value in 1/100000 units).
+    #[serde(default)]
+    pub av_guides: Vec<(String, i64)>,
+    /// Optional line start arrow head (`triangle`, `stealth`, `diamond`, `oval`, `arrow`).
+    #[serde(default)]
+    pub head_end: Option<String>,
+    /// Optional line end arrow head (`triangle`, `stealth`, `diamond`, `oval`, `arrow`).
+    #[serde(default)]
+    pub tail_end: Option<String>,
+    #[serde(default)]
+    pub flip_h: bool,
+    #[serde(default)]
+    pub flip_v: bool,
+    /// Child shapes for `<wpg:wgp>` DrawingML group shapes (coordinates in points relative to group origin).
+    #[serde(default)]
+    pub children: Vec<DocxShape>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -1566,6 +1566,22 @@ pub enum DrawingObjectKind {
         text: Option<String>,
         fill: Option<Rgba>,
         stroke: Option<Rgba>,
+        #[serde(default)]
+        prst_geom: Option<String>,
+        #[serde(default)]
+        av_guides: Vec<(String, i64)>,
+        #[serde(default)]
+        stroke_width_pt: f64,
+        #[serde(default)]
+        head_end: Option<String>,
+        #[serde(default)]
+        tail_end: Option<String>,
+        #[serde(default)]
+        rot_deg: f64,
+        #[serde(default)]
+        flip_h: bool,
+        #[serde(default)]
+        flip_v: bool,
     },
 }
 

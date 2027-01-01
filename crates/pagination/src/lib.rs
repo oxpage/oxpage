@@ -1305,6 +1305,100 @@ fn emit_non_textbox_shape(
     bbox_pt: [f64; 4],
     fonts: &mut FontManager,
 ) {
+    // DrawingML Group Shape (`<wpg:wgp>`) -> recursively emit child shapes & child textboxes
+    if !shape.children.is_empty() {
+        let gw = (bbox_pt[2] - bbox_pt[0]).max(1.0);
+        let gh = (bbox_pt[3] - bbox_pt[1]).max(1.0);
+        let sx = if shape.width_pt > 0.5 {
+            gw / shape.width_pt
+        } else {
+            1.0
+        };
+        let sy = if shape.height_pt > 0.5 {
+            gh / shape.height_pt
+        } else {
+            1.0
+        };
+        for child in &shape.children {
+            let cx0 = bbox_pt[0] + child.x_pt * sx;
+            let cy0 = bbox_pt[1] + child.y_pt * sy;
+            let cx1 = cx0 + child.width_pt * sx;
+            let cy1 = cy0 + child.height_pt * sy;
+            let cbb = [cx0, cy0, cx1, cy1];
+            emit_non_textbox_shape(doc, page, child, cbb, fonts);
+
+            if !child.textbox_blocks.is_empty() && page.build_scene {
+                let mut text_lines = Vec::new();
+                for blk in &child.textbox_blocks {
+                    if let Block::Paragraph(p) = blk {
+                        let s: String = p
+                            .items
+                            .iter()
+                            .filter_map(|it| match it {
+                                ParaItem::Run(r) => match &r.content {
+                                    RunContent::Text(t) => Some(t.as_str()),
+                                    _ => None,
+                                },
+                                ParaItem::Math(_) => None,
+                            })
+                            .collect();
+                        let trimmed = s.trim();
+                        if !trimmed.is_empty() {
+                            text_lines.push(trimmed.to_string());
+                        }
+                    }
+                }
+                if !text_lines.is_empty() {
+                    let cw = (cx1 - cx0).max(4.0);
+                    let ch = (cy1 - cy0).max(4.0);
+                    let fs = 10.0_f64.min((ch * 0.42).max(7.5));
+                    let fill_rgba = child.fill_color.as_deref().and_then(Rgba::from_hex);
+                    let fg = if let Some(bg) = fill_rgba {
+                        let lum = 0.2126 * (bg.r as f64)
+                            + 0.7152 * (bg.g as f64)
+                            + 0.0722 * (bg.b as f64);
+                        if lum < 145.0 {
+                            Rgba::WHITE
+                        } else {
+                            Rgba::rgb(0x1E, 0x29, 0x3B)
+                        }
+                    } else {
+                        Rgba::rgb(0x1E, 0x29, 0x3B)
+                    };
+                    let lh = fs * 1.25;
+                    let start_y = cy0 + (ch - (text_lines.len() as f64) * lh) * 0.5 + fs * 0.85;
+                    for (li, line) in text_lines.iter().enumerate() {
+                        let lw: f64 = line
+                            .chars()
+                            .map(|c| {
+                                let lf = fonts.resolve_for_char("Microsoft YaHei", false, false, c);
+                                lf.glyph_advance_pt(c, fs).1
+                            })
+                            .sum();
+                        let cmd = SceneCmd::DrawText(SceneText {
+                            text: line.clone(),
+                            font: "Microsoft YaHei".to_string(),
+                            size_pt: fs,
+                            color: fg,
+                            bold: false,
+                            italic: false,
+                            x_pt: (cx0 + (cw - lw) * 0.5).max(cx0 + 2.0),
+                            y_baseline_pt: start_y + (li as f64) * lh,
+                            width_pt: lw,
+                            transform: Affine2D::identity(),
+                        });
+                        if child.behind_doc {
+                            page.scene_behind.push(cmd);
+                        } else {
+                            page.scene_fg.push(cmd);
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    }
+
     if let Some(ref rid) = shape.rid {
         let img = LayoutImage {
             name: rid.clone(),
@@ -1316,6 +1410,7 @@ fn emit_non_textbox_shape(
         };
         page.emit_image_scene(doc, &img, 0.0, shape.rot_deg, fonts);
         page.images.push(img);
+        return;
     } else if shape.kind == ShapeKind::Line {
         let (x0, y0, x1, y1) =
             if let (Some((fx, fy)), Some((tx, ty))) = (shape.line_from, shape.line_to) {
@@ -4152,6 +4247,110 @@ mod tests {
         assert_eq!(
             raw_imgs, 0,
             "Charts & SmartArt must render as vector SceneCmds, not broken DrawImage"
+        );
+    }
+
+    #[test]
+    fn renders_docx_wpg_group_187_preset_shapes_and_arrow_connectors() {
+        let mut fonts = FontManager::new_empty();
+        let mut doc = Document::default();
+
+        // Grouped flowchart: Star5 node + Arrow connector + Decision diamond with textbox
+        let group = DocxShape {
+            kind: ShapeKind::Custom,
+            inline: true,
+            width_pt: 300.0,
+            height_pt: 100.0,
+            children: vec![
+                DocxShape {
+                    kind: ShapeKind::Rect,
+                    x_pt: 0.0,
+                    y_pt: 10.0,
+                    width_pt: 80.0,
+                    height_pt: 80.0,
+                    prst_geom: Some("star5".to_string()),
+                    fill_color: Some("4472C4".to_string()),
+                    stroke_color: Some("1E293B".to_string()),
+                    stroke_width_pt: 1.0,
+                    textbox_blocks: vec![Block::Paragraph(text_para("Start"))],
+                    ..DocxShape::default()
+                },
+                DocxShape {
+                    kind: ShapeKind::Line,
+                    x_pt: 85.0,
+                    y_pt: 50.0,
+                    width_pt: 70.0,
+                    height_pt: 1.0,
+                    prst_geom: Some("straightConnector1".to_string()),
+                    stroke_color: Some("1E293B".to_string()),
+                    stroke_width_pt: 1.5,
+                    tail_end: Some("triangle".to_string()),
+                    ..DocxShape::default()
+                },
+                DocxShape {
+                    kind: ShapeKind::Rect,
+                    x_pt: 160.0,
+                    y_pt: 10.0,
+                    width_pt: 110.0,
+                    height_pt: 80.0,
+                    prst_geom: Some("flowChartDecision".to_string()),
+                    fill_color: Some("10B981".to_string()),
+                    stroke_color: Some("064E3B".to_string()),
+                    stroke_width_pt: 1.0,
+                    textbox_blocks: vec![Block::Paragraph(text_para("Check"))],
+                    ..DocxShape::default()
+                },
+            ],
+            ..DocxShape::default()
+        };
+
+        doc.sections.push(Section {
+            props: SectionProps::default(),
+            blocks: vec![Block::Paragraph(Paragraph {
+                items: vec![ParaItem::Run(Run {
+                    rpr: RunProps::default(),
+                    content: RunContent::Shape(Box::new(group)),
+                })],
+                ..Paragraph::default()
+            })],
+        });
+
+        let (_layout, scene) =
+            paginate_core(&doc, &mut fonts, DocxPaginationOptions::default(), true);
+        let cmds = &scene.expect("scene").pages[0].cmds;
+
+        let fills = cmds
+            .iter()
+            .filter(
+                |c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "vml-shape-fill"),
+            )
+            .count();
+        let strokes = cmds
+            .iter()
+            .filter(|c| matches!(c, SceneCmd::StrokePath { tag: Some(t), .. } if t == "vml-shape-stroke"))
+            .count();
+        let arrows = cmds
+            .iter()
+            .filter(
+                |c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "vml-shape-arrow"),
+            )
+            .count();
+        let has_start = cmds
+            .iter()
+            .any(|c| matches!(c, SceneCmd::DrawText(t) if t.text == "Start"));
+        let has_check = cmds
+            .iter()
+            .any(|c| matches!(c, SceneCmd::DrawText(t) if t.text == "Check"));
+
+        assert_eq!(fills, 2, "star5 + flowChartDecision must emit filled paths");
+        assert_eq!(strokes, 3, "all 3 grouped shapes must emit strokes");
+        assert_eq!(
+            arrows, 1,
+            "straightConnector1 tailEnd=triangle must emit arrow head"
+        );
+        assert!(
+            has_start && has_check,
+            "grouped shape textbox labels must render"
         );
     }
 }

@@ -2422,6 +2422,14 @@ struct AnchorBuilder {
     shape_text: String,
     shape_fill: Option<Rgba>,
     shape_stroke: Option<Rgba>,
+    shape_prst: Option<String>,
+    shape_av_guides: Vec<(String, i64)>,
+    shape_stroke_width_pt: f64,
+    shape_head_end: Option<String>,
+    shape_tail_end: Option<String>,
+    shape_rot_deg: f64,
+    shape_flip_h: bool,
+    shape_flip_v: bool,
 }
 
 fn parse_drawing_xml(
@@ -2487,13 +2495,35 @@ fn parse_drawing_xml(
                     }
                     "from" => in_from = true,
                     "to" => in_to = true,
-                    "sp" => {
+                    "sp" | "cxnSp" => {
                         if let Some(ref mut a) = cur {
                             a.is_shape = true;
                         }
                     }
-                    "ln" => in_ln = true,
+                    "ln" => {
+                        in_ln = true;
+                        if let Some(ref mut a) = cur
+                            && let Some(w) = attr_val(&e, "w").and_then(|v| v.parse::<i64>().ok())
+                        {
+                            a.shape_stroke_width_pt = (w as f64) / 12700.0;
+                        }
+                    }
                     "solidFill" => in_solid_fill = true,
+                    "xfrm" => {
+                        if let Some(ref mut a) = cur {
+                            if let Some(rot) =
+                                attr_val(&e, "rot").and_then(|v| v.parse::<i64>().ok())
+                            {
+                                a.shape_rot_deg = (rot as f64) / 60000.0;
+                            }
+                            if attr_val(&e, "flipH").is_some_and(|v| v == "1" || v == "true") {
+                                a.shape_flip_h = true;
+                            }
+                            if attr_val(&e, "flipV").is_some_and(|v| v == "1" || v == "true") {
+                                a.shape_flip_v = true;
+                            }
+                        }
+                    }
                     "cNvPr" => {
                         if let Some(ref mut a) = cur
                             && let Some(n) = attr_val(&e, "name")
@@ -2533,11 +2563,63 @@ fn parse_drawing_xml(
                             a.chart_rid = attr_val(&e, "id");
                         }
                     }
+                    "prstGeom" => {
+                        if let Some(ref mut a) = cur
+                            && let Some(p) = attr_val(&e, "prst")
+                        {
+                            a.shape_prst = Some(p);
+                        }
+                    }
+                    "gd" => {
+                        if let Some(ref mut a) = cur
+                            && let (Some(name), Some(fmla)) =
+                                (attr_val(&e, "name"), attr_val(&e, "fmla"))
+                            && let Ok(val) = fmla
+                                .trim()
+                                .strip_prefix("val ")
+                                .unwrap_or(fmla.trim())
+                                .trim()
+                                .parse::<i64>()
+                        {
+                            a.shape_av_guides.push((name, val));
+                        }
+                    }
+                    "headEnd" if in_ln => {
+                        if let Some(ref mut a) = cur {
+                            a.shape_head_end = attr_val(&e, "type").filter(|t| t != "none");
+                        }
+                    }
+                    "tailEnd" if in_ln => {
+                        if let Some(ref mut a) = cur {
+                            a.shape_tail_end = attr_val(&e, "type").filter(|t| t != "none");
+                        }
+                    }
                     "srgbClr" => {
                         if let (Some(a), Some(c)) = (
                             &mut cur,
                             attr_val(&e, "val").and_then(|h| Rgba::from_hex(&h)),
                         ) {
+                            if in_ln {
+                                a.shape_stroke = Some(c);
+                            } else if in_solid_fill {
+                                a.shape_fill = Some(c);
+                            }
+                        }
+                    }
+                    "schemeClr" => {
+                        if let (Some(a), Some(val)) = (&mut cur, attr_val(&e, "val"))
+                            && let Some(c) = match val.as_str() {
+                                "accent1" => Rgba::from_hex("4472C4"),
+                                "accent2" => Rgba::from_hex("ED7D31"),
+                                "accent3" => Rgba::from_hex("A5A5A5"),
+                                "accent4" => Rgba::from_hex("FFC000"),
+                                "accent5" => Rgba::from_hex("5B9BD5"),
+                                "accent6" => Rgba::from_hex("70AD47"),
+                                "dk1" | "tx1" => Rgba::from_hex("1E293B"),
+                                "lt1" | "bg1" => Rgba::from_hex("FFFFFF"),
+                                _ => None,
+                            }
+                        {
                             if in_ln {
                                 a.shape_stroke = Some(c);
                             } else if in_solid_fill {
@@ -2606,11 +2688,63 @@ fn parse_drawing_xml(
                             a.chart_rid = attr_val(&e, "id");
                         }
                     }
+                    "prstGeom" => {
+                        if let Some(ref mut a) = cur
+                            && let Some(p) = attr_val(&e, "prst")
+                        {
+                            a.shape_prst = Some(p);
+                        }
+                    }
+                    "gd" => {
+                        if let Some(ref mut a) = cur
+                            && let (Some(name), Some(fmla)) =
+                                (attr_val(&e, "name"), attr_val(&e, "fmla"))
+                            && let Ok(val) = fmla
+                                .trim()
+                                .strip_prefix("val ")
+                                .unwrap_or(fmla.trim())
+                                .trim()
+                                .parse::<i64>()
+                        {
+                            a.shape_av_guides.push((name, val));
+                        }
+                    }
+                    "headEnd" if in_ln => {
+                        if let Some(ref mut a) = cur {
+                            a.shape_head_end = attr_val(&e, "type").filter(|t| t != "none");
+                        }
+                    }
+                    "tailEnd" if in_ln => {
+                        if let Some(ref mut a) = cur {
+                            a.shape_tail_end = attr_val(&e, "type").filter(|t| t != "none");
+                        }
+                    }
                     "srgbClr" => {
                         if let (Some(a), Some(c)) = (
                             &mut cur,
                             attr_val(&e, "val").and_then(|h| Rgba::from_hex(&h)),
                         ) {
+                            if in_ln {
+                                a.shape_stroke = Some(c);
+                            } else if in_solid_fill {
+                                a.shape_fill = Some(c);
+                            }
+                        }
+                    }
+                    "schemeClr" => {
+                        if let (Some(a), Some(val)) = (&mut cur, attr_val(&e, "val"))
+                            && let Some(c) = match val.as_str() {
+                                "accent1" => Rgba::from_hex("4472C4"),
+                                "accent2" => Rgba::from_hex("ED7D31"),
+                                "accent3" => Rgba::from_hex("A5A5A5"),
+                                "accent4" => Rgba::from_hex("FFC000"),
+                                "accent5" => Rgba::from_hex("5B9BD5"),
+                                "accent6" => Rgba::from_hex("70AD47"),
+                                "dk1" | "tx1" => Rgba::from_hex("1E293B"),
+                                "lt1" | "bg1" => Rgba::from_hex("FFFFFF"),
+                                _ => None,
+                            }
+                        {
                             if in_ln {
                                 a.shape_stroke = Some(c);
                             } else if in_solid_fill {
@@ -2867,6 +3001,14 @@ fn finalize_drawing_object(
                     },
                     fill: ab.shape_fill,
                     stroke: ab.shape_stroke,
+                    prst_geom: ab.shape_prst,
+                    av_guides: ab.shape_av_guides,
+                    stroke_width_pt: ab.shape_stroke_width_pt,
+                    head_end: ab.shape_head_end,
+                    tail_end: ab.shape_tail_end,
+                    rot_deg: ab.shape_rot_deg,
+                    flip_h: ab.shape_flip_h,
+                    flip_v: ab.shape_flip_v,
                 },
             },
             None,
