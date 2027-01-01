@@ -13,6 +13,7 @@ pub mod layout;
 pub mod model;
 pub mod parser;
 pub mod preset_shapes;
+pub(crate) mod smartart_layout;
 pub mod text;
 pub mod theme;
 
@@ -3127,5 +3128,110 @@ mod tests {
             !has_fallback,
             "mc:Fallback shape must not render when ChartEx succeeds"
         );
+    }
+
+    #[test]
+    fn test_uncached_smartart_auto_layouts_process_cycle_hierarchy_matrix_list_pyramid() {
+        let pres_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+  <p:sldSz cx="9144000" cy="5143500"/>
+</p:presentation>"#;
+
+        let pres_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+</Relationships>"#;
+
+        let slide_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdDm" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/>
+  <Relationship Id="rIdLo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramLayout" Target="../diagrams/layout1.xml"/>
+</Relationships>"#;
+
+        let slide_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+       xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+       xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"
+       xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <p:cSld><p:spTree>
+    <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
+    <p:graphicFrame>
+      <p:nvGraphicFramePr><p:cNvPr id="2" name="SmartArt"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+      <p:xfrm><a:off x="457200" y="457200"/><a:ext cx="8229600" cy="4114800"/></p:xfrm>
+      <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram">
+        <dgm:relIds r:dm="rIdDm" r:lo="rIdLo"/>
+      </a:graphicData></a:graphic>
+    </p:graphicFrame>
+  </p:spTree></p:cSld>
+</p:sld>"#;
+
+        // Hierarchy / OrgChart with parent-child cxnLst and ZERO cached drawing*.xml
+        let data_hier = br#"<?xml version="1.0" encoding="UTF-8"?>
+<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"
+               xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <dgm:ptLst>
+    <dgm:pt modelId="1" type="node"><dgm:t><a:p><a:r><a:t>CEO</a:t></a:r></a:p></dgm:t></dgm:pt>
+    <dgm:pt modelId="2" type="node"><dgm:t><a:p><a:r><a:t>Engineering</a:t></a:r></a:p></dgm:t></dgm:pt>
+    <dgm:pt modelId="3" type="node"><dgm:t><a:p><a:r><a:t>Product</a:t></a:r></a:p></dgm:t></dgm:pt>
+  </dgm:ptLst>
+  <dgm:cxnLst>
+    <dgm:cxn type="parOf" srcId="1" destId="2"/>
+    <dgm:cxn type="parOf" srcId="1" destId="3"/>
+  </dgm:cxnLst>
+</dgm:dataModel>"#;
+
+        for layout_id in [
+            "urn:microsoft.com/office/officeart/2005/8/layout/orgChart1",
+            "urn:microsoft.com/office/officeart/2005/8/layout/hProcess1",
+            "urn:microsoft.com/office/officeart/2005/8/layout/cycle1",
+            "urn:microsoft.com/office/officeart/2005/8/layout/matrix1",
+            "urn:microsoft.com/office/officeart/2005/8/layout/vList1",
+            "urn:microsoft.com/office/officeart/2005/8/layout/pyramid1",
+        ] {
+            let lo_xml = format!(
+                r#"<dgm:layoutDef xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" uniqueId="{layout_id}"/>"#
+            );
+            let bytes = make_zip(&[
+                ("ppt/presentation.xml", pres_xml),
+                ("ppt/_rels/presentation.xml.rels", pres_rels),
+                ("ppt/slides/slide1.xml", slide_xml),
+                ("ppt/slides/_rels/slide1.xml.rels", slide_rels),
+                ("ppt/diagrams/data1.xml", data_hier),
+                ("ppt/diagrams/layout1.xml", lo_xml.as_bytes()),
+            ]);
+
+            let doc = parse_pptx_bytes(&bytes).expect("parse uncached smartart pptx");
+            let SlideElement::SmartArt(sa) = &doc.slides[0].elements[0] else {
+                panic!("expected SmartArt element for {layout_id}");
+            };
+            assert!(
+                sa.drawing_path.is_none(),
+                "fixture intentionally omits drawing*.xml"
+            );
+            assert!(
+                sa.fallback_elements.len() >= 3,
+                "expected auto-synthesized shapes for {layout_id}, got {}",
+                sa.fallback_elements.len()
+            );
+
+            let mut fonts = FontManager::new_empty();
+            let res = layout_presentation(&doc, &mut fonts);
+            let all_text: String = res.scene.pages[0]
+                .cmds
+                .iter()
+                .filter_map(|c| match c {
+                    oxpage_model::SceneCmd::DrawText(t) => Some(t.text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            for expected in ["CEO", "Engineering", "Product"] {
+                assert!(
+                    all_text.contains(expected),
+                    "layout {layout_id} missing '{expected}' in rendered text: {all_text}"
+                );
+            }
+        }
     }
 }

@@ -1199,22 +1199,34 @@ fn parse_graphic_frame(
         })));
     }
 
-    // 3. SmartArt (`dgm:relIds`) -> resolve fallback `ppt/diagrams/drawing*.xml`
+    // 3. SmartArt (`dgm:relIds`) -> resolve cached `ppt/diagrams/drawing*.xml`, or auto-synthesize
+    //    native vector shapes (Process / List / Cycle / Hierarchy / Matrix / Pyramid) from
+    //    `ppt/diagrams/data*.xml` + `layout*.xml` when the cached drawing part is omitted.
     if let Some(rel_ids) = graphic_data.child("relIds") {
         let mut drawing_path: Option<String> = None;
+        let dm_bytes: Option<&Vec<u8>> = rel_ids
+            .attr_rel("dm")
+            .and_then(|rid| rels.get(rid))
+            .and_then(|e| files.get(&e.target));
+        let dm_target: Option<&str> = rel_ids
+            .attr_rel("dm")
+            .and_then(|rid| rels.get(rid))
+            .map(|e| e.target.as_str());
+        let lo_bytes: Option<&Vec<u8>> = rel_ids
+            .attr_rel("lo")
+            .and_then(|rid| rels.get(rid))
+            .and_then(|e| files.get(&e.target));
 
         // First try resolving via dataModel (`r:dm` -> data*.xml -> `<dsp:dataModelExt relId="..."/>`)
-        if let Some(dm_rid) = rel_ids.attr_rel("dm")
-            && let Some(dm_entry) = rels.get(dm_rid)
-            && let Some(dm_bytes) = files.get(&dm_entry.target)
-            && let Ok(dm_root) = parse_xml_tree(dm_bytes)
+        if let (Some(dm_b), Some(dm_tgt)) = (dm_bytes, dm_target)
+            && let Ok(dm_root) = parse_xml_tree(dm_b)
             && let Some(ext) = dm_root.find_descendant("dataModelExt")
             && let Some(drw_rid) = ext.attr("relId")
         {
             if let Some(drw_entry) = rels.get(drw_rid) {
                 drawing_path = Some(drw_entry.target.clone());
             } else {
-                let dm_rels = parse_rels(files, &dm_entry.target);
+                let dm_rels = parse_rels(files, dm_tgt);
                 if let Some(drw_entry) = dm_rels.get(drw_rid) {
                     drawing_path = Some(drw_entry.target.clone());
                 }
@@ -1242,6 +1254,18 @@ fn parse_graphic_frame(
             if let Some(sp_tree) = droot.find_descendant("spTree") {
                 fallback_elements = parse_sp_tree(sp_tree, &drels, files);
             }
+        }
+
+        // If no cached `drawing*.xml` shapes exist, auto-synthesize layout from `data*.xml` + `layout*.xml`
+        if fallback_elements.is_empty()
+            && let Some(dm_b) = dm_bytes
+        {
+            fallback_elements = crate::smartart_layout::synthesize_pptx_smartart(
+                dm_b,
+                lo_bytes.map(Vec::as_slice),
+                xfrm.ext_cx,
+                xfrm.ext_cy,
+            );
         }
 
         return Some(SlideElement::SmartArt(Box::new(SmartArtNode {
