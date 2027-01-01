@@ -19,9 +19,9 @@ flowchart LR
 
     subgraph Parsers["Format Parsers & Solvers"]
         PDOCX["oxpage-docx + oxpage-math"]
-        PPPTX["oxpage-pptx (187 prstGeom)"]
-        PXLSX["oxpage-xlsx (120+ Formulas / SoA Grid)"]
-        PCHART["oxpage-chart (Shared c:chartSpace)"]
+        PPPTX["oxpage-pptx (187 prstGeom + WordArt + SmartArt)"]
+        PXLSX["oxpage-xlsx (140+ Excel 365 Formulas / SoA Grid)"]
+        PCHART["oxpage-chart (c:chartSpace + cx:chartSpace ChartEx)"]
     end
 
     subgraph Layout["Shared Typography & Layout"]

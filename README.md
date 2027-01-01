@@ -15,6 +15,8 @@
 </p>
 
 <p align="center">
+  <a href="https://crates.io/crates/oxpage"><img src="https://img.shields.io/crates/v/oxpage.svg" alt="crates.io: oxpage" /></a>
+  <a href="https://www.npmjs.com/package/oxpage"><img src="https://img.shields.io/npm/v/oxpage.svg" alt="npm: oxpage" /></a>
   <img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-2563eb.svg" alt="License: MIT OR Apache-2.0" />
   <img src="https://img.shields.io/badge/rust-2024%20(MSRV%201.88)-orange.svg" alt="Rust Edition 2024" />
   <img src="https://img.shields.io/badge/unsafe-forbid-10b981.svg" alt="unsafe_code forbid" />
@@ -93,6 +95,10 @@ Every image below is rendered directly from the original showcase documents in [
 
 ### Rust (`oxpage` facade crate)
 
+```bash
+cargo add oxpage
+```
+
 ```rust
 let mut doc = oxpage::open("examples/samples/oxpage-whitepaper-en.docx")?;
 doc.export_pdf("whitepaper.pdf")?;
@@ -102,14 +108,14 @@ doc.export_pngs("./out", 150.0)?;
 ### CLI (`oxpage`)
 
 ```bash
-cargo build --release -p oxpage-cli
+cargo install oxpage-cli
 
 # Inspect document pages, dimensions, and sheet names
-./target/release/oxpage info examples/samples/oxpage-benchmark-en.xlsx
+oxpage info examples/samples/oxpage-benchmark-en.xlsx
 
 # Render DOCX / PPTX / XLSX / CSV / legacy Office to PNG, SVG, or vector PDF
-./target/release/oxpage render examples/samples/oxpage-launch-deck-en.pptx -o ./out --format png --dpi 150
-./target/release/oxpage render examples/samples/oxpage-whitepaper-en.docx -o ./whitepaper.pdf --format pdf
+oxpage render examples/samples/oxpage-launch-deck-en.pptx -o ./out --format png --dpi 150
+oxpage render examples/samples/oxpage-whitepaper-en.docx -o ./whitepaper.pdf --format pdf
 ```
 
 ### Browser & WebAssembly (`oxpage`)

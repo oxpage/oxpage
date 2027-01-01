@@ -56,11 +56,12 @@ export const DOCS_CONTENT: Record<Lang, DocsBundle> = {
           {
             id: "rust-install",
             title: "Rust (3 Lines)",
-            paragraphs: ["Add the oxpage crate to parse and export with automatic font loading:"],
+            paragraphs: ["Install oxpage from crates.io (cargo add oxpage) to parse and export with automatic font loading:"],
             codeTabs: [
               {
                 label: "Rust",
-                code: `let mut doc = oxpage::open("examples/samples/oxpage-whitepaper-en.docx")?;
+                code: `// cargo add oxpage
+let mut doc = oxpage::open("examples/samples/oxpage-whitepaper-en.docx")?;
 doc.export_pdf("whitepaper.pdf")?;
 doc.export_pngs("./out", 150.0)?;`,
               },
@@ -82,9 +83,10 @@ for path in ["report.docx", "deck.pptx", "model.xlsx"] {
             table: {
               headers: ["Format", "Extensions", "Status", "Highlights"],
               rows: [
-                ["Word", ".docx", "Production", "OpenType shaping, CJK kinsoku, tables, DrawingML/VML, OMML math, dynamic fields"],
-                ["Slides", ".pptx", "Production", "187 ECMA-376 preset shapes, linear-RGB colors, effects, EMF/WMF/SVG, charts"],
-                ["Sheets", ".xlsx, .xlsm", "Production", "1M-row columnar SoA grid, 120+ formulas, numFmts, data bars, charts, print/viewport"],
+                ["Word", ".docx", "Production", "OpenType shaping, CJK kinsoku & Founder fonts, vertical cells/textboxes, header watermarks, tables, DrawingML/VML, OMML math"],
+                ["Slides", ".pptx", "Production", "187 preset shapes, gradient WordArt & per-run effects, uncached SmartArt auto-layout, video/audio poster badges, ChartEx, EMF/WMF/SVG"],
+                ["Sheets", ".xlsx, .xlsm", "Production", "1M-row columnar SoA grid, 140+ Excel 365 formulas & spill, ChartEx live hydration, multi-level PivotTables, print header/footer codes"],
+                ["Charts", "c: & cx:chartSpace", "Shared", "Classic + Office 2016+ ChartEx (Waterfall/Funnel/Treemap/Sunburst/Box/Pareto), trendlines (Eq/R²) & X/Y error bars"],
                 ["Data", ".csv, .tsv", "Production", "Automatic UTF-8 / GBK detection via chardetng"],
                 ["Encrypted", "OOXML AES", "Production", "MS-OFFCRYPTO Standard & Agile password decryption"],
                 ["WPS", ".wps, .et, .dps", "Preview", "Automatic OOXML ZIP / OLE2 container routing"],
@@ -108,9 +110,10 @@ for path in ["report.docx", "deck.pptx", "model.xlsx"] {
             table: {
               headers: ["Category", "Extensions", "Status", "Capabilities"],
               rows: [
-                ["Word", ".docx", "Production", "Styles, rustybuzz shaping, CJK kinsoku, BiDi, headers/footers, cross-page tables, DrawingML/VML, OMML math"],
-                ["Slides", ".pptx", "Production", "Master/Layout inheritance, 187 preset shapes, linear-RGB, gradients, tableStyles, normAutofit, effects, EMF/WMF/SVG"],
-                ["Sheets", ".xlsx, .xlsm", "Production", "1M-row SoA grid, 120+ formulas + spill, numFmts, data bars/scales/icons, PivotTable caches, print & viewport"],
+                ["Word", ".docx", "Production", "Styles, rustybuzz shaping, CJK kinsoku & Founder font aliases, vertical cells/textboxes (tbRl/btLr/eaVert), header text/image watermarks, cross-page tables, DrawingML/VML, OMML"],
+                ["Slides", ".pptx", "Production", "Master/Layout inheritance, 187 preset shapes, gradient WordArt + outline + per-run effects, uncached SmartArt 6-family auto-layout, embedded video/audio poster badges, linear-RGB, EMF/WMF/SVG"],
+                ["Sheets", ".xlsx, .xlsm", "Production", "1M-row SoA grid, 140+ Excel 365 formulas (VSTACK/HSTACK/TAKE/DROP/TOCOL/XNPV/XIRR) + spill, ChartEx <cx:f> hydration, multi-level PivotTables, print header/footer codes, data bars/icons"],
+                ["Charts", "c: & cx:chartSpace", "Shared", "Column/Bar/Line/Area/Pie/Scatter/Radar/Combo + ChartEx (Waterfall, Funnel, 2-level Treemap, Sunburst, Box & Whisker, Histogram/Pareto) + trendlines (Eq/R²) & X/Y error bars"],
                 ["CSV/TSV", ".csv, .tsv", "Production", "Auto UTF-8 / GBK detection into the spreadsheet layout engine"],
                 ["Encrypted", ".docx / .pptx / .xlsx", "Production", "Pure-Rust MS-OFFCRYPTO Standard & Agile AES decryption"],
                 ["WPS", ".wps, .et, .dps", "Preview", "Magic-byte routing for OOXML ZIP or OLE2 containers"],
@@ -654,11 +657,11 @@ if (queryLocalFonts) {
             codeTabs: [
               {
                 label: "Examples",
-                code: `cargo build --release -p oxpage-cli
+                code: `cargo install oxpage-cli
 
-./target/release/oxpage info examples/samples/oxpage-benchmark-en.xlsx
-./target/release/oxpage render examples/samples/oxpage-launch-deck-en.pptx -o ./out --format png --dpi 150
-./target/release/oxpage render examples/samples/oxpage-whitepaper-en.docx -o ./out.pdf --format pdf`,
+oxpage info examples/samples/oxpage-benchmark-en.xlsx
+oxpage render examples/samples/oxpage-launch-deck-en.pptx -o ./out --format png --dpi 150
+oxpage render examples/samples/oxpage-whitepaper-en.docx -o ./out.pdf --format pdf`,
               },
             ],
           },
@@ -679,7 +682,7 @@ if (queryLocalFonts) {
               headers: ["Layer", "Crates", "Responsibility"],
               rows: [
                 ["Facade & Apps", "oxpage, oxpage-cli, oxpage-wasm", "Ergonomic 3-line Rust API, CLI binary, and WebAssembly bindings"],
-                ["Format Engines", "oxpage-docx, oxpage-pptx, oxpage-xlsx, oxpage-legacy, oxpage-chart, oxpage-math", "OOXML/OLE2 parsing, 187 preset shapes, 120+ formulas, shared charts, OMML"],
+                ["Format Engines", "oxpage-docx, oxpage-pptx, oxpage-xlsx, oxpage-legacy, oxpage-chart, oxpage-math", "OOXML/OLE2 parsing, 187 preset shapes, WordArt/SmartArt, 140+ Excel 365 formulas, ChartEx + trendlines, OMML"],
                 ["Typography & Layout", "oxpage-font, oxpage-shaping, oxpage-layout, oxpage-table, oxpage-pagination, oxpage-drawing", "fontdb + ttf-parser, rustybuzz + BiDi, CJK kinsoku, cross-page pagination"],
                 ["IR & Render", "oxpage-model, oxpage-render", "Shared ScenePage IR, security fuses, SVG, tiny-skia PNG, pdf-writer PDF"],
               ],
@@ -727,11 +730,12 @@ if (queryLocalFonts) {
           {
             id: "rust-install",
             title: "Rust 3 行接入",
-            paragraphs: ["引入 oxpage crate，自动加载系统或目录字体："],
+            paragraphs: ["从 crates.io 引入 oxpage（cargo add oxpage），自动加载系统或目录字体："],
             codeTabs: [
               {
                 label: "Rust",
-                code: `let mut doc = oxpage::open("examples/samples/oxpage-whitepaper-zh.docx")?;
+                code: `// cargo add oxpage
+let mut doc = oxpage::open("examples/samples/oxpage-whitepaper-zh.docx")?;
 doc.export_pdf("whitepaper.pdf")?;
 doc.export_pngs("./out", 150.0)?;`,
               },
@@ -753,9 +757,10 @@ for path in ["report.docx", "deck.pptx", "model.xlsx"] {
             table: {
               headers: ["格式", "扩展名", "状态", "核心能力"],
               rows: [
-                ["Word 文档", ".docx", "生产可用", "OpenType 塑形、中日韩禁则、跨页表、DrawingML/VML、OMML 数学公式、动态域"],
-                ["PPT 演示", ".pptx", "生产可用", "全量 187 种 ECMA-376 预设图形、Linear-RGB、特效滤镜、EMF/WMF/SVG、图表"],
-                ["Excel 表格", ".xlsx, .xlsm", "生产可用", "百万行列式 SoA 网格、120+ 实时公式、数字格式、条件格式数据条、原生图表"],
+                ["Word 文档", ".docx", "生产可用", "OpenType 塑形、CJK 禁则与方正公文字体映射、竖排表格/文本框、页眉斜排/图片水印、跨页表、OMML 公式"],
+                ["PPT 演示", ".pptx", "生产可用", "187 预设图形、渐变描边艺术字与单段特效、无缓存 SmartArt 自动布局、音视频封面标识、ChartEx、EMF/WMF/SVG"],
+                ["Excel 表格", ".xlsx, .xlsm", "生产可用", "百万行 SoA 网格、140+ Excel 365 实时公式与溢出、ChartEx 实时水合、多级透视表、打印页眉页脚码与虚拟视口"],
+                ["原生图表", "c: & cx:chartSpace", "三端共享", "经典图表 + ChartEx 6 类新图（瀑布/漏斗/树状/旭日/箱线/帕累托）、趋势线（公式/R²）与 X/Y 误差线"],
                 ["文本数据", ".csv, .tsv", "生产可用", "chardetng 自动识别 UTF-8 / GBK 编码并流式装载"],
                 ["加密文档", "OOXML 加密", "生产可用", "纯 Rust MS-OFFCRYPTO Standard / Agile 密码解密"],
                 ["WPS 容器", ".wps, .et, .dps", "预览兼容", "自动识别 OOXML ZIP 封装或 OLE2 容器并路由"],
@@ -779,9 +784,10 @@ for path in ["report.docx", "deck.pptx", "model.xlsx"] {
             table: {
               headers: ["类别", "扩展名", "状态", "核心能力"],
               rows: [
-                ["Word", ".docx", "生产可用", "样式继承、rustybuzz 塑形、CJK 禁则、BiDi、页眉页脚、跨页表、DrawingML/VML、OMML 公式"],
-                ["PPT", ".pptx", "生产可用", "母版/版式继承、187 预设图形、Linear-RGB、渐变、tableStyles、normAutofit、滤镜、EMF/WMF/SVG"],
-                ["Excel", ".xlsx, .xlsm", "生产可用", "百万行 SoA 网格、120+ 公式与溢出、数字格式、数据条/色阶/图标集、透视表缓存、分页与虚拟视口"],
+                ["Word", ".docx", "生产可用", "样式继承、rustybuzz 塑形、CJK 禁则与方正/公文字体映射、竖排单元格/文本框（tbRl/btLr/eaVert）、页眉文字/图片水印、跨页表、DrawingML/VML、OMML 公式"],
+                ["PPT", ".pptx", "生产可用", "母版/版式继承、187 预设图形、渐变描边艺术字与单段文字特效、无缓存 SmartArt 6 大类自动布局、音视频封面帧占位标识、Linear-RGB、EMF/WMF/SVG"],
+                ["Excel", ".xlsx, .xlsm", "生产可用", "百万行 SoA 网格、140+ Excel 365 公式（VSTACK/HSTACK/TAKE/DROP/TOCOL/XNPV/XIRR）与溢出、ChartEx <cx:f> 实时水合、多级透视表、打印页眉页脚码、条件格式"],
+                ["原生图表", "c: & cx:chartSpace", "三端共享", "柱/条/折线/面积/饼/散点/雷达/组合双轴 + ChartEx（瀑布/漏斗/双层树状/旭日/箱线/帕累托）+ 趋势线（公式与 R²）与 X/Y 误差线"],
                 ["CSV/TSV", ".csv, .tsv", "生产可用", "chardetng 自动识别 UTF-8 / GBK，直接进入表格排版"],
                 ["加密文档", ".docx / .pptx / .xlsx", "生产可用", "纯 Rust MS-OFFCRYPTO Standard / Agile AES 密码解密"],
                 ["WPS", ".wps, .et, .dps", "预览兼容", "按魔数自动路由 OOXML ZIP 或 OLE2 容器"],
@@ -1324,11 +1330,11 @@ if (queryLocalFonts) {
             codeTabs: [
               {
                 label: "命令示例",
-                code: `cargo build --release -p oxpage-cli
+                code: `cargo install oxpage-cli
 
-./target/release/oxpage info examples/samples/oxpage-benchmark-zh.xlsx
-./target/release/oxpage render examples/samples/oxpage-launch-deck-zh.pptx -o ./out --format png --dpi 150
-./target/release/oxpage render examples/samples/oxpage-whitepaper-zh.docx -o ./out.pdf --format pdf`,
+oxpage info examples/samples/oxpage-benchmark-zh.xlsx
+oxpage render examples/samples/oxpage-launch-deck-zh.pptx -o ./out --format png --dpi 150
+oxpage render examples/samples/oxpage-whitepaper-zh.docx -o ./out.pdf --format pdf`,
               },
             ],
           },
@@ -1349,7 +1355,7 @@ if (queryLocalFonts) {
               headers: ["层级", "核心 Crate", "职责"],
               rows: [
                 ["门面与应用", "oxpage, oxpage-cli, oxpage-wasm", "3 行 Rust 极简门面、独立命令行与 WebAssembly 绑定"],
-                ["格式引擎", "oxpage-docx, oxpage-pptx, oxpage-xlsx, oxpage-legacy, oxpage-chart, oxpage-math", "OOXML/OLE2 解析、187 预设图形、120+ 公式、共享图表、OMML 数学"],
+                ["格式引擎", "oxpage-docx, oxpage-pptx, oxpage-xlsx, oxpage-legacy, oxpage-chart, oxpage-math", "OOXML/OLE2 解析、187 预设图形、渐变艺术字/SmartArt、140+ Excel 365 公式、ChartEx/趋势线、OMML 数学"],
                 ["字体与排版", "oxpage-font, oxpage-shaping, oxpage-layout, oxpage-table, oxpage-pagination, oxpage-drawing", "fontdb + ttf-parser、rustybuzz + BiDi、CJK 禁则、跨页排版"],
                 ["统一 IR 与渲染", "oxpage-model, oxpage-render", "ScenePage 场景树、安全熔断、SVG、tiny-skia PNG 与 pdf-writer PDF"],
               ],

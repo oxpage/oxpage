@@ -15,6 +15,8 @@
 </p>
 
 <p align="center">
+  <a href="https://crates.io/crates/oxpage"><img src="https://img.shields.io/crates/v/oxpage.svg" alt="crates.io: oxpage" /></a>
+  <a href="https://www.npmjs.com/package/oxpage"><img src="https://img.shields.io/npm/v/oxpage.svg" alt="npm: oxpage" /></a>
   <img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-2563eb.svg" alt="MIT OR Apache-2.0" />
   <img src="https://img.shields.io/badge/rust-2024%20(MSRV%201.88)-orange.svg" alt="Rust Edition 2024" />
   <img src="https://img.shields.io/badge/unsafe-forbid-10b981.svg" alt="禁止 unsafe" />
@@ -91,6 +93,10 @@
 
 ### Rust 后端嵌入（统一门面 `oxpage`）
 
+```bash
+cargo add oxpage
+```
+
 ```rust
 let mut doc = oxpage::open("examples/samples/oxpage-whitepaper-zh.docx")?;
 doc.export_pdf("whitepaper.pdf")?;
@@ -100,14 +106,14 @@ doc.export_pngs("./out", 150.0)?;
 ### 命令行工具（`oxpage`）
 
 ```bash
-cargo build --release -p oxpage-cli
+cargo install oxpage-cli
 
 # 查看文档页数、页面物理尺寸与工作表列表
-./target/release/oxpage info examples/samples/oxpage-benchmark-zh.xlsx
+oxpage info examples/samples/oxpage-benchmark-zh.xlsx
 
 # 将 DOCX / PPTX / XLSX / CSV / 旧版 Office 渲染为 PNG、SVG 或矢量 PDF
-./target/release/oxpage render examples/samples/oxpage-launch-deck-zh.pptx -o ./out --format png --dpi 150
-./target/release/oxpage render examples/samples/oxpage-whitepaper-zh.docx -o ./whitepaper.pdf --format pdf
+oxpage render examples/samples/oxpage-launch-deck-zh.pptx -o ./out --format png --dpi 150
+oxpage render examples/samples/oxpage-whitepaper-zh.docx -o ./whitepaper.pdf --format pdf
 ```
 
 ### 浏览器 WebAssembly 离线预览（`oxpage`）
