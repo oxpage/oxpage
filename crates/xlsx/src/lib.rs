@@ -2317,4 +2317,127 @@ mod tests {
             "cxnSp connector tailEnd=triangle must render arrow head"
         );
     }
+
+    #[test]
+    fn test_xlsx_uncached_chartex_formula_hydration_and_hierarchy() {
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut cursor);
+            let opts = zip::write::SimpleFileOptions::default();
+
+            zip.start_file("xl/workbook.xml", opts).unwrap();
+            zip.write_all(
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+            )
+            .unwrap();
+            zip.start_file("xl/_rels/workbook.xml.rels", opts).unwrap();
+            zip.write_all(
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            )
+            .unwrap();
+            // Sparse 2-column parent/leaf hierarchy in A2:B5 + values in C2:C5 (C5 is an uncached formula =C2+C3!)
+            zip.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+            zip.write_all(
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                  <sheetData>
+                    <row r="1">
+                      <c r="A1" t="inlineStr"><is><t>Region</t></is></c>
+                      <c r="B1" t="inlineStr"><is><t>Product</t></is></c>
+                      <c r="C1" t="inlineStr"><is><t>Revenue</t></is></c>
+                    </row>
+                    <row r="2">
+                      <c r="A2" t="inlineStr"><is><t>APAC</t></is></c>
+                      <c r="B2" t="inlineStr"><is><t>Cloud</t></is></c>
+                      <c r="C2"><v>120</v></c>
+                    </row>
+                    <row r="3">
+                      <c r="B3" t="inlineStr"><is><t>AI</t></is></c>
+                      <c r="C3"><v>80</v></c>
+                    </row>
+                    <row r="4">
+                      <c r="A4" t="inlineStr"><is><t>EMEA</t></is></c>
+                      <c r="B4" t="inlineStr"><is><t>Cloud</t></is></c>
+                      <c r="C4"><v>95</v></c>
+                    </row>
+                    <row r="5">
+                      <c r="B5" t="inlineStr"><is><t>Bundle</t></is></c>
+                      <c r="C5"><f>C2+C3</f></c>
+                    </row>
+                  </sheetData>
+                  <drawing r:id="rId1"/>
+                </worksheet>"#,
+            )
+            .unwrap();
+            zip.start_file("xl/worksheets/_rels/sheet1.xml.rels", opts)
+                .unwrap();
+            zip.write_all(
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>"#,
+            )
+            .unwrap();
+            zip.start_file("xl/drawings/drawing1.xml", opts).unwrap();
+            zip.write_all(
+                br#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex">
+                  <xdr:twoCellAnchor>
+                    <xdr:from><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+                    <xdr:to><xdr:col>10</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>15</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
+                    <xdr:graphicFrame><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2014/chartex">
+                      <cx:chart r:id="rId1"/>
+                    </a:graphicData></a:graphic></xdr:graphicFrame>
+                  </xdr:twoCellAnchor>
+                </xdr:wsDr>"#,
+            )
+            .unwrap();
+            zip.start_file("xl/drawings/_rels/drawing1.xml.rels", opts)
+                .unwrap();
+            zip.write_all(
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2014/relationships/chartEx" Target="../charts/chartEx1.xml"/></Relationships>"#,
+            )
+            .unwrap();
+            // Zero <cx:lvl>/<cx:pt> cached points — only <cx:f> formula references!
+            zip.start_file("xl/charts/chartEx1.xml", opts).unwrap();
+            zip.write_all(
+                br#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex">
+                  <cx:chartData>
+                    <cx:data id="0">
+                      <cx:strDim type="cat"><cx:f>Data!$A$2:$B$5</cx:f></cx:strDim>
+                      <cx:numDim type="val"><cx:f>Data!$C$2:$C$5</cx:f></cx:numDim>
+                    </cx:data>
+                  </cx:chartData>
+                  <cx:chart>
+                    <cx:plotArea>
+                      <cx:plotAreaRegion>
+                        <cx:series layoutId="treemap">
+                          <cx:tx><cx:txData><cx:f>Data!$C$1</cx:f></cx:txData></cx:tx>
+                          <cx:dataId val="0"/>
+                        </cx:series>
+                      </cx:plotAreaRegion>
+                    </cx:plotArea>
+                  </cx:chart>
+                </cx:chartSpace>"#,
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+
+        let wb = parse_xlsx_bytes(&cursor.into_inner()).expect("parse uncached chartex xlsx");
+        assert_eq!(wb.sheets[0].drawings.len(), 1);
+        let DrawingObjectKind::Chart { ref chart, .. } = wb.sheets[0].drawings[0].kind else {
+            panic!("expected ChartEx drawing object");
+        };
+        assert_eq!(chart.series.len(), 1);
+        let ser = &chart.series[0];
+        assert_eq!(ser.name, "Revenue");
+        assert_eq!(ser.parent_categories, vec!["APAC", "APAC", "EMEA", "EMEA"]);
+        assert_eq!(ser.categories, vec!["Cloud", "AI", "Cloud", "Bundle"]);
+        assert_eq!(ser.values, vec![120.0, 80.0, 95.0, 200.0]);
+
+        let mut fonts = FontManager::new();
+        let res = layout_workbook_print(&wb, &mut fonts);
+        let tiles = res.scene.pages[0]
+            .cmds
+            .iter()
+            .filter(|c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "chartex_treemap_tile"))
+            .count();
+        assert_eq!(tiles, 4, "all 4 hydrated treemap leaves must render");
+    }
 }

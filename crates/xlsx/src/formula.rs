@@ -4128,6 +4128,57 @@ impl<'a> EvalContext<'a> {
                     FormulaValue::Number(standard_normal_pdf(z))
                 }
             }
+            "PERCENTOF" => {
+                if args.len() < 2 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let sub = match self.collect_numbers(sheet_idx, origin, &args[0..1]) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let all = match self.collect_numbers(sheet_idx, origin, &args[1..2]) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let denom: f64 = all.iter().sum();
+                if denom == 0.0 {
+                    FormulaValue::Error("#DIV/0!".to_string())
+                } else {
+                    let numer: f64 = sub.iter().sum();
+                    FormulaValue::Number(numer / denom)
+                }
+            }
+            "FREQUENCY" => {
+                if args.len() < 2 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let data = match self.collect_numbers(sheet_idx, origin, &args[0..1]) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let bins = match self.collect_numbers(sheet_idx, origin, &args[1..2]) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let mut counts = vec![0usize; bins.len() + 1];
+                for x in data {
+                    // Excel assigns each value x to the bin with the smallest threshold >= x
+                    // (ties go to the earliest bin index); values exceeding all bins go to overflow.
+                    let mut best: Option<(usize, f64)> = None;
+                    for (idx, &b) in bins.iter().enumerate() {
+                        if x <= b && best.is_none_or(|(_, bv)| b < bv) {
+                            best = Some((idx, b));
+                        }
+                    }
+                    let slot = best.map(|(i, _)| i).unwrap_or(bins.len());
+                    counts[slot] += 1;
+                }
+                let grid = counts
+                    .into_iter()
+                    .map(|c| vec![FormulaValue::Number(c as f64)])
+                    .collect();
+                FormulaValue::Array(grid)
+            }
             _ => return None,
         };
         Some(res)
@@ -5032,6 +5083,57 @@ impl<'a> EvalContext<'a> {
                 }
                 FormulaValue::Array(grid)
             }
+            "VALUETOTEXT" => {
+                if args.is_empty() {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let val = self.eval_ast(sheet_idx, origin, &args[0]).scalar();
+                let fmt = match self.eval_opt_num_arg(sheet_idx, origin, args, 1, 0.0) {
+                    Ok(v) => v.trunc() as i32,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                if fmt != 0 && fmt != 1 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                FormulaValue::Text(format_value_to_text(&val, fmt == 1))
+            }
+            "ARRAYTOTEXT" => {
+                if args.is_empty() {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let raw = self.eval_ast(sheet_idx, origin, &args[0]);
+                let fmt = match self.eval_opt_num_arg(sheet_idx, origin, args, 1, 0.0) {
+                    Ok(v) => v.trunc() as i32,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                if fmt != 0 && fmt != 1 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let mat = match raw {
+                    FormulaValue::Array(rows) => rows,
+                    other => vec![vec![other]],
+                };
+                if fmt == 0 {
+                    let mut parts = Vec::new();
+                    for row in &mat {
+                        for cell in row {
+                            parts.push(format_value_to_text(cell, false));
+                        }
+                    }
+                    FormulaValue::Text(parts.join(", "))
+                } else {
+                    let rows_str: Vec<String> = mat
+                        .iter()
+                        .map(|row| {
+                            row.iter()
+                                .map(|c| format_value_to_text(c, true))
+                                .collect::<Vec<_>>()
+                                .join(",")
+                        })
+                        .collect();
+                    FormulaValue::Text(format!("{{{}}}", rows_str.join(";")))
+                }
+            }
             "DISPIMG" => {
                 // Office/Excel cell-embedded image marker: return clean empty string instead of #NAME?
                 FormulaValue::Text(String::new())
@@ -5857,6 +5959,48 @@ impl<'a> EvalContext<'a> {
                     FormulaValue::Number(npery * ((1.0 + eff).powf(1.0 / npery) - 1.0))
                 }
             }
+            "XNPV" => {
+                if args.len() < 3 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let rate = match self.eval_num_arg(sheet_idx, origin, args, 0) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let values = match self.collect_numbers(sheet_idx, origin, &args[1..2]) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let dates = match self.collect_numbers(sheet_idx, origin, &args[2..3]) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                match xnpv_eval(rate, &values, &dates) {
+                    Ok(v) => FormulaValue::Number(v),
+                    Err(e) => FormulaValue::Error(e),
+                }
+            }
+            "XIRR" => {
+                if args.len() < 2 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let values = match self.collect_numbers(sheet_idx, origin, &args[0..1]) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let dates = match self.collect_numbers(sheet_idx, origin, &args[1..2]) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let guess = match self.eval_opt_num_arg(sheet_idx, origin, args, 2, 0.1) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                match xirr_solve(&values, &dates, guess) {
+                    Ok(r) => FormulaValue::Number(r),
+                    Err(e) => FormulaValue::Error(e),
+                }
+            }
             _ => return None,
         };
         Some(res)
@@ -6171,6 +6315,494 @@ impl<'a> EvalContext<'a> {
                 }
                 FormulaValue::Array(grid)
             }
+            "VSTACK" => {
+                if args.is_empty() {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let mut mats: Vec<Vec<Vec<FormulaValue>>> = Vec::with_capacity(args.len());
+                let mut max_cols = 0usize;
+                for arg in args {
+                    let m = match self.eval_ast(sheet_idx, origin, arg) {
+                        FormulaValue::Array(rows) => rows,
+                        other => vec![vec![other]],
+                    };
+                    for r in &m {
+                        max_cols = max_cols.max(r.len());
+                    }
+                    mats.push(m);
+                }
+                let mut out = Vec::new();
+                for m in mats {
+                    for mut row in m {
+                        while row.len() < max_cols {
+                            row.push(FormulaValue::Error("#N/A".to_string()));
+                        }
+                        out.push(row);
+                    }
+                }
+                FormulaValue::Array(out)
+            }
+            "HSTACK" => {
+                if args.is_empty() {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let mut mats: Vec<(Vec<Vec<FormulaValue>>, usize)> = Vec::with_capacity(args.len());
+                let mut max_rows = 0usize;
+                for arg in args {
+                    let m = match self.eval_ast(sheet_idx, origin, arg) {
+                        FormulaValue::Array(rows) => rows,
+                        other => vec![vec![other]],
+                    };
+                    max_rows = max_rows.max(m.len());
+                    let cols = m.iter().map(Vec::len).max().unwrap_or(0);
+                    mats.push((m, cols));
+                }
+                let total_cols: usize = mats.iter().map(|(_, c)| *c).sum();
+                let mut out = Vec::with_capacity(max_rows);
+                for r in 0..max_rows {
+                    let mut row = Vec::with_capacity(total_cols);
+                    for (m, cols) in &mats {
+                        if let Some(src_row) = m.get(r) {
+                            row.extend(src_row.iter().cloned());
+                            for _ in src_row.len()..*cols {
+                                row.push(FormulaValue::Error("#N/A".to_string()));
+                            }
+                        } else {
+                            for _ in 0..*cols {
+                                row.push(FormulaValue::Error("#N/A".to_string()));
+                            }
+                        }
+                    }
+                    out.push(row);
+                }
+                FormulaValue::Array(out)
+            }
+            "TOCOL" | "TOROW" => {
+                if args.is_empty() {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let mat = match self.eval_as_matrix(sheet_idx, origin, &args[0]) {
+                    Ok(m) => m,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let ignore = match self.eval_opt_num_arg(sheet_idx, origin, args, 1, 0.0) {
+                    Ok(v) => v.trunc() as i32,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                if !(0..=3).contains(&ignore) {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let scan_by_col =
+                    if args.len() >= 3 && !matches!(args[2], Expr::Literal(FormulaValue::Empty)) {
+                        match self
+                            .eval_ast(sheet_idx, origin, &args[2])
+                            .scalar()
+                            .as_bool()
+                        {
+                            Ok(b) => b,
+                            Err(e) => return Some(FormulaValue::Error(e)),
+                        }
+                    } else {
+                        false
+                    };
+                let ncols = mat.iter().map(Vec::len).max().unwrap_or(0);
+                let keep = |v: &FormulaValue| -> bool {
+                    let is_blank = matches!(v, FormulaValue::Empty);
+                    let is_err = v.is_error();
+                    match ignore {
+                        1 => !is_blank,
+                        2 => !is_err,
+                        3 => !is_blank && !is_err,
+                        _ => true,
+                    }
+                };
+                let mut items = Vec::new();
+                if !scan_by_col {
+                    for row in &mat {
+                        for cell in row {
+                            if keep(cell) {
+                                items.push(cell.clone());
+                            }
+                        }
+                    }
+                } else {
+                    for c in 0..ncols {
+                        for row in &mat {
+                            let cell = row.get(c).unwrap_or(&FormulaValue::Empty);
+                            if keep(cell) {
+                                items.push(cell.clone());
+                            }
+                        }
+                    }
+                }
+                if items.is_empty() {
+                    FormulaValue::Error("#CALC!".to_string())
+                } else if name == "TOCOL" {
+                    FormulaValue::Array(items.into_iter().map(|v| vec![v]).collect())
+                } else {
+                    FormulaValue::Array(vec![items])
+                }
+            }
+            "TAKE" => {
+                if args.is_empty() {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let mat = match self.eval_as_matrix(sheet_idx, origin, &args[0]) {
+                    Ok(m) => m,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let nrows = mat.len();
+                let ncols = mat.iter().map(Vec::len).max().unwrap_or(0);
+                if nrows == 0 || ncols == 0 {
+                    return Some(FormulaValue::Error("#CALC!".to_string()));
+                }
+                let (r_start, r_end) =
+                    if args.len() >= 2 && !matches!(args[1], Expr::Literal(FormulaValue::Empty)) {
+                        let r = match self.eval_num_arg(sheet_idx, origin, args, 1) {
+                            Ok(v) => v.trunc() as isize,
+                            Err(e) => return Some(FormulaValue::Error(e)),
+                        };
+                        if r == 0 {
+                            return Some(FormulaValue::Error("#VALUE!".to_string()));
+                        } else if r > 0 {
+                            (0, (r as usize).min(nrows))
+                        } else {
+                            (nrows.saturating_sub(r.unsigned_abs()), nrows)
+                        }
+                    } else {
+                        (0, nrows)
+                    };
+                let (c_start, c_end) =
+                    if args.len() >= 3 && !matches!(args[2], Expr::Literal(FormulaValue::Empty)) {
+                        let c = match self.eval_num_arg(sheet_idx, origin, args, 2) {
+                            Ok(v) => v.trunc() as isize,
+                            Err(e) => return Some(FormulaValue::Error(e)),
+                        };
+                        if c == 0 {
+                            return Some(FormulaValue::Error("#VALUE!".to_string()));
+                        } else if c > 0 {
+                            (0, (c as usize).min(ncols))
+                        } else {
+                            (ncols.saturating_sub(c.unsigned_abs()), ncols)
+                        }
+                    } else {
+                        (0, ncols)
+                    };
+                let out: Vec<Vec<FormulaValue>> = mat[r_start..r_end]
+                    .iter()
+                    .map(|row| {
+                        (c_start..c_end)
+                            .map(|c| row.get(c).cloned().unwrap_or(FormulaValue::Empty))
+                            .collect()
+                    })
+                    .collect();
+                FormulaValue::Array(out)
+            }
+            "DROP" => {
+                if args.is_empty() {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let mat = match self.eval_as_matrix(sheet_idx, origin, &args[0]) {
+                    Ok(m) => m,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let nrows = mat.len();
+                let ncols = mat.iter().map(Vec::len).max().unwrap_or(0);
+                let (r_start, r_end) =
+                    if args.len() >= 2 && !matches!(args[1], Expr::Literal(FormulaValue::Empty)) {
+                        let r = match self.eval_num_arg(sheet_idx, origin, args, 1) {
+                            Ok(v) => v.trunc() as isize,
+                            Err(e) => return Some(FormulaValue::Error(e)),
+                        };
+                        if r > 0 {
+                            ((r as usize).min(nrows), nrows)
+                        } else if r < 0 {
+                            (0, nrows.saturating_sub(r.unsigned_abs()))
+                        } else {
+                            (0, nrows)
+                        }
+                    } else {
+                        (0, nrows)
+                    };
+                let (c_start, c_end) =
+                    if args.len() >= 3 && !matches!(args[2], Expr::Literal(FormulaValue::Empty)) {
+                        let c = match self.eval_num_arg(sheet_idx, origin, args, 2) {
+                            Ok(v) => v.trunc() as isize,
+                            Err(e) => return Some(FormulaValue::Error(e)),
+                        };
+                        if c > 0 {
+                            ((c as usize).min(ncols), ncols)
+                        } else if c < 0 {
+                            (0, ncols.saturating_sub(c.unsigned_abs()))
+                        } else {
+                            (0, ncols)
+                        }
+                    } else {
+                        (0, ncols)
+                    };
+                if r_start >= r_end || c_start >= c_end {
+                    return Some(FormulaValue::Error("#CALC!".to_string()));
+                }
+                let out: Vec<Vec<FormulaValue>> = mat[r_start..r_end]
+                    .iter()
+                    .map(|row| {
+                        (c_start..c_end)
+                            .map(|c| row.get(c).cloned().unwrap_or(FormulaValue::Empty))
+                            .collect()
+                    })
+                    .collect();
+                FormulaValue::Array(out)
+            }
+            "CHOOSEROWS" => {
+                if args.len() < 2 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let mat = match self.eval_as_matrix(sheet_idx, origin, &args[0]) {
+                    Ok(m) => m,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let nrows = mat.len();
+                let mut indices = Vec::new();
+                for arg in &args[1..] {
+                    let vals = match self.eval_ast(sheet_idx, origin, arg) {
+                        FormulaValue::Array(rows) => rows.into_iter().flatten().collect(),
+                        other => vec![other],
+                    };
+                    for v in vals {
+                        let k = match v.as_number() {
+                            Ok(n) => n.trunc() as isize,
+                            Err(e) => return Some(FormulaValue::Error(e)),
+                        };
+                        if k == 0 || k.unsigned_abs() > nrows {
+                            return Some(FormulaValue::Error("#VALUE!".to_string()));
+                        }
+                        let idx = if k > 0 {
+                            (k - 1) as usize
+                        } else {
+                            nrows - k.unsigned_abs()
+                        };
+                        indices.push(idx);
+                    }
+                }
+                let out = indices.into_iter().map(|i| mat[i].clone()).collect();
+                FormulaValue::Array(out)
+            }
+            "CHOOSECOLS" => {
+                if args.len() < 2 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let mat = match self.eval_as_matrix(sheet_idx, origin, &args[0]) {
+                    Ok(m) => m,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let ncols = mat.iter().map(Vec::len).max().unwrap_or(0);
+                let mut indices = Vec::new();
+                for arg in &args[1..] {
+                    let vals = match self.eval_ast(sheet_idx, origin, arg) {
+                        FormulaValue::Array(rows) => rows.into_iter().flatten().collect(),
+                        other => vec![other],
+                    };
+                    for v in vals {
+                        let k = match v.as_number() {
+                            Ok(n) => n.trunc() as isize,
+                            Err(e) => return Some(FormulaValue::Error(e)),
+                        };
+                        if k == 0 || k.unsigned_abs() > ncols {
+                            return Some(FormulaValue::Error("#VALUE!".to_string()));
+                        }
+                        let idx = if k > 0 {
+                            (k - 1) as usize
+                        } else {
+                            ncols - k.unsigned_abs()
+                        };
+                        indices.push(idx);
+                    }
+                }
+                let out: Vec<Vec<FormulaValue>> = mat
+                    .iter()
+                    .map(|row| {
+                        indices
+                            .iter()
+                            .map(|&c| row.get(c).cloned().unwrap_or(FormulaValue::Empty))
+                            .collect()
+                    })
+                    .collect();
+                FormulaValue::Array(out)
+            }
+            "WRAPROWS" | "WRAPCOLS" => {
+                if args.len() < 2 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let mat = match self.eval_as_matrix(sheet_idx, origin, &args[0]) {
+                    Ok(m) => m,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let is_1d = mat.len() <= 1 || mat.iter().all(|r| r.len() <= 1);
+                if !is_1d {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let vec: Vec<FormulaValue> = mat.into_iter().flatten().collect();
+                let wrap_count = match self.eval_num_arg(sheet_idx, origin, args, 1) {
+                    Ok(v) if v >= 1.0 => v.trunc() as usize,
+                    Ok(_) => return Some(FormulaValue::Error("#NUM!".to_string())),
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let pad_with =
+                    if args.len() >= 3 && !matches!(args[2], Expr::Literal(FormulaValue::Empty)) {
+                        self.eval_ast(sheet_idx, origin, &args[2]).scalar()
+                    } else {
+                        FormulaValue::Error("#N/A".to_string())
+                    };
+                if vec.is_empty() {
+                    return Some(FormulaValue::Error("#CALC!".to_string()));
+                }
+                if name == "WRAPROWS" {
+                    let nrows = vec.len().div_ceil(wrap_count);
+                    let mut grid = Vec::with_capacity(nrows);
+                    for r in 0..nrows {
+                        let mut row = Vec::with_capacity(wrap_count);
+                        for c in 0..wrap_count {
+                            let idx = r * wrap_count + c;
+                            row.push(vec.get(idx).cloned().unwrap_or_else(|| pad_with.clone()));
+                        }
+                        grid.push(row);
+                    }
+                    FormulaValue::Array(grid)
+                } else {
+                    let ncols = vec.len().div_ceil(wrap_count);
+                    let mut grid = Vec::with_capacity(wrap_count);
+                    for r in 0..wrap_count {
+                        let mut row = Vec::with_capacity(ncols);
+                        for c in 0..ncols {
+                            let idx = c * wrap_count + r;
+                            row.push(vec.get(idx).cloned().unwrap_or_else(|| pad_with.clone()));
+                        }
+                        grid.push(row);
+                    }
+                    FormulaValue::Array(grid)
+                }
+            }
+            "EXPAND" => {
+                if args.len() < 2 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let mat = match self.eval_as_matrix(sheet_idx, origin, &args[0]) {
+                    Ok(m) => m,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let src_r = mat.len();
+                let src_c = mat.iter().map(Vec::len).max().unwrap_or(0);
+                let target_r = if matches!(args[1], Expr::Literal(FormulaValue::Empty)) {
+                    src_r
+                } else {
+                    match self.eval_num_arg(sheet_idx, origin, args, 1) {
+                        Ok(v) if v >= (src_r as f64) && v >= 1.0 => v.trunc() as usize,
+                        Ok(_) => return Some(FormulaValue::Error("#VALUE!".to_string())),
+                        Err(e) => return Some(FormulaValue::Error(e)),
+                    }
+                };
+                let target_c =
+                    if args.len() >= 3 && !matches!(args[2], Expr::Literal(FormulaValue::Empty)) {
+                        match self.eval_num_arg(sheet_idx, origin, args, 2) {
+                            Ok(v) if v >= (src_c as f64) && v >= 1.0 => v.trunc() as usize,
+                            Ok(_) => return Some(FormulaValue::Error("#VALUE!".to_string())),
+                            Err(e) => return Some(FormulaValue::Error(e)),
+                        }
+                    } else {
+                        src_c
+                    };
+                if target_r.saturating_mul(target_c) > 100_000 {
+                    return Some(FormulaValue::Error("#NUM!".to_string()));
+                }
+                let pad_with =
+                    if args.len() >= 4 && !matches!(args[3], Expr::Literal(FormulaValue::Empty)) {
+                        self.eval_ast(sheet_idx, origin, &args[3]).scalar()
+                    } else {
+                        FormulaValue::Error("#N/A".to_string())
+                    };
+                let mut grid = Vec::with_capacity(target_r);
+                for r in 0..target_r {
+                    let src_row = mat.get(r);
+                    let mut row = Vec::with_capacity(target_c);
+                    for c in 0..target_c {
+                        let cell = src_row
+                            .and_then(|mr| mr.get(c))
+                            .cloned()
+                            .unwrap_or_else(|| pad_with.clone());
+                        row.push(cell);
+                    }
+                    grid.push(row);
+                }
+                FormulaValue::Array(grid)
+            }
+            "TRIMRANGE" => {
+                if args.is_empty() {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let mat = match self.eval_as_matrix(sheet_idx, origin, &args[0]) {
+                    Ok(m) => m,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let trim_rows = match self.eval_opt_num_arg(sheet_idx, origin, args, 1, 3.0) {
+                    Ok(v) => v.trunc() as i32,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let trim_cols = match self.eval_opt_num_arg(sheet_idx, origin, args, 2, 3.0) {
+                    Ok(v) => v.trunc() as i32,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                if !(0..=3).contains(&trim_rows) || !(0..=3).contains(&trim_cols) {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let nrows = mat.len();
+                let ncols = mat.iter().map(Vec::len).max().unwrap_or(0);
+                if nrows == 0 || ncols == 0 {
+                    return Some(FormulaValue::Array(vec![vec![FormulaValue::Empty]]));
+                }
+                let row_blank = |r: usize| mat[r].iter().all(|v| matches!(v, FormulaValue::Empty));
+                let mut r_start = 0usize;
+                let mut r_end = nrows;
+                if trim_rows == 1 || trim_rows == 3 {
+                    while r_start < r_end && row_blank(r_start) {
+                        r_start += 1;
+                    }
+                }
+                if trim_rows == 2 || trim_rows == 3 {
+                    while r_end > r_start && row_blank(r_end - 1) {
+                        r_end -= 1;
+                    }
+                }
+                if r_start >= r_end {
+                    return Some(FormulaValue::Array(vec![vec![FormulaValue::Empty]]));
+                }
+                let col_blank = |c: usize| {
+                    (r_start..r_end)
+                        .all(|r| matches!(mat[r].get(c), None | Some(FormulaValue::Empty)))
+                };
+                let mut c_start = 0usize;
+                let mut c_end = ncols;
+                if trim_cols == 1 || trim_cols == 3 {
+                    while c_start < c_end && col_blank(c_start) {
+                        c_start += 1;
+                    }
+                }
+                if trim_cols == 2 || trim_cols == 3 {
+                    while c_end > c_start && col_blank(c_end - 1) {
+                        c_end -= 1;
+                    }
+                }
+                if c_start >= c_end {
+                    return Some(FormulaValue::Array(vec![vec![FormulaValue::Empty]]));
+                }
+                let out: Vec<Vec<FormulaValue>> = (r_start..r_end)
+                    .map(|r| {
+                        (c_start..c_end)
+                            .map(|c| mat[r].get(c).cloned().unwrap_or(FormulaValue::Empty))
+                            .collect()
+                    })
+                    .collect();
+                FormulaValue::Array(out)
+            }
             "LET" => {
                 // LET(name1, value1, [name2, value2, ...], calculation)
                 if args.len() < 3 || args.len().is_multiple_of(2) {
@@ -6399,6 +7031,168 @@ fn flatten_vector(mat: &[Vec<FormulaValue>]) -> Vec<FormulaValue> {
             .map(|r| r.first().cloned().unwrap_or(FormulaValue::Empty))
             .collect()
     }
+}
+
+fn format_value_to_text(val: &FormulaValue, strict: bool) -> String {
+    match val {
+        FormulaValue::Empty => String::new(),
+        FormulaValue::Number(n) => crate::numfmt::format_general(*n),
+        FormulaValue::Bool(b) => {
+            if *b {
+                "TRUE".to_string()
+            } else {
+                "FALSE".to_string()
+            }
+        }
+        FormulaValue::Error(e) => e.clone(),
+        FormulaValue::Text(s) => {
+            if strict {
+                format!("\"{}\"", s.replace('"', "\"\""))
+            } else {
+                s.clone()
+            }
+        }
+        FormulaValue::Array(rows) => rows
+            .first()
+            .and_then(|r| r.first())
+            .map(|c| format_value_to_text(c, strict))
+            .unwrap_or_default(),
+    }
+}
+
+fn xnpv_eval(rate: f64, values: &[f64], dates: &[f64]) -> Result<f64, String> {
+    if rate <= -1.0 || values.is_empty() || values.len() != dates.len() {
+        return Err("#NUM!".to_string());
+    }
+    let d0 = dates[0].trunc();
+    let mut sum = 0.0;
+    for (&v, &d) in values.iter().zip(dates.iter()) {
+        let dt = d.trunc() - d0;
+        if dt < 0.0 {
+            return Err("#NUM!".to_string());
+        }
+        let exp = dt / 365.0;
+        let denom = (1.0 + rate).powf(exp);
+        if !denom.is_finite() || denom == 0.0 {
+            return Err("#NUM!".to_string());
+        }
+        sum += v / denom;
+    }
+    if sum.is_finite() {
+        Ok(sum)
+    } else {
+        Err("#NUM!".to_string())
+    }
+}
+
+fn xirr_solve(values: &[f64], dates: &[f64], guess: f64) -> Result<f64, String> {
+    if values.len() < 2 || values.len() != dates.len() || guess <= -1.0 {
+        return Err("#NUM!".to_string());
+    }
+    let has_pos = values.iter().any(|&v| v > 0.0);
+    let has_neg = values.iter().any(|&v| v < 0.0);
+    if !has_pos || !has_neg {
+        return Err("#NUM!".to_string());
+    }
+    let d0 = dates[0].trunc();
+    let mut years = Vec::with_capacity(dates.len());
+    for &d in dates {
+        let dt = d.trunc() - d0;
+        if dt < 0.0 {
+            return Err("#NUM!".to_string());
+        }
+        years.push(dt / 365.0);
+    }
+
+    let eval_f_df = |r: f64| -> Option<(f64, f64)> {
+        let base = 1.0 + r;
+        if base <= 0.0 {
+            return None;
+        }
+        let mut f = 0.0;
+        let mut df = 0.0;
+        for (&v, &t) in values.iter().zip(years.iter()) {
+            let pow = base.powf(t);
+            if !pow.is_finite() || pow == 0.0 {
+                return None;
+            }
+            f += v / pow;
+            if t != 0.0 {
+                df -= t * v / (pow * base);
+            }
+        }
+        if f.is_finite() && df.is_finite() {
+            Some((f, df))
+        } else {
+            None
+        }
+    };
+
+    // 1) Newton-Raphson starting from `guess`
+    let mut r = guess;
+    for _ in 0..100 {
+        let Some((f, df)) = eval_f_df(r) else {
+            break;
+        };
+        if f.abs() < 1e-10 {
+            return Ok(r);
+        }
+        if df.abs() < 1e-14 {
+            break;
+        }
+        let next = r - f / df;
+        if !next.is_finite() || next <= -1.0 {
+            break;
+        }
+        if (next - r).abs() < 1e-10 {
+            if let Some((fnx, _)) = eval_f_df(next)
+                && fnx.abs() < 1e-6
+            {
+                return Ok(next);
+            }
+            break;
+        }
+        r = next;
+    }
+
+    // 2) Robust bracketed bisection fallback across practical annualised IRR range
+    const BRACKETS: &[f64] = &[
+        -0.9999, -0.99, -0.9, -0.7, -0.5, -0.25, -0.1, 0.0, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0,
+        10.0, 50.0, 100.0,
+    ];
+    for w in BRACKETS.windows(2) {
+        let mut lo = w[0];
+        let mut hi = w[1];
+        let (Some((mut flo, _)), Some((fhi, _))) = (eval_f_df(lo), eval_f_df(hi)) else {
+            continue;
+        };
+        if flo.abs() < 1e-10 {
+            return Ok(lo);
+        }
+        if fhi.abs() < 1e-10 {
+            return Ok(hi);
+        }
+        if flo.signum() != fhi.signum() {
+            for _ in 0..120 {
+                let mid = 0.5 * (lo + hi);
+                let Some((fmid, _)) = eval_f_df(mid) else {
+                    break;
+                };
+                if fmid.abs() < 1e-10 || (hi - lo).abs() < 1e-11 {
+                    return Ok(mid);
+                }
+                if flo.signum() == fmid.signum() {
+                    lo = mid;
+                    flo = fmid;
+                } else {
+                    hi = mid;
+                }
+            }
+            return Ok(0.5 * (lo + hi));
+        }
+    }
+
+    Err("#NUM!".to_string())
 }
 
 fn same_lookup_type(a: &FormulaValue, b: &FormulaValue) -> bool {
@@ -8748,5 +9542,232 @@ mod m3_tests {
         approx_eq(ev("=DDB(2400, 300, 10, 1, 2)"), 480.0, 1e-6);
         approx_eq(ev("=EFFECT(0.0525, 4)"), 0.05354267, 1e-6);
         approx_eq(ev("=NOMINAL(0.05354267, 4)"), 0.0525, 1e-5);
+    }
+
+    #[test]
+    fn test_modern_excel_365_shaping_text_stat_financial() {
+        let mut wb = Workbook::default();
+        let mut ws = Worksheet {
+            name: "Sheet1".to_string(),
+            sheet_id: 1,
+            ..Worksheet::default()
+        };
+        // A1:B2 = [[10, 20], [30, 40]]
+        let vals = [
+            (0, 0, 10.0),
+            (0, 1, 20.0),
+            (1, 0, 30.0),
+            (1, 1, 40.0),
+            // A4:B4 = [[50, 60]]
+            (3, 0, 50.0),
+            (3, 1, 60.0),
+            // D2:E3 surrounded by blanks in C1:F4 for TRIMRANGE
+            (1, 3, 1.0),
+            (1, 4, 2.0),
+            (2, 3, 3.0),
+            (2, 4, 4.0),
+        ];
+        for (r, c, v) in vals {
+            ws.cells.insert(
+                r,
+                c,
+                CellRecord {
+                    style_id: 0,
+                    raw_value: CellRawValue::Number(v),
+                    formula: None,
+                    display_text: crate::numfmt::format_general(v),
+                },
+            );
+        }
+        wb.sheets.push(ws);
+
+        let ev = |expr: &str| eval_expression(&wb, 0, CellCoord::new(10, 0), expr);
+        let approx_eq = |v: FormulaValue, expected: f64, tol: f64| match v {
+            FormulaValue::Number(n) => assert!(
+                (n - expected).abs() <= tol,
+                "expected {expected} ± {tol}, got {n}"
+            ),
+            other => panic!("expected Number({expected}), got {other:?}"),
+        };
+
+        // VSTACK & HSTACK (including _xlfn. prefix & #N/A padding)
+        assert_eq!(
+            ev("=_xlfn.VSTACK(A1:B2, A4:B4)"),
+            FormulaValue::Array(vec![
+                vec![FormulaValue::Number(10.0), FormulaValue::Number(20.0)],
+                vec![FormulaValue::Number(30.0), FormulaValue::Number(40.0)],
+                vec![FormulaValue::Number(50.0), FormulaValue::Number(60.0)],
+            ])
+        );
+        assert_eq!(
+            ev("=HSTACK(A1:B2, A4:A4)"),
+            FormulaValue::Array(vec![
+                vec![
+                    FormulaValue::Number(10.0),
+                    FormulaValue::Number(20.0),
+                    FormulaValue::Number(50.0)
+                ],
+                vec![
+                    FormulaValue::Number(30.0),
+                    FormulaValue::Number(40.0),
+                    FormulaValue::Error("#N/A".to_string())
+                ],
+            ])
+        );
+
+        // TOCOL & TOROW (row-major, col-major, ignore blanks)
+        assert_eq!(
+            ev("=_xlfn.TOCOL(A1:B2)"),
+            FormulaValue::Array(vec![
+                vec![FormulaValue::Number(10.0)],
+                vec![FormulaValue::Number(20.0)],
+                vec![FormulaValue::Number(30.0)],
+                vec![FormulaValue::Number(40.0)],
+            ])
+        );
+        assert_eq!(
+            ev("=TOROW(A1:B2, 0, TRUE)"),
+            FormulaValue::Array(vec![vec![
+                FormulaValue::Number(10.0),
+                FormulaValue::Number(30.0),
+                FormulaValue::Number(20.0),
+                FormulaValue::Number(40.0),
+            ]])
+        );
+        assert_eq!(
+            ev("=TOROW(A1:A4, 1)"),
+            FormulaValue::Array(vec![vec![
+                FormulaValue::Number(10.0),
+                FormulaValue::Number(30.0),
+                FormulaValue::Number(50.0),
+            ]])
+        );
+
+        // TAKE & DROP (positive & negative row/col counts)
+        assert_eq!(
+            ev("=TAKE(VSTACK(A1:B2, A4:B4), -2, 1)"),
+            FormulaValue::Array(vec![
+                vec![FormulaValue::Number(30.0)],
+                vec![FormulaValue::Number(50.0)],
+            ])
+        );
+        assert_eq!(
+            ev("=DROP(VSTACK(A1:B2, A4:B4), 1, -1)"),
+            FormulaValue::Array(vec![
+                vec![FormulaValue::Number(30.0)],
+                vec![FormulaValue::Number(50.0)],
+            ])
+        );
+
+        // CHOOSEROWS & CHOOSECOLS (positive & negative 1-based indices)
+        assert_eq!(
+            ev("=CHOOSEROWS(VSTACK(A1:B2, A4:B4), 3, 1)"),
+            FormulaValue::Array(vec![
+                vec![FormulaValue::Number(50.0), FormulaValue::Number(60.0)],
+                vec![FormulaValue::Number(10.0), FormulaValue::Number(20.0)],
+            ])
+        );
+        assert_eq!(
+            ev("=CHOOSECOLS(A1:B2, -1, 1)"),
+            FormulaValue::Array(vec![
+                vec![FormulaValue::Number(20.0), FormulaValue::Number(10.0)],
+                vec![FormulaValue::Number(40.0), FormulaValue::Number(30.0)],
+            ])
+        );
+
+        // WRAPROWS & WRAPCOLS
+        assert_eq!(
+            ev("=WRAPROWS({1,2,3,4,5}, 2, 0)"),
+            FormulaValue::Array(vec![
+                vec![FormulaValue::Number(1.0), FormulaValue::Number(2.0)],
+                vec![FormulaValue::Number(3.0), FormulaValue::Number(4.0)],
+                vec![FormulaValue::Number(5.0), FormulaValue::Number(0.0)],
+            ])
+        );
+        assert_eq!(
+            ev("=WRAPCOLS({1,2,3,4,5}, 2, \"-\")"),
+            FormulaValue::Array(vec![
+                vec![
+                    FormulaValue::Number(1.0),
+                    FormulaValue::Number(3.0),
+                    FormulaValue::Number(5.0)
+                ],
+                vec![
+                    FormulaValue::Number(2.0),
+                    FormulaValue::Number(4.0),
+                    FormulaValue::Text("-".to_string())
+                ],
+            ])
+        );
+
+        // EXPAND & TRIMRANGE
+        assert_eq!(
+            ev("=EXPAND(A1:B2, 3, 3, 0)"),
+            FormulaValue::Array(vec![
+                vec![
+                    FormulaValue::Number(10.0),
+                    FormulaValue::Number(20.0),
+                    FormulaValue::Number(0.0)
+                ],
+                vec![
+                    FormulaValue::Number(30.0),
+                    FormulaValue::Number(40.0),
+                    FormulaValue::Number(0.0)
+                ],
+                vec![
+                    FormulaValue::Number(0.0),
+                    FormulaValue::Number(0.0),
+                    FormulaValue::Number(0.0)
+                ],
+            ])
+        );
+        assert_eq!(
+            ev("=_xlfn.TRIMRANGE(C1:F4)"),
+            FormulaValue::Array(vec![
+                vec![FormulaValue::Number(1.0), FormulaValue::Number(2.0)],
+                vec![FormulaValue::Number(3.0), FormulaValue::Number(4.0)],
+            ])
+        );
+
+        // FREQUENCY & PERCENTOF
+        assert_eq!(
+            ev("=FREQUENCY({79,85,78,85,50,81,95,88,97}, {70,79,89})"),
+            FormulaValue::Array(vec![
+                vec![FormulaValue::Number(1.0)],
+                vec![FormulaValue::Number(2.0)],
+                vec![FormulaValue::Number(4.0)],
+                vec![FormulaValue::Number(2.0)],
+            ])
+        );
+        approx_eq(ev("=_xlfn.PERCENTOF(A1:B1, A1:B2)"), 0.3, 1e-12);
+
+        // VALUETOTEXT & ARRAYTOTEXT
+        assert_eq!(
+            ev("=VALUETOTEXT(\"Hello\", 0)"),
+            FormulaValue::Text("Hello".to_string())
+        );
+        assert_eq!(
+            ev("=VALUETOTEXT(\"Hello\", 1)"),
+            FormulaValue::Text("\"Hello\"".to_string())
+        );
+        assert_eq!(
+            ev("=ARRAYTOTEXT(A1:B2, 0)"),
+            FormulaValue::Text("10, 20, 30, 40".to_string())
+        );
+        assert_eq!(
+            ev("=ARRAYTOTEXT({1,\"a\";TRUE,4}, 1)"),
+            FormulaValue::Text("{1,\"a\";TRUE,4}".to_string())
+        );
+
+        // XNPV & XIRR (Microsoft Excel official documentation test case!)
+        // Values: -10000, 2750, 4250, 3250, 2750
+        // Dates: 2008-01-01, 2008-03-01, 2008-10-30, 2009-02-15, 2009-04-01
+        // Expected XNPV(0.09, ...) = 2086.647602..., XIRR(...) = 0.3733625335...
+        let xnpv_formula =
+            "=XNPV(0.09, {-10000, 2750, 4250, 3250, 2750}, {39448, 39508, 39751, 39859, 39904})";
+        approx_eq(ev(xnpv_formula), 2086.647602, 1e-4);
+        let xirr_formula =
+            "=XIRR({-10000, 2750, 4250, 3250, 2750}, {39448, 39508, 39751, 39859, 39904})";
+        approx_eq(ev(xirr_formula), 0.37336253, 1e-5);
     }
 }

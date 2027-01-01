@@ -183,6 +183,9 @@ pub fn parse_xlsx_bytes_with_limits(
         refresh_display_texts(&mut wb);
     }
     if !pending_chart_refs.is_empty() {
+        if total_cells <= EAGER_DISPLAY_TEXT_THRESHOLD {
+            crate::formula::evaluate_workbook(&mut wb, false);
+        }
         resolve_pending_chart_refs(&mut wb, &pending_chart_refs);
     }
     Ok(wb)
@@ -3018,10 +3021,25 @@ fn finalize_drawing_object(
     Ok(None)
 }
 
-/// Extract per-series `<c:f>` formula references (`tx`, `cat`, `val`, `xVal`, `yVal`) from a
-/// DrawingML chart XML so charts authored without `<c:numCache>` / `<c:strCache>` (e.g. openpyxl)
+/// Extract per-series formula references (`tx`, `cat`, `val`, `xVal`, `yVal`) from either a
+/// classic DrawingML `<c:chartSpace>` (`<c:f>`) or an Office 2016+ ChartEx `<cx:chartSpace>`
+/// (`<cx:f>`) XML payload so charts authored without cached `<c:numCache>` / `<cx:lvl>` points
 /// can resolve live values directly from the workbook's worksheets.
 fn extract_chart_series_refs(bytes: &[u8]) -> Vec<ChartSeriesRefs> {
+    let head_len = bytes.len().min(4096);
+    let head = String::from_utf8_lossy(&bytes[..head_len]);
+    if head.contains("schemas.microsoft.com/office/drawing/2014/chartex")
+        || head.contains("<cx:chartSpace")
+        || head.contains("<cx:chartData")
+        || head.contains("layoutId=\"waterfall\"")
+        || head.contains("layoutId=\"funnel\"")
+        || head.contains("layoutId=\"treemap\"")
+        || head.contains("layoutId=\"sunburst\"")
+        || head.contains("layoutId=\"boxWhisker\"")
+    {
+        return extract_chartex_series_refs(bytes);
+    }
+
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum SerSec {
         None,
@@ -3038,6 +3056,7 @@ fn extract_chart_series_refs(bytes: &[u8]) -> Vec<ChartSeriesRefs> {
     let mut cur: Option<ChartSeriesRefs> = None;
     let mut sec = SerSec::None;
     let mut in_f = false;
+    let mut f_buf = String::new();
 
     loop {
         match reader.read_event_into(&mut buf) {
@@ -3053,23 +3072,16 @@ fn extract_chart_series_refs(bytes: &[u8]) -> Vec<ChartSeriesRefs> {
                     "val" if cur.is_some() => sec = SerSec::Val,
                     "xVal" if cur.is_some() => sec = SerSec::XVal,
                     "yVal" if cur.is_some() => sec = SerSec::YVal,
-                    "f" if cur.is_some() && sec != SerSec::None => in_f = true,
+                    "f" if cur.is_some() && sec != SerSec::None => {
+                        in_f = true;
+                        f_buf.clear();
+                    }
                     _ => {}
                 }
             }
             Ok(Event::Text(e)) if in_f => {
-                if let (Some(sr), Ok(txt)) = (cur.as_mut(), e.decode()) {
-                    let formula = txt.trim().to_string();
-                    if !formula.is_empty() {
-                        match sec {
-                            SerSec::Tx => sr.tx_f = Some(formula),
-                            SerSec::Cat => sr.cat_f = Some(formula),
-                            SerSec::Val => sr.val_f = Some(formula),
-                            SerSec::XVal => sr.xval_f = Some(formula),
-                            SerSec::YVal => sr.yval_f = Some(formula),
-                            SerSec::None => {}
-                        }
-                    }
+                if let Ok(txt) = e.decode() {
+                    f_buf.push_str(&txt);
                 }
             }
             Ok(Event::End(e)) => {
@@ -3081,12 +3093,30 @@ fn extract_chart_series_refs(bytes: &[u8]) -> Vec<ChartSeriesRefs> {
                         }
                         sec = SerSec::None;
                         in_f = false;
+                        f_buf.clear();
                     }
                     "tx" | "cat" | "val" | "xVal" | "yVal" => {
                         sec = SerSec::None;
                         in_f = false;
+                        f_buf.clear();
                     }
-                    "f" => in_f = false,
+                    "f" => {
+                        if in_f && let Some(sr) = cur.as_mut() {
+                            let formula = f_buf.trim().to_string();
+                            if !formula.is_empty() {
+                                match sec {
+                                    SerSec::Tx => sr.tx_f = Some(formula),
+                                    SerSec::Cat => sr.cat_f = Some(formula),
+                                    SerSec::Val => sr.val_f = Some(formula),
+                                    SerSec::XVal => sr.xval_f = Some(formula),
+                                    SerSec::YVal => sr.yval_f = Some(formula),
+                                    SerSec::None => {}
+                                }
+                            }
+                        }
+                        in_f = false;
+                        f_buf.clear();
+                    }
                     _ => {}
                 }
             }
@@ -3096,6 +3126,163 @@ fn extract_chart_series_refs(bytes: &[u8]) -> Vec<ChartSeriesRefs> {
         buf.clear();
     }
     out
+}
+
+/// Extract per-series `<cx:f>` formula references from an Office 2016+ ChartEx `<cx:chartSpace>`
+/// XML payload by resolving `<cx:chartData><cx:data id="..."><cx:strDim>/<cx:numDim><cx:f>` and
+/// binding each `<cx:series>` via its `<cx:dataId val="..."/>` and optional `<cx:tx><cx:txData><cx:f>`.
+fn extract_chartex_series_refs(bytes: &[u8]) -> Vec<ChartSeriesRefs> {
+    #[derive(Clone, Default)]
+    struct CxDataRefs {
+        cat_f: Option<String>,
+        val_f: Option<String>,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum CxDim {
+        None,
+        Cat,
+        Val,
+    }
+
+    let mut reader = Reader::from_reader(bytes);
+    reader.config_mut().trim_text(true);
+    let mut buf = Vec::new();
+
+    let mut data_map: HashMap<String, CxDataRefs> = HashMap::new();
+    let mut cur_data_id: Option<String> = None;
+    let mut cur_data = CxDataRefs::default();
+    let mut cur_dim = CxDim::None;
+
+    let mut in_series = false;
+    let mut in_series_tx = false;
+    let mut cur_series_tx_f: Option<String> = None;
+    let mut cur_series_data_id: Option<String> = None;
+    let mut series_list: Vec<(Option<String>, Option<String>)> = Vec::new();
+
+    let mut in_f = false;
+    let mut f_buf = String::new();
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(ref e)) => {
+                let tag = local_name(e.name().as_ref());
+                match tag.as_str() {
+                    "data" => {
+                        cur_data_id = attr_val(e, "id");
+                        cur_data = CxDataRefs::default();
+                        cur_dim = CxDim::None;
+                    }
+                    "strDim" if cur_data_id.is_some() => {
+                        let dim_type = attr_val(e, "type").unwrap_or_default();
+                        if dim_type.is_empty() || dim_type == "cat" {
+                            cur_dim = CxDim::Cat;
+                        }
+                    }
+                    "numDim" if cur_data_id.is_some() => {
+                        let dim_type = attr_val(e, "type").unwrap_or_default();
+                        if dim_type.is_empty() || dim_type == "val" || dim_type == "size" {
+                            cur_dim = CxDim::Val;
+                        }
+                    }
+                    "series" => {
+                        in_series = true;
+                        in_series_tx = false;
+                        cur_series_tx_f = None;
+                        cur_series_data_id = None;
+                    }
+                    "tx" if in_series => {
+                        in_series_tx = true;
+                    }
+                    "dataId" if in_series => {
+                        if let Some(v) = attr_val(e, "val") {
+                            cur_series_data_id = Some(v);
+                        }
+                    }
+                    "f" if (cur_data_id.is_some() && cur_dim != CxDim::None) || in_series_tx => {
+                        in_f = true;
+                        f_buf.clear();
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::Empty(ref e)) => {
+                let tag = local_name(e.name().as_ref());
+                if tag == "dataId"
+                    && in_series
+                    && let Some(v) = attr_val(e, "val")
+                {
+                    cur_series_data_id = Some(v);
+                }
+            }
+            Ok(Event::Text(ref e)) if in_f => {
+                if let Ok(txt) = e.decode() {
+                    f_buf.push_str(&txt);
+                }
+            }
+            Ok(Event::End(ref e)) => {
+                let tag = local_name(e.name().as_ref());
+                match tag.as_str() {
+                    "f" => {
+                        if in_f {
+                            let formula = f_buf.trim().to_string();
+                            if !formula.is_empty() {
+                                if in_series_tx {
+                                    cur_series_tx_f = Some(formula);
+                                } else if cur_data_id.is_some() {
+                                    match cur_dim {
+                                        CxDim::Cat => cur_data.cat_f = Some(formula),
+                                        CxDim::Val => cur_data.val_f = Some(formula),
+                                        CxDim::None => {}
+                                    }
+                                }
+                            }
+                        }
+                        in_f = false;
+                        f_buf.clear();
+                    }
+                    "strDim" | "numDim" => {
+                        cur_dim = CxDim::None;
+                    }
+                    "data" => {
+                        if let Some(id) = cur_data_id.take() {
+                            data_map.insert(id, std::mem::take(&mut cur_data));
+                        }
+                        cur_dim = CxDim::None;
+                    }
+                    "tx" if in_series => {
+                        in_series_tx = false;
+                    }
+                    "series" => {
+                        series_list.push((cur_series_tx_f.take(), cur_series_data_id.take()));
+                        in_series = false;
+                        in_series_tx = false;
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    series_list
+        .into_iter()
+        .map(|(tx_f, data_id)| {
+            let mut sr = ChartSeriesRefs {
+                tx_f,
+                ..ChartSeriesRefs::default()
+            };
+            if let Some(id) = data_id
+                && let Some(d) = data_map.get(&id)
+            {
+                sr.cat_f = d.cat_f.clone();
+                sr.val_f = d.val_f.clone();
+            }
+            sr
+        })
+        .collect()
 }
 
 fn parse_sheet_qualified_range(
@@ -3123,6 +3310,44 @@ fn parse_sheet_qualified_range(
     Some((sheet_idx, range))
 }
 
+fn read_cell_string(wb: &Workbook, ws: &Worksheet, r: u32, c: u32) -> String {
+    ws.cells
+        .get_val_fast(r, c)
+        .map(|v| {
+            if let Some(d) = v.display_text_cached()
+                && !d.is_empty()
+            {
+                return d.to_string();
+            }
+            match v.effective_value() {
+                CellRawValue::SharedString(idx) => wb
+                    .shared_strings
+                    .get(*idx)
+                    .map(|it| it.plain.clone())
+                    .unwrap_or_default(),
+                CellRawValue::InlineString(s) => s.clone(),
+                CellRawValue::RichText(runs) => runs.iter().map(|rr| rr.text.as_str()).collect(),
+                CellRawValue::Number(n) => {
+                    if (n - n.round()).abs() < 1e-9 {
+                        format!("{}", n.round() as i64)
+                    } else {
+                        format!("{n}")
+                    }
+                }
+                CellRawValue::Bool(b) => {
+                    if *b {
+                        "TRUE".to_string()
+                    } else {
+                        "FALSE".to_string()
+                    }
+                }
+                CellRawValue::Error(e) => e.clone(),
+                CellRawValue::Empty => String::new(),
+            }
+        })
+        .unwrap_or_default()
+}
+
 fn read_range_strings(wb: &Workbook, sheet_idx: usize, range: CellRange) -> Vec<String> {
     let Some(ws) = wb.sheets.get(sheet_idx) else {
         return Vec::new();
@@ -3130,48 +3355,52 @@ fn read_range_strings(wb: &Workbook, sheet_idx: usize, range: CellRange) -> Vec<
     let mut out = Vec::new();
     for r in range.start.row..=range.end.row {
         for c in range.start.col..=range.end.col {
-            let s = ws
-                .cells
-                .get_val_fast(r, c)
-                .map(|v| {
-                    if let Some(d) = v.display_text_cached()
-                        && !d.is_empty()
-                    {
-                        return d.to_string();
-                    }
-                    match v.effective_value() {
-                        CellRawValue::SharedString(idx) => wb
-                            .shared_strings
-                            .get(*idx)
-                            .map(|it| it.plain.clone())
-                            .unwrap_or_default(),
-                        CellRawValue::InlineString(s) => s.clone(),
-                        CellRawValue::RichText(runs) => {
-                            runs.iter().map(|rr| rr.text.as_str()).collect()
-                        }
-                        CellRawValue::Number(n) => {
-                            if (n - n.round()).abs() < 1e-9 {
-                                format!("{}", n.round() as i64)
-                            } else {
-                                format!("{n}")
-                            }
-                        }
-                        CellRawValue::Bool(b) => {
-                            if *b {
-                                "TRUE".to_string()
-                            } else {
-                                "FALSE".to_string()
-                            }
-                        }
-                        CellRawValue::Error(e) => e.clone(),
-                        CellRawValue::Empty => String::new(),
-                    }
-                })
-                .unwrap_or_default();
-            out.push(s);
+            out.push(read_cell_string(wb, ws, r, c));
         }
     }
     out
+}
+
+/// Read a multi-column vertical category range (e.g. `Sheet1!$A$2:$B$6` for hierarchical
+/// Treemap/Sunburst ChartEx charts) into `(leaf_categories, parent_categories)`, carrying forward
+/// blank cells in parent/leaf columns just like Excel's sparse multi-level category layout.
+fn read_hierarchical_categories(
+    wb: &Workbook,
+    sheet_idx: usize,
+    range: CellRange,
+) -> (Vec<String>, Option<Vec<String>>) {
+    let Some(ws) = wb.sheets.get(sheet_idx) else {
+        return (Vec::new(), None);
+    };
+    let ncols = (range.end.col - range.start.col + 1) as usize;
+    let nrows = (range.end.row - range.start.row + 1) as usize;
+    let mut last_seen = vec![String::new(); ncols];
+    let mut leaves = Vec::with_capacity(nrows);
+    let mut parents = Vec::with_capacity(nrows);
+
+    for r in range.start.row..=range.end.row {
+        for (ci, c) in (range.start.col..=range.end.col).enumerate() {
+            let val = read_cell_string(wb, ws, r, c);
+            if !val.is_empty() {
+                last_seen[ci] = val;
+            }
+        }
+        let parent_label = last_seen[..ncols - 1]
+            .iter()
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" / ");
+        parents.push(parent_label);
+        leaves.push(last_seen[ncols - 1].clone());
+    }
+
+    let parent_opt = if parents.iter().any(|p| !p.is_empty()) {
+        Some(parents)
+    } else {
+        None
+    };
+    (leaves, parent_opt)
 }
 
 fn read_range_numbers(wb: &Workbook, sheet_idx: usize, range: CellRange) -> Vec<f64> {
@@ -3204,6 +3433,7 @@ fn resolve_pending_chart_refs(wb: &mut Workbook, pending: &[(usize, usize, Vec<C
     type ResolvedSeries = (
         Option<String>,
         Option<Vec<String>>,
+        Option<Vec<String>>,
         Option<Vec<f64>>,
         Option<Vec<f64>>,
     );
@@ -3226,10 +3456,18 @@ fn resolve_pending_chart_refs(wb: &mut Workbook, pending: &[(usize, usize, Vec<C
                     Some(joined)
                 }
             });
-            let cats = sr.cat_f.as_deref().and_then(|f| {
-                let (si, rng) = parse_sheet_qualified_range(wb, *sheet_idx, f)?;
-                Some(read_range_strings(wb, si, rng))
-            });
+            let (cats, parent_cats) = match sr
+                .cat_f
+                .as_deref()
+                .and_then(|f| parse_sheet_qualified_range(wb, *sheet_idx, f))
+            {
+                Some((si, rng)) if rng.end.col > rng.start.col && rng.end.row > rng.start.row => {
+                    let (leaves, parents) = read_hierarchical_categories(wb, si, rng);
+                    (Some(leaves), parents)
+                }
+                Some((si, rng)) => (Some(read_range_strings(wb, si, rng)), None),
+                None => (None, None),
+            };
             let vals = sr.val_f.as_deref().or(sr.yval_f.as_deref()).and_then(|f| {
                 let (si, rng) = parse_sheet_qualified_range(wb, *sheet_idx, f)?;
                 Some(read_range_numbers(wb, si, rng))
@@ -3238,7 +3476,7 @@ fn resolve_pending_chart_refs(wb: &mut Workbook, pending: &[(usize, usize, Vec<C
                 let (si, rng) = parse_sheet_qualified_range(wb, *sheet_idx, f)?;
                 Some(read_range_numbers(wb, si, rng))
             });
-            r_list.push((name, cats, vals, xvals));
+            r_list.push((name, cats, parent_cats, vals, xvals));
         }
         resolved_all.push((*sheet_idx, *d_idx, r_list));
     }
@@ -3248,7 +3486,7 @@ fn resolve_pending_chart_refs(wb: &mut Workbook, pending: &[(usize, usize, Vec<C
             && let Some(obj) = ws.drawings.get_mut(d_idx)
             && let DrawingObjectKind::Chart { ref mut chart, .. } = obj.kind
         {
-            for (si, (name, cats, vals, xvals)) in r_list.into_iter().enumerate() {
+            for (si, (name, cats, parent_cats, vals, xvals)) in r_list.into_iter().enumerate() {
                 if let Some(ser) = chart.series.get_mut(si) {
                     if let Some(n) = name
                         && (ser.name.is_empty() || ser.name.starts_with("Series "))
@@ -3259,6 +3497,11 @@ fn resolve_pending_chart_refs(wb: &mut Workbook, pending: &[(usize, usize, Vec<C
                         && let Some(c) = cats
                     {
                         ser.categories = c;
+                    }
+                    if ser.parent_categories.is_empty()
+                        && let Some(pc) = parent_cats
+                    {
+                        ser.parent_categories = pc;
                     }
                     if ser.values.is_empty()
                         && let Some(v) = vals
