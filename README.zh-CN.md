@@ -27,8 +27,8 @@
 **oxpage** 是一个纯 Rust、内存安全、零 AGPL 依赖的跨平台 Office 文档排版与渲染引擎。无需安装 LibreOffice、无需无头浏览器，单二进制或浏览器 WebAssembly 即可将主流办公文档高保真渲染为 **SVG、PNG（`tiny-skia`）与纯 Rust 矢量 PDF 1.7**。**在线演示与文档：** [https://oxpage.cc/zh-CN/](https://oxpage.cc/zh-CN/)
 
 > **支持格式一览（输入 → 输出）**
-> - **生产可用输入**：`.docx` · `.pptx` · `.xlsx` · `.xlsm` · `.csv` · `.tsv`（自动识别 UTF-8 / GBK）· 密码加密 OOXML（Standard / Agile）
-> - **预览兼容输入**：`.wps` · `.et` · `.dps`（自动识别 OOXML / OLE2 容器）· 旧版二进制 Office（`.doc` · `.xls` · `.ppt`）
+> - **OOXML 与数据输入**：`.docx` · `.pptx` · `.xlsx` · `.xlsm` · `.csv` · `.tsv`（自动识别 UTF-8 / GBK）· 密码加密 OOXML（Standard / Agile）
+> - **WPS 与旧版输入**：`.wps` · `.et` · `.dps`（自动识别 OOXML / OLE2 容器）· 二进制 Office 97–2003（`.doc` · `.xls` · `.ppt`）
 > - **统一输出后端**：**SVG**（内嵌图片矢量预览）· **PNG**（`tiny-skia`，36–300 DPI）· **矢量 PDF 1.7**（`pdf-writer`）· **XLSX 虚拟视口**
 
 <p align="center">
@@ -174,14 +174,14 @@ pnpm --dir examples/browser-viewer dev
 
 | 格式类别 | 扩展名 | 支持状态 | 核心能力 |
 | --- | --- | :---: | --- |
-| **Word 文档** | `.docx` | ✅ 生产可用 | 完整样式继承、中日韩禁则与方正/公文字体映射、竖排单元格/文本框（`tbRl`/`btLr`/`eaVert`）、页眉斜排文字与图片水印、187 预设图形与 `wpg:wgp` 编组、内嵌原生图表/ChartEx 与 SmartArt、OMML 数学公式与动态域求值 |
-| **PPT 演示文稿** | `.pptx` | ✅ 生产可用 | 母版/版式/幻灯片继承、全量 187 种预设图形、渐变描边艺术字与单段文字特效、无缓存 SmartArt 6 大类自动布局、音视频封面帧与播放标识、Linear-RGB 色彩管线、`tableStyles.xml`、`a:normAutofit`、EMF/WMF/SVG 矢量图 |
-| **Excel 电子表格** | `.xlsx`, `.xlsm` | ✅ 生产可用 | 百万行级列式 SoA 网格、140+ 内置公式（含 Excel 365 `VSTACK`/`HSTACK`/`TAKE`/`DROP`/`TOCOL`/`XLOOKUP`/`FILTER`/`LET`/`XNPV`/`XIRR` 与动态数组溢出）、ChartEx `<cx:f>` 无缓存实时水合、多级 PivotTable 样式、全量打印页眉页脚格式码与虚拟视口 |
-| **原生图表** | `c:chartSpace` & `cx:chartSpace` | ✅ 三端共享 | 柱状、条形、折线、面积、饼图/圆环、散点、雷达、双轴组合图、Office 2016+ ChartEx（瀑布/漏斗/树状/旭日/箱线/帕累托）、趋势线（线性/指数/对数/多项式/幂/移动平均 + 公式与 `R²`）与 X/Y 误差线 |
-| **纯文本数据表** | `.csv`, `.tsv` | ✅ 生产可用 | `chardetng` 自动识别 UTF-8 / GBK 编码并流式装载进表格引擎 |
-| **加密 OOXML** | `.docx`, `.pptx`, `.xlsx` | ✅ 生产可用 | 纯 Rust MS-OFFCRYPTO Standard / Agile AES 加密文档解密（`from_bytes_with_password`） |
-| **WPS 容器格式** | `.wps`, `.et`, `.dps` | 🚧 预览阶段 | 自动按魔数识别 OOXML ZIP 封装或 OLE2/CFBF 容器并路由至对应排版内核 |
-| **旧版二进制 Office** | `.doc`, `.xls`, `.ppt` | 🚧 预览阶段 | 纯 Rust CFBF/OLE2 二进制解码器（WW8 / BIFF8 / PPT97-2003） |
+| **Word 文档** | `.docx` | ✅ 生产可用 | 样式继承、中日韩禁则与方正公文字体映射、竖排表格与文本框、页眉斜排/图片水印、187 预设图形与编组、内嵌图表/ChartEx 与 SmartArt、OMML 公式与动态域 |
+| **PPT 演示** | `.pptx` | ✅ 生产可用 | 母版/版式继承、187 种预设图形、渐变描边艺术字与单段文字特效、无缓存 SmartArt 6 大类自动布局、音视频封面标识、Linear-RGB 色彩、EMF/WMF/SVG |
+| **Excel 表格** | `.xlsx`, `.xlsm` | ✅ 生产可用 | 百万行 SoA 网格、140+ Excel 365 公式（`VSTACK`, `HSTACK`, `TAKE`, `DROP`, `XLOOKUP`, `FILTER`, `XNPV`, `XIRR` 等）与溢出、ChartEx 实时水合、多级透视表、打印页眉页脚码与虚拟视口 |
+| **原生图表** | `c:` & `cx:` | ✅ 三端共享 | 柱/条/折线/面积/饼/散点/雷达/双轴组合、ChartEx（瀑布/漏斗/树状/旭日/箱线/帕累托）、趋势线（公式与 `R²`）及 X/Y 误差线 |
+| **文本数据** | `.csv`, `.tsv` | ✅ 生产可用 | `chardetng` 自动识别 UTF-8 / GBK 编码并流式装载进表格引擎 |
+| **加密文档** | OOXML AES | ✅ 生产可用 | 纯 Rust MS-OFFCRYPTO Standard / Agile AES 加密文档解密（`from_bytes_with_password`） |
+| **WPS 格式** | `.wps`, `.et`, `.dps` | ✅ 兼容支持 | 按魔数自动路由：新版 WPS OOXML 直走生产内核；旧版 OLE2 走纯 Rust 二进制解码器 |
+| **旧版 Office** | `.doc`, `.xls`, `.ppt` | ✅ 兼容支持 | 纯 Rust CFBF/OLE2 解码器：WW8（字体表、PAPX/TAPX、SEPX 页边距、页眉页脚、PICF 图片）、BIFF8（调色板、数字格式、公式、冻结窗格、Escher 图片）、PPT97–2003（母版背景、配色方案、30+ 图形、项目符号与图片） |
 
 ### 输出后端与能力边界
 

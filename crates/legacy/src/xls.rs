@@ -6,24 +6,40 @@ use crate::csv_loader::ensure_default_styles;
 use oxpage_model::{Rgba, SecurityLimits, validate_cell_count};
 use oxpage_xlsx::{
     AlignmentDef, BorderDef, BorderSide, BorderStyleKind, CellCoord, CellRange, CellRawValue,
-    CellRecord, CellXf, ColDef, ColorSpec, FillDef, FontDef, FormulaCell, FormulaKind,
-    HorizontalAlign, PageOrientation, RowMeta, SharedStringItem, SheetState, VerticalAlign,
-    Workbook, Worksheet, format_general,
+    CellRecord, CellXf, ColDef, ColorSpec, DrawingAnchor, DrawingObject, DrawingObjectKind,
+    FillDef, FontDef, FormulaCell, FormulaKind, HorizontalAlign, PageBreak, PageOrientation,
+    PaneState, RowMeta, SharedStringItem, SheetPane, SheetState, VerticalAlign, Workbook,
+    Worksheet, format_general,
 };
 
 const REC_BOF: u16 = 0x0809;
 const REC_EOF: u16 = 0x000A;
+const REC_HEADER: u16 = 0x0014;
+const REC_FOOTER: u16 = 0x0015;
+const REC_VERTICALPAGEBREAKS: u16 = 0x001A;
+const REC_HORIZONTALPAGEBREAKS: u16 = 0x001B;
 const REC_CONTINUE: u16 = 0x003C;
 const REC_DATEMODE: u16 = 0x0022;
 const REC_LEFTMARGIN: u16 = 0x0026;
 const REC_RIGHTMARGIN: u16 = 0x0027;
 const REC_TOPMARGIN: u16 = 0x0028;
 const REC_BOTTOMMARGIN: u16 = 0x0029;
+const REC_PRINTHEADERS: u16 = 0x002A;
+const REC_PRINTGRIDLINES: u16 = 0x002B;
+const REC_PANE: u16 = 0x0041;
 const REC_DEFCOLWIDTH: u16 = 0x0055;
+const REC_WSBOOL: u16 = 0x0081;
+const REC_HCENTER: u16 = 0x0083;
+const REC_VCENTER: u16 = 0x0084;
 const REC_BOUNDSHEET: u16 = 0x0085;
 const REC_PALETTE: u16 = 0x0092;
 const REC_SETUP: u16 = 0x00A1;
+const REC_MULBLANK: u16 = 0x00BE;
+const REC_MSODRAWINGGROUP: u16 = 0x00EB;
+const REC_MSODRAWING: u16 = 0x00EC;
+const REC_BLANK: u16 = 0x0201;
 const REC_DEFAULTROWHEIGHT: u16 = 0x0225;
+const REC_WINDOW2: u16 = 0x023E;
 const REC_SST: u16 = 0x00FC;
 const REC_FORMAT: u16 = 0x041E;
 const REC_FONT: u16 = 0x0031;
@@ -78,6 +94,7 @@ struct BoundSheetInfo {
 fn parse_biff8_stream(stream: &[u8], limits: &SecurityLimits) -> Result<Workbook, LegacyError> {
     let mut wb = Workbook::default();
     let mut bound_sheets: Vec<BoundSheetInfo> = Vec::new();
+    let mut escher_group_buf: Vec<u8> = Vec::new();
     let mut pos = 0usize;
     let mut seen_bof = false;
 
@@ -188,13 +205,36 @@ fn parse_biff8_stream(stream: &[u8], limits: &SecurityLimits) -> Result<Workbook
                     wb.styles.cell_xfs.push(xf);
                 }
             }
+            REC_MSODRAWINGGROUP => {
+                escher_group_buf.extend_from_slice(payload);
+                while pos + 4 <= stream.len() && read_u16_le(stream, pos) == REC_CONTINUE {
+                    let cont_len = read_u16_le(stream, pos + 2) as usize;
+                    let cont_start = pos + 4;
+                    let Some(cont_end) = cont_start.checked_add(cont_len) else {
+                        break;
+                    };
+                    if cont_end > stream.len() {
+                        break;
+                    }
+                    escher_group_buf.extend_from_slice(&stream[cont_start..cont_end]);
+                    pos = cont_end;
+                }
+            }
             _ => {}
+        }
+    }
+
+    if !escher_group_buf.is_empty() {
+        let blips = extract_escher_blips(&escher_group_buf);
+        for (idx, bytes) in blips.into_iter().enumerate() {
+            wb.media.insert(format!("xls_blip_{}", idx + 1), bytes);
         }
     }
 
     ensure_default_styles(&mut wb);
 
     let mut total_cells: usize = 0;
+    let media_count = wb.media.len();
     for (sheet_idx, bs) in bound_sheets.into_iter().enumerate() {
         // sheet_type 0x00 = worksheet; skip macro/chart/VB module substreams
         if bs.sheet_type != 0x00 {
@@ -207,7 +247,13 @@ fn parse_biff8_stream(stream: &[u8], limits: &SecurityLimits) -> Result<Workbook
             ..Worksheet::default()
         };
         if bs.offset < stream.len() {
-            parse_worksheet_substream(&stream[bs.offset..], &mut ws, &mut total_cells, limits)?;
+            parse_worksheet_substream(
+                &stream[bs.offset..],
+                &mut ws,
+                media_count,
+                &mut total_cells,
+                limits,
+            )?;
         }
         ws.cells.finalize_compact();
         wb.sheets.push(ws);
@@ -219,6 +265,7 @@ fn parse_biff8_stream(stream: &[u8], limits: &SecurityLimits) -> Result<Workbook
 fn parse_worksheet_substream(
     substream: &[u8],
     ws: &mut Worksheet,
+    media_count: usize,
     total_cells: &mut usize,
     limits: &SecurityLimits,
 ) -> Result<(), LegacyError> {
@@ -228,6 +275,8 @@ fn parse_worksheet_substream(
     let mut has_cells = false;
     let mut max_row = 0u32;
     let mut max_col = 0u32;
+    let mut is_frozen_pane = false;
+    let mut sheet_escher_buf: Vec<u8> = Vec::new();
 
     let mut track_cell = |r: u32, c: u32, total: &mut usize| -> Result<(), LegacyError> {
         *total = total.saturating_add(1);
@@ -638,6 +687,133 @@ fn parse_worksheet_substream(
                     );
                 }
             }
+            REC_HEADER if !payload.is_empty() => {
+                if let Some((s, _)) = parse_xl_unicode_string(payload)
+                    && !s.is_empty()
+                {
+                    ws.header_footer.odd_header = Some(s);
+                }
+            }
+            REC_FOOTER if !payload.is_empty() => {
+                if let Some((s, _)) = parse_xl_unicode_string(payload)
+                    && !s.is_empty()
+                {
+                    ws.header_footer.odd_footer = Some(s);
+                }
+            }
+            REC_PRINTGRIDLINES if payload.len() >= 2 => {
+                ws.print_options.grid_lines = read_u16_le(payload, 0) != 0;
+            }
+            REC_PRINTHEADERS if payload.len() >= 2 => {
+                ws.print_options.headings = read_u16_le(payload, 0) != 0;
+            }
+            REC_HCENTER if payload.len() >= 2 => {
+                ws.print_options.horizontal_centered = read_u16_le(payload, 0) != 0;
+            }
+            REC_VCENTER if payload.len() >= 2 => {
+                ws.print_options.vertical_centered = read_u16_le(payload, 0) != 0;
+            }
+            REC_WSBOOL if payload.len() >= 2 => {
+                let flags = read_u16_le(payload, 0);
+                ws.page_setup.fit_to_page = (flags & 0x0100) != 0;
+            }
+            REC_WINDOW2 if payload.len() >= 2 => {
+                let opts = read_u16_le(payload, 0);
+                ws.view.show_grid_lines = (opts & 0x0002) != 0;
+                ws.view.show_row_col_headers = (opts & 0x0004) != 0;
+                is_frozen_pane = (opts & 0x0008) != 0;
+            }
+            REC_PANE if payload.len() >= 10 => {
+                let x_split = f64::from(read_u16_le(payload, 0));
+                let y_split = f64::from(read_u16_le(payload, 2));
+                let rw_top = u32::from(read_u16_le(payload, 4));
+                let col_left = u32::from(read_u16_le(payload, 6));
+                if x_split > 0.0 || y_split > 0.0 {
+                    ws.view.pane = Some(SheetPane {
+                        x_split,
+                        y_split,
+                        top_left_cell: Some(CellCoord::new(rw_top, col_left)),
+                        active_pane: None,
+                        state: if is_frozen_pane {
+                            PaneState::Frozen
+                        } else {
+                            PaneState::Split
+                        },
+                    });
+                }
+            }
+            REC_HORIZONTALPAGEBREAKS if payload.len() >= 2 => {
+                let count = usize::from(read_u16_le(payload, 0));
+                for idx in 0..count {
+                    let off = 2 + idx * 6;
+                    if off + 6 > payload.len() {
+                        break;
+                    }
+                    ws.row_breaks.push(PageBreak {
+                        id: u32::from(read_u16_le(payload, off)),
+                        min: u32::from(read_u16_le(payload, off + 2)),
+                        max: u32::from(read_u16_le(payload, off + 4)),
+                        manual: true,
+                    });
+                }
+            }
+            REC_VERTICALPAGEBREAKS if payload.len() >= 2 => {
+                let count = usize::from(read_u16_le(payload, 0));
+                for idx in 0..count {
+                    let off = 2 + idx * 6;
+                    if off + 6 > payload.len() {
+                        break;
+                    }
+                    ws.col_breaks.push(PageBreak {
+                        id: u32::from(read_u16_le(payload, off)),
+                        min: u32::from(read_u16_le(payload, off + 2)),
+                        max: u32::from(read_u16_le(payload, off + 4)),
+                        manual: true,
+                    });
+                }
+            }
+            REC_BLANK if payload.len() >= 6 => {
+                let rw = u32::from(read_u16_le(payload, 0));
+                let col = u32::from(read_u16_le(payload, 2));
+                let ixfe = u32::from(read_u16_le(payload, 4));
+                if ixfe > 0 {
+                    track_cell(rw, col, total_cells)?;
+                    ws.cells.insert_compact(rw, col, ixfe, CellRawValue::Empty);
+                }
+            }
+            REC_MULBLANK if payload.len() >= 8 => {
+                let rw = u32::from(read_u16_le(payload, 0));
+                let col_first = u32::from(read_u16_le(payload, 2));
+                let col_last = u32::from(read_u16_le(payload, payload.len() - 2));
+                if col_last >= col_first {
+                    let count = (col_last - col_first + 1) as usize;
+                    let xf_area = &payload[4..payload.len() - 2];
+                    let avail = xf_area.len() / 2;
+                    for idx in 0..count.min(avail) {
+                        let ixfe = u32::from(read_u16_le(xf_area, idx * 2));
+                        if ixfe > 0 {
+                            let col = col_first + (idx as u32);
+                            track_cell(rw, col, total_cells)?;
+                            ws.cells.insert_compact(rw, col, ixfe, CellRawValue::Empty);
+                        }
+                    }
+                }
+            }
+            REC_MSODRAWING => {
+                sheet_escher_buf.extend_from_slice(payload);
+                while pos + 4 <= substream.len() && read_u16_le(substream, pos) == REC_CONTINUE {
+                    let cont_len = read_u16_le(substream, pos + 2) as usize;
+                    let cont_start = pos + 4;
+                    let Some(cont_end) = cont_start.checked_add(cont_len) else {
+                        break;
+                    };
+                    if cont_end > substream.len() {
+                        break;
+                    }
+                    sheet_escher_buf.extend_from_slice(&substream[cont_start..cont_end]);
+                    pos = cont_end;
+                }
+            }
             REC_MERGECELLS if payload.len() >= 2 => {
                 let count = read_u16_le(payload, 0) as usize;
                 let mut off = 2usize;
@@ -660,6 +836,10 @@ fn parse_worksheet_substream(
         }
     }
 
+    if !sheet_escher_buf.is_empty() && media_count > 0 {
+        parse_xls_escher_pictures(&sheet_escher_buf, media_count, &mut ws.drawings);
+    }
+
     if has_cells {
         ws.dimension = Some(CellRange::new(
             CellCoord::new(0, 0),
@@ -667,6 +847,167 @@ fn parse_worksheet_substream(
         ));
     }
     Ok(())
+}
+
+/// Walk Escher `DggContainer` / `BStoreContainer` (`0xF001`) from `MSODRAWINGGROUP` to extract
+/// embedded image bytes (PNG, JPEG, DIB, EMF, WMF) in 1-based blip order.
+fn extract_escher_blips(data: &[u8]) -> Vec<Vec<u8>> {
+    let mut blips = Vec::new();
+    walk_escher_for_blips(data, &mut blips, 0);
+    blips
+}
+
+fn walk_escher_for_blips(data: &[u8], out: &mut Vec<Vec<u8>>, depth: usize) {
+    if depth > 12 {
+        return;
+    }
+    let mut pos = 0usize;
+    while pos + 8 <= data.len() {
+        let ver_inst = read_u16_le(data, pos);
+        let ver = ver_inst & 0x000F;
+        let inst = ver_inst >> 4;
+        let rec_type = read_u16_le(data, pos + 2);
+        let rec_len = read_u32_le(data, pos + 4) as usize;
+        let body_start = pos + 8;
+        let Some(body_end) = body_start.checked_add(rec_len) else {
+            break;
+        };
+        if body_end > data.len() {
+            break;
+        }
+        let body = &data[body_start..body_end];
+        pos = body_end;
+
+        if rec_type == 0xF007 {
+            // OfficeArtFBSE (36-byte fixed header + optional name + embedded Blip record)
+            if body.len() > 36 {
+                let name_len = usize::from(body[33]) * 2;
+                let blip_off = 36usize.saturating_add(name_len);
+                if blip_off < body.len() {
+                    walk_escher_for_blips(&body[blip_off..], out, depth + 1);
+                }
+            }
+        } else if (0xF01A..=0xF029).contains(&rec_type) {
+            // Direct Blip atom (0xF01D JPEG, 0xF01E PNG, 0xF01F DIB, 0xF01A EMF, 0xF01B WMF)
+            let extra_uid = matches!(inst, 0x46B | 0x6E1 | 0x6E3 | 0x7A9 | 0x3D5 | 0x217);
+            let skip = if matches!(rec_type, 0xF01A..=0xF01C) {
+                if extra_uid { 66 } else { 50 }
+            } else if extra_uid {
+                33
+            } else {
+                17
+            };
+            if body.len() > skip {
+                out.push(body[skip..].to_vec());
+            }
+        } else if ver == 0x0F {
+            // Container record (`DggContainer` 0xF000, `BStoreContainer` 0xF001, etc.)
+            walk_escher_for_blips(body, out, depth + 1);
+        }
+    }
+}
+
+/// Walk worksheet `MSODRAWING` Escher records to extract positioned picture anchors (`0xF004`).
+fn parse_xls_escher_pictures(data: &[u8], media_count: usize, out: &mut Vec<DrawingObject>) {
+    walk_xls_escher_shapes(data, media_count, out, 0);
+}
+
+fn walk_xls_escher_shapes(
+    data: &[u8],
+    media_count: usize,
+    out: &mut Vec<DrawingObject>,
+    depth: usize,
+) {
+    if depth > 12 {
+        return;
+    }
+    let mut pos = 0usize;
+    while pos + 8 <= data.len() {
+        let ver_inst = read_u16_le(data, pos);
+        let ver = ver_inst & 0x000F;
+        let rec_type = read_u16_le(data, pos + 2);
+        let rec_len = read_u32_le(data, pos + 4) as usize;
+        let body_start = pos + 8;
+        let Some(body_end) = body_start.checked_add(rec_len) else {
+            break;
+        };
+        if body_end > data.len() {
+            break;
+        }
+        let body = &data[body_start..body_end];
+        pos = body_end;
+
+        if rec_type == 0xF004 {
+            // SpContainer: look for OPT (0xF00B) pib (prop 0x0104) + ClientAnchor (0xF010)
+            let mut pib: Option<usize> = None;
+            let mut anchor: Option<DrawingAnchor> = None;
+            let mut sp_pos = 0usize;
+            while sp_pos + 8 <= body.len() {
+                let s_vi = read_u16_le(body, sp_pos);
+                let s_inst = s_vi >> 4;
+                let s_type = read_u16_le(body, sp_pos + 2);
+                let s_len = read_u32_le(body, sp_pos + 4) as usize;
+                let s_start = sp_pos + 8;
+                let Some(s_end) = s_start.checked_add(s_len) else {
+                    break;
+                };
+                if s_end > body.len() {
+                    break;
+                }
+                let s_body = &body[s_start..s_end];
+                sp_pos = s_end;
+
+                if s_type == 0xF00B {
+                    let count = usize::from(s_inst);
+                    for p in 0..count {
+                        let off = p * 6;
+                        if off + 6 > s_body.len() {
+                            break;
+                        }
+                        let pid = read_u16_le(s_body, off) & 0x3FFF;
+                        if pid == 0x0104 {
+                            let val = read_u32_le(s_body, off + 2) as usize;
+                            if val >= 1 && val <= media_count {
+                                pib = Some(val);
+                            }
+                        }
+                    }
+                } else if s_type == 0xF010 && s_body.len() >= 18 {
+                    // BIFF8 ClientAnchor (18B): flag(2), col1(2), dx1(2), row1(2), dy1(2), col2(2), dx2(2), row2(2), dy2(2)
+                    let col1 = u32::from(read_u16_le(s_body, 2));
+                    let dx1 = i64::from(read_u16_le(s_body, 4));
+                    let row1 = u32::from(read_u16_le(s_body, 6));
+                    let dy1 = i64::from(read_u16_le(s_body, 8));
+                    let col2 = u32::from(read_u16_le(s_body, 10));
+                    let dx2 = i64::from(read_u16_le(s_body, 12));
+                    let row2 = u32::from(read_u16_le(s_body, 14));
+                    let dy2 = i64::from(read_u16_le(s_body, 16));
+                    // dx is 1/1024 of col width (~64pt * 12700 EMU), dy is 1/256 of row height (~15pt * 12700 EMU)
+                    anchor = Some(DrawingAnchor::TwoCell {
+                        from_col: col1,
+                        from_col_off_emu: dx1 * 794,
+                        from_row: row1,
+                        from_row_off_emu: dy1 * 744,
+                        to_col: col2,
+                        to_col_off_emu: dx2 * 794,
+                        to_row: row2,
+                        to_row_off_emu: dy2 * 744,
+                    });
+                }
+            }
+            if let (Some(blip_idx), Some(anc)) = (pib, anchor) {
+                out.push(DrawingObject {
+                    anchor: anc,
+                    kind: DrawingObjectKind::Picture {
+                        media_key: format!("xls_blip_{blip_idx}"),
+                        name: format!("Picture {blip_idx}"),
+                    },
+                });
+            }
+        } else if ver == 0x0F {
+            walk_xls_escher_shapes(body, media_count, out, depth + 1);
+        }
+    }
 }
 
 /// Decode a 32-bit BIFF8 `RK` number (IEEE-754 30-bit float or 30-bit signed integer + `/100`).
@@ -1453,5 +1794,167 @@ pub(crate) mod tests {
             ws.merge_cells,
             vec![CellRange::new(CellCoord::new(0, 0), CellCoord::new(0, 2))]
         );
+    }
+
+    #[test]
+    fn parses_biff8_headers_panes_blanks_breaks_and_escher_images() {
+        let mut globals = Vec::new();
+        push_rec(&mut globals, REC_BOF, &[0x00, 0x06, 0x05, 0x00, 0, 0, 0, 0]);
+        // Two XFs so ixfe=1 is styled
+        push_rec(&mut globals, REC_XF, &[0u8; 20]);
+        push_rec(&mut globals, REC_XF, &[0u8; 20]);
+
+        // MSODRAWINGGROUP: DggContainer (0xF000) -> BStoreContainer (0xF001) -> FBSE (0xF007) -> PNG Blip (0xF01E)
+        let png_bytes = b"\x89PNG\r\n\x1a\nIEND\xAE\x42\x60\x82";
+        let mut blip_body = vec![0u8; 17]; // 16B UID + 1B marker
+        blip_body.extend_from_slice(png_bytes);
+        let mut blip = Vec::new();
+        blip.extend_from_slice(&(0x6E0u16 << 4).to_le_bytes()); // inst=0x6E0, ver=0
+        blip.extend_from_slice(&0xF01Eu16.to_le_bytes());
+        blip.extend_from_slice(&(blip_body.len() as u32).to_le_bytes());
+        blip.extend_from_slice(&blip_body);
+
+        let mut fbse_body = vec![0u8; 36];
+        fbse_body.extend_from_slice(&blip);
+        let mut fbse = Vec::new();
+        fbse.extend_from_slice(&0x0062u16.to_le_bytes());
+        fbse.extend_from_slice(&0xF007u16.to_le_bytes());
+        fbse.extend_from_slice(&(fbse_body.len() as u32).to_le_bytes());
+        fbse.extend_from_slice(&fbse_body);
+
+        let mut bstore = Vec::new();
+        bstore.extend_from_slice(&0x001Fu16.to_le_bytes()); // ver=0xF container
+        bstore.extend_from_slice(&0xF001u16.to_le_bytes());
+        bstore.extend_from_slice(&(fbse.len() as u32).to_le_bytes());
+        bstore.extend_from_slice(&fbse);
+
+        let mut dgg = Vec::new();
+        dgg.extend_from_slice(&0x000Fu16.to_le_bytes());
+        dgg.extend_from_slice(&0xF000u16.to_le_bytes());
+        dgg.extend_from_slice(&(bstore.len() as u32).to_le_bytes());
+        dgg.extend_from_slice(&bstore);
+        push_rec(&mut globals, REC_MSODRAWINGGROUP, &dgg);
+
+        let bs_pos = globals.len();
+        let mut bs = Vec::new();
+        bs.extend_from_slice(&0u32.to_le_bytes());
+        bs.push(0);
+        bs.push(0);
+        bs.push(6);
+        bs.push(0);
+        bs.extend_from_slice(b"Report");
+        push_rec(&mut globals, REC_BOUNDSHEET, &bs);
+        push_rec(&mut globals, REC_EOF, &[]);
+
+        let sheet_off = globals.len() as u32;
+        globals[bs_pos + 4..bs_pos + 8].copy_from_slice(&sheet_off.to_le_bytes());
+
+        let mut sheet = Vec::new();
+        push_rec(&mut sheet, REC_BOF, &[0x00, 0x06, 0x10, 0x00, 0, 0, 0, 0]);
+        // HEADER: "&CConfidential &P/&N"
+        let mut hdr = Vec::new();
+        let hdr_txt = b"&CConfidential &P/&N";
+        hdr.extend_from_slice(&(hdr_txt.len() as u16).to_le_bytes());
+        hdr.push(0);
+        hdr.extend_from_slice(hdr_txt);
+        push_rec(&mut sheet, REC_HEADER, &hdr);
+        // FOOTER: "&RPage &P"
+        let mut ftr = Vec::new();
+        let ftr_txt = b"&RPage &P";
+        ftr.extend_from_slice(&(ftr_txt.len() as u16).to_le_bytes());
+        ftr.push(0);
+        ftr.extend_from_slice(ftr_txt);
+        push_rec(&mut sheet, REC_FOOTER, &ftr);
+
+        push_rec(&mut sheet, REC_PRINTGRIDLINES, &1u16.to_le_bytes());
+        push_rec(&mut sheet, REC_HCENTER, &1u16.to_le_bytes());
+        push_rec(&mut sheet, REC_WSBOOL, &0x0100u16.to_le_bytes());
+        // WINDOW2: showGrid=0, showHeaders=1, frozen=1 (0x0004 | 0x0008 = 0x000C)
+        push_rec(&mut sheet, REC_WINDOW2, &0x000Cu16.to_le_bytes());
+        // PANE: x=1, y=2, rwTop=2, colLeft=1, active=0
+        let mut pane = Vec::new();
+        pane.extend_from_slice(&1u16.to_le_bytes());
+        pane.extend_from_slice(&2u16.to_le_bytes());
+        pane.extend_from_slice(&2u16.to_le_bytes());
+        pane.extend_from_slice(&1u16.to_le_bytes());
+        pane.extend_from_slice(&0u16.to_le_bytes());
+        push_rec(&mut sheet, REC_PANE, &pane);
+
+        // HORIZONTALPAGEBREAKS: 1 break at row 20
+        let mut hbrk = Vec::new();
+        hbrk.extend_from_slice(&1u16.to_le_bytes());
+        hbrk.extend_from_slice(&20u16.to_le_bytes());
+        hbrk.extend_from_slice(&0u16.to_le_bytes());
+        hbrk.extend_from_slice(&10u16.to_le_bytes());
+        push_rec(&mut sheet, REC_HORIZONTALPAGEBREAKS, &hbrk);
+
+        // MULBLANK row 0, cols 0..=2 with ixfe=1
+        let mut mb = Vec::new();
+        mb.extend_from_slice(&0u16.to_le_bytes());
+        mb.extend_from_slice(&0u16.to_le_bytes());
+        mb.extend_from_slice(&1u16.to_le_bytes());
+        mb.extend_from_slice(&1u16.to_le_bytes());
+        mb.extend_from_slice(&1u16.to_le_bytes());
+        mb.extend_from_slice(&2u16.to_le_bytes());
+        push_rec(&mut sheet, REC_MULBLANK, &mb);
+
+        // MSODRAWING: SpContainer (0xF004) with OPT (pib=1) + ClientAnchor (B2:E8)
+        let mut opt = Vec::new();
+        opt.extend_from_slice(&((1u16 << 4) | 3).to_le_bytes()); // 1 prop
+        opt.extend_from_slice(&0xF00Bu16.to_le_bytes());
+        opt.extend_from_slice(&6u32.to_le_bytes());
+        opt.extend_from_slice(&0x0104u16.to_le_bytes()); // pib
+        opt.extend_from_slice(&1u32.to_le_bytes()); // blip 1
+
+        let mut anc = Vec::new();
+        anc.extend_from_slice(&0u16.to_le_bytes());
+        anc.extend_from_slice(&0xF010u16.to_le_bytes());
+        anc.extend_from_slice(&18u32.to_le_bytes());
+        for v in [0u16, 1, 0, 1, 0, 4, 0, 7, 0] {
+            anc.extend_from_slice(&v.to_le_bytes());
+        }
+
+        let mut sp_body = opt;
+        sp_body.extend_from_slice(&anc);
+        let mut sp = Vec::new();
+        sp.extend_from_slice(&0x000Fu16.to_le_bytes());
+        sp.extend_from_slice(&0xF004u16.to_le_bytes());
+        sp.extend_from_slice(&(sp_body.len() as u32).to_le_bytes());
+        sp.extend_from_slice(&sp_body);
+        push_rec(&mut sheet, REC_MSODRAWING, &sp);
+        push_rec(&mut sheet, REC_EOF, &[]);
+
+        let mut wb_stream = globals;
+        wb_stream.extend_from_slice(&sheet);
+        let bytes = build_cfbf_v3(&[("Workbook", &wb_stream)]);
+        let wb = parse_xls_bytes(&bytes).unwrap();
+
+        assert_eq!(
+            wb.media.get("xls_blip_1").map(Vec::as_slice),
+            Some(png_bytes.as_slice())
+        );
+        let ws = &wb.sheets[0];
+        assert_eq!(
+            ws.header_footer.odd_header.as_deref(),
+            Some("&CConfidential &P/&N")
+        );
+        assert_eq!(ws.header_footer.odd_footer.as_deref(), Some("&RPage &P"));
+        assert!(ws.print_options.grid_lines);
+        assert!(ws.print_options.horizontal_centered);
+        assert!(ws.page_setup.fit_to_page);
+        assert!(!ws.view.show_grid_lines);
+        let p = ws.view.pane.as_ref().expect("frozen pane");
+        assert_eq!(p.state, PaneState::Frozen);
+        assert!((p.x_split - 1.0).abs() < 1e-6 && (p.y_split - 2.0).abs() < 1e-6);
+        assert_eq!(ws.row_breaks.len(), 1);
+        assert_eq!(ws.row_breaks[0].id, 20);
+        // MULBLANK preserved styled empty cells
+        assert_eq!(ws.cells.get_val_fast(0, 2).unwrap().style_id(), 1);
+        // Escher picture anchored at B2:E8 (col 1..4, row 1..7)
+        assert_eq!(ws.drawings.len(), 1);
+        assert!(matches!(
+            &ws.drawings[0].kind,
+            DrawingObjectKind::Picture { media_key, .. } if media_key == "xls_blip_1"
+        ));
     }
 }

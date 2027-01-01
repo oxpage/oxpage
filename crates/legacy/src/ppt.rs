@@ -7,9 +7,10 @@ use encoding_rs::WINDOWS_1252;
 use flate2::read::ZlibDecoder;
 use oxpage_model::{Rgba, SecurityLimits};
 use oxpage_pptx::{
-    BodyProps, ColorSpec, GeometrySpec, ParaProps, PictureNode, PlaceholderRef, PptxFill, PptxLine,
-    PresentationDoc, RunProps, ShapeNode, Slide, SlideElement, TextBody, TextParagraph, TextRun,
-    TextStyleLevels, ThemeData, Transform2D,
+    BodyProps, BulletSpec, ColorSpec, GeometrySpec, ParaProps, PictureNode, PlaceholderRef,
+    PptxFill, PptxLine, PresentationDoc, RunProps, ShapeNode, Slide, SlideBackground, SlideElement,
+    SpacingValue, TextAlign, TextBody, TextParagraph, TextRun, TextStyleLevels, ThemeData,
+    Transform2D,
 };
 use std::collections::HashMap;
 use std::io::Read;
@@ -21,10 +22,13 @@ const MAX_CONTAINER_DEPTH: usize = 64;
 const RT_DOCUMENT_ATOM: u16 = 0x03E9;
 const RT_SLIDE_CONTAINER: u16 = 0x03EE;
 const RT_SLIDE_PERSIST_ATOM: u16 = 0x03F3;
+const RT_MAIN_MASTER_CONTAINER: u16 = 0x03F8;
+const RT_COLOR_SCHEME_ATOM: u16 = 0x07DC;
 const RT_TEXT_HEADER_ATOM: u16 = 0x0F9F;
 const RT_TEXT_CHARS_ATOM: u16 = 0x0FA0;
 const RT_STYLE_TEXT_PROP_ATOM: u16 = 0x0FA1;
 const RT_TEXT_BYTES_ATOM: u16 = 0x0FA8;
+const RT_FONT_ENTITY_ATOM: u16 = 0x0FBA;
 const RT_SLIDE_LIST_WITH_TEXT: u16 = 0x0FF0;
 
 const ESCHER_BSTORE_CONTAINER: u16 = 0xF001;
@@ -32,6 +36,7 @@ const ESCHER_SPGR_CONTAINER: u16 = 0xF003;
 const ESCHER_SP_CONTAINER: u16 = 0xF004;
 const ESCHER_FBSE: u16 = 0xF007;
 const ESCHER_SPGR: u16 = 0xF009;
+const ESCHER_SP: u16 = 0xF00A;
 const ESCHER_OPT: u16 = 0xF00B;
 const ESCHER_CHILD_ANCHOR: u16 = 0xF00F;
 const ESCHER_CLIENT_ANCHOR: u16 = 0xF010;
@@ -69,8 +74,13 @@ pub fn parse_ppt_bytes_with_limits(
         slide_containers: Vec::new(),
         slwt_slides: Vec::new(),
         pib_to_media: &pib_to_media,
+        font_names: Vec::new(),
+        master_scheme: Vec::new(),
+        master_background: None,
     };
 
+    // Pass 1: collect FontEntityAtom, MainMaster ColorScheme & background before slides
+    collect_global_metadata(&stream, &mut ctx, 0);
     walk_top_level(&stream, &mut ctx, 0);
 
     let mut slides: Vec<Slide> = Vec::new();
@@ -98,6 +108,9 @@ pub fn parse_ppt_bytes_with_limits(
                 index: idx,
                 slide_id,
                 path: format!("ppt/slides/slide{}.xml", idx + 1),
+                background: parsed_slide
+                    .background
+                    .or_else(|| ctx.master_background.clone()),
                 elements: parsed_slide.elements,
                 ..Slide::default()
             });
@@ -114,6 +127,7 @@ pub fn parse_ppt_bytes_with_limits(
                 index: idx,
                 slide_id: slwt.slide_id,
                 path: format!("ppt/slides/slide{}.xml", idx + 1),
+                background: ctx.master_background.clone(),
                 elements,
                 ..Slide::default()
             });
@@ -136,9 +150,13 @@ struct PptParseContext<'a> {
     slide_containers: Vec<ParsedSlideContainer>,
     slwt_slides: Vec<SlwtSlide>,
     pib_to_media: &'a HashMap<u32, String>,
+    font_names: Vec<String>,
+    master_scheme: Vec<Rgba>,
+    master_background: Option<SlideBackground>,
 }
 
 struct ParsedSlideContainer {
+    background: Option<SlideBackground>,
     elements: Vec<SlideElement>,
 }
 
@@ -188,6 +206,115 @@ fn read_record_header(data: &[u8], pos: usize) -> Option<(RecordHeader, &[u8], u
     ))
 }
 
+fn collect_global_metadata(data: &[u8], ctx: &mut PptParseContext<'_>, depth: usize) {
+    if depth > MAX_CONTAINER_DEPTH {
+        return;
+    }
+    let mut pos = 0usize;
+    while let Some((hdr, payload, next_pos)) = read_record_header(data, pos) {
+        pos = next_pos;
+        match hdr.rec_type {
+            RT_FONT_ENTITY_ATOM => {
+                // First 64 bytes are null-terminated UTF-16LE font face name
+                let name_bytes = &payload[..payload.len().min(64)];
+                let mut units = Vec::new();
+                for pair in name_bytes.as_chunks::<2>().0 {
+                    let u = u16::from_le_bytes(*pair);
+                    if u == 0 {
+                        break;
+                    }
+                    units.push(u);
+                }
+                ctx.font_names
+                    .push(String::from_utf16_lossy(&units).trim().to_string());
+            }
+            RT_MAIN_MASTER_CONTAINER => {
+                if let Some(scheme) = find_color_scheme(payload, 0) {
+                    ctx.master_scheme = scheme;
+                }
+                if ctx.master_background.is_none()
+                    && let Some(bg) = find_background_fill(payload, &ctx.master_scheme, 0)
+                {
+                    ctx.master_background = Some(bg);
+                }
+            }
+            _ => {
+                if hdr.rec_ver == 0x0F && hdr.rec_len > 0 {
+                    collect_global_metadata(payload, ctx, depth + 1);
+                }
+            }
+        }
+    }
+}
+
+fn find_color_scheme(data: &[u8], depth: usize) -> Option<Vec<Rgba>> {
+    if depth > MAX_CONTAINER_DEPTH {
+        return None;
+    }
+    let mut pos = 0usize;
+    while let Some((hdr, payload, next_pos)) = read_record_header(data, pos) {
+        pos = next_pos;
+        if hdr.rec_type == RT_COLOR_SCHEME_ATOM && payload.len() >= 32 {
+            let mut colors = Vec::with_capacity(8);
+            for i in 0..8 {
+                colors.push(Rgba::rgb(
+                    payload[i * 4],
+                    payload[i * 4 + 1],
+                    payload[i * 4 + 2],
+                ));
+            }
+            return Some(colors);
+        } else if hdr.rec_ver == 0x0F
+            && hdr.rec_len > 0
+            && let Some(c) = find_color_scheme(payload, depth + 1)
+        {
+            return Some(c);
+        }
+    }
+    None
+}
+
+fn find_background_fill(data: &[u8], scheme: &[Rgba], depth: usize) -> Option<SlideBackground> {
+    if depth > MAX_CONTAINER_DEPTH {
+        return None;
+    }
+    let mut pos = 0usize;
+    while let Some((hdr, payload, next_pos)) = read_record_header(data, pos) {
+        pos = next_pos;
+        if hdr.rec_type == ESCHER_SP_CONTAINER {
+            let mut is_bg = false;
+            let mut visual = EscherVisualProps::default();
+            let mut sp_pos = 0usize;
+            while let Some((sh, spay, snext)) = read_record_header(payload, sp_pos) {
+                sp_pos = snext;
+                if sh.rec_type == ESCHER_SP && spay.len() >= 8 {
+                    let flags = u32::from_le_bytes([spay[4], spay[5], spay[6], spay[7]]);
+                    if (flags & 0x0400) != 0 {
+                        is_bg = true;
+                    }
+                } else if sh.rec_type == ESCHER_OPT {
+                    parse_escher_fopt(spay, usize::from(sh.rec_instance), &mut visual, scheme);
+                }
+            }
+            if is_bg
+                && visual.has_fill != Some(false)
+                && let Some(c) = visual.fill_color
+            {
+                return Some(SlideBackground {
+                    fill: Some(PptxFill::Solid(ColorSpec::srgb(c))),
+                    bg_ref_color: None,
+                });
+            }
+        } else if hdr.rec_ver == 0x0F
+            && hdr.rec_len > 0
+            && let Some(bg) = find_background_fill(payload, scheme, depth + 1)
+        {
+            return Some(bg);
+        }
+    }
+    None
+}
+
 fn walk_top_level(data: &[u8], ctx: &mut PptParseContext<'_>, depth: usize) {
     if depth > MAX_CONTAINER_DEPTH {
         return;
@@ -213,6 +340,9 @@ fn walk_top_level(data: &[u8], ctx: &mut PptParseContext<'_>, depth: usize) {
                 }
             }
             RT_SLIDE_CONTAINER => {
+                let slide_scheme =
+                    find_color_scheme(payload, 0).unwrap_or_else(|| ctx.master_scheme.clone());
+                let slide_bg = find_background_fill(payload, &slide_scheme, 0);
                 let mut elements = Vec::new();
                 let mut shape_id = (ctx.slide_containers.len() as u32 + 1) * 1000;
                 let mut loose_texts = Vec::new();
@@ -225,6 +355,8 @@ fn walk_top_level(data: &[u8], ctx: &mut PptParseContext<'_>, depth: usize) {
                     &mut shape_id,
                     None,
                     ctx.pib_to_media,
+                    &slide_scheme,
+                    &ctx.font_names,
                     0,
                 );
                 if !loose_texts.is_empty() {
@@ -236,7 +368,10 @@ fn walk_top_level(data: &[u8], ctx: &mut PptParseContext<'_>, depth: usize) {
                     );
                     elements.extend(loose_shapes);
                 }
-                ctx.slide_containers.push(ParsedSlideContainer { elements });
+                ctx.slide_containers.push(ParsedSlideContainer {
+                    background: slide_bg,
+                    elements,
+                });
             }
             _ => {
                 if hdr.rec_ver == 0x0F && hdr.rec_len > 0 {
@@ -366,15 +501,43 @@ struct EscherVisualProps {
     line_width_emu: Option<i64>,
     has_line: Option<bool>,
     pib: Option<u32>,
+    msospt: u16,
+    is_background: bool,
+    flip_h: bool,
+    flip_v: bool,
+    rot_deg: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct PptParaStyle {
+    count: usize,
+    indent_level: usize,
+    align: Option<TextAlign>,
+    has_bullet: Option<bool>,
+    bullet_char: Option<char>,
+    line_spacing: Option<SpacingValue>,
+    space_before: Option<SpacingValue>,
+    space_after: Option<SpacingValue>,
+    left_margin_emu: Option<i64>,
+    indent_emu: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default)]
 struct PptCharStyle {
+    count: usize,
     bold: Option<bool>,
     italic: Option<bool>,
     underline: Option<bool>,
     size_pt: Option<u16>,
     color: Option<Rgba>,
+    latin_font: Option<String>,
+    ea_font: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct ParsedTextStyles {
+    para_runs: Vec<PptParaStyle>,
+    char_runs: Vec<PptCharStyle>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -386,6 +549,8 @@ fn walk_slide_container(
     shape_id: &mut u32,
     group_tf: Option<GroupCoordTransform>,
     pib_to_media: &HashMap<u32, String>,
+    scheme: &[Rgba],
+    font_names: &[String],
     depth: usize,
 ) {
     if depth > MAX_CONTAINER_DEPTH {
@@ -404,11 +569,20 @@ fn walk_slide_container(
                     shape_id,
                     group_tf,
                     pib_to_media,
+                    scheme,
+                    font_names,
                     depth + 1,
                 );
             }
             ESCHER_SP_CONTAINER => {
-                if let Some(el) = parse_sp_container(payload, shape_id, group_tf, pib_to_media) {
+                if let Some(el) = parse_sp_container(
+                    payload,
+                    shape_id,
+                    group_tf,
+                    pib_to_media,
+                    scheme,
+                    font_names,
+                ) {
                     elements.push(el);
                 }
             }
@@ -446,6 +620,8 @@ fn walk_slide_container(
                         shape_id,
                         group_tf,
                         pib_to_media,
+                        scheme,
+                        font_names,
                         depth + 1,
                     );
                 }
@@ -463,6 +639,8 @@ fn walk_spgr_container(
     shape_id: &mut u32,
     parent_tf: Option<GroupCoordTransform>,
     pib_to_media: &HashMap<u32, String>,
+    scheme: &[Rgba],
+    font_names: &[String],
     depth: usize,
 ) {
     if depth > MAX_CONTAINER_DEPTH {
@@ -478,8 +656,6 @@ fn walk_spgr_container(
             ESCHER_SP_CONTAINER => {
                 if is_first_sp {
                     is_first_sp = false;
-                    // First SpContainer inside SpgrContainer defines the group's coordinate space
-                    // when it carries an ESCHER_SPGR (0xF009) record.
                     if has_escher_spgr(payload) {
                         if let Some(gtf) = parse_group_header_sp(payload, parent_tf) {
                             cur_group_tf = Some(gtf);
@@ -487,8 +663,14 @@ fn walk_spgr_container(
                         continue;
                     }
                 }
-                if let Some(el) = parse_sp_container(payload, shape_id, cur_group_tf, pib_to_media)
-                {
+                if let Some(el) = parse_sp_container(
+                    payload,
+                    shape_id,
+                    cur_group_tf,
+                    pib_to_media,
+                    scheme,
+                    font_names,
+                ) {
                     elements.push(el);
                 }
             }
@@ -501,6 +683,8 @@ fn walk_spgr_container(
                     shape_id,
                     cur_group_tf,
                     pib_to_media,
+                    scheme,
+                    font_names,
                     depth + 1,
                 );
             }
@@ -514,6 +698,8 @@ fn walk_spgr_container(
                         shape_id,
                         cur_group_tf,
                         pib_to_media,
+                        scheme,
+                        font_names,
                         depth + 1,
                     );
                 }
@@ -605,16 +791,54 @@ fn parse_group_header_sp(
     })
 }
 
+fn msospt_to_prst_geom(msospt: u16) -> &'static str {
+    match msospt {
+        2 => "roundRect",
+        3 => "ellipse",
+        4 => "diamond",
+        5 => "triangle",
+        6 => "rtTriangle",
+        7 => "parallelogram",
+        8 => "trapezoid",
+        9 => "hexagon",
+        10 => "octagon",
+        11 => "plus",
+        12 => "star5",
+        13 => "rightArrow",
+        15 => "homePlate",
+        16 => "cube",
+        20 => "line",
+        22 => "can",
+        32 => "straightConnector1",
+        33 => "bentConnector2",
+        34 => "bentConnector3",
+        55 => "chevron",
+        56 => "pentagon",
+        66 => "leftArrow",
+        67 => "downArrow",
+        68 => "upArrow",
+        69 => "leftRightArrow",
+        70 => "upDownArrow",
+        74 => "heart",
+        87 => "bevel",
+        106 => "cloud",
+        187 => "star4",
+        _ => "rect",
+    }
+}
+
 fn parse_sp_container(
     data: &[u8],
     shape_id: &mut u32,
     group_tf: Option<GroupCoordTransform>,
     pib_to_media: &HashMap<u32, String>,
+    scheme: &[Rgba],
+    font_names: &[String],
 ) -> Option<SlideElement> {
     let mut client_anchor: Option<Transform2D> = None;
     let mut child_anchor: Option<(i32, i32, i32, i32)> = None;
     let mut texts: Vec<TextBlock> = Vec::new();
-    let mut style_runs: Vec<PptCharStyle> = Vec::new();
+    let mut parsed_styles = ParsedTextStyles::default();
     let mut visual = EscherVisualProps::default();
     let mut current_text_type = 4u32; // Other
 
@@ -623,11 +847,17 @@ fn parse_sp_container(
         &mut client_anchor,
         &mut child_anchor,
         &mut texts,
-        &mut style_runs,
+        &mut parsed_styles,
         &mut visual,
         &mut current_text_type,
+        scheme,
+        font_names,
         0,
     );
+
+    if visual.is_background {
+        return None;
+    }
 
     let pic_media_key = visual.pib.and_then(|pib| pib_to_media.get(&pib)).cloned();
     let has_visible_fill = visual.has_fill == Some(true) && visual.fill_color.is_some();
@@ -638,7 +868,7 @@ fn parse_sp_container(
 
     let first_type = texts.first().map_or(4, |b| b.text_type);
     let is_title = matches!(first_type, 0 | 6);
-    let xfrm = if let Some(ca) = client_anchor {
+    let mut xfrm = if let Some(ca) = client_anchor {
         ca
     } else if let Some((l, t, r, b)) = child_anchor {
         if let Some(gtf) = group_tf {
@@ -657,6 +887,11 @@ fn parse_sp_container(
     } else {
         default_shape_transform(is_title, DEFAULT_SLIDE_W_EMU, DEFAULT_SLIDE_H_EMU, 0)
     };
+    xfrm.flip_h = visual.flip_h;
+    xfrm.flip_v = visual.flip_v;
+    if let Some(rot) = visual.rot_deg {
+        xfrm.rot_60k = (rot * 60_000.0).round() as i64;
+    }
 
     let id = *shape_id;
     *shape_id += 1;
@@ -679,7 +914,14 @@ fn parse_sp_container(
         .collect::<Vec<_>>()
         .join("\r");
 
-    let mut node = build_shape_node_styled(id, first_type, &combined, xfrm, &style_runs);
+    let mut node = build_shape_node_styled(
+        id,
+        first_type,
+        &combined,
+        xfrm,
+        &parsed_styles,
+        msospt_to_prst_geom(visual.msospt),
+    );
     if has_visible_fill && let Some(c) = visual.fill_color {
         node.fill = Some(PptxFill::Solid(ColorSpec::srgb(c)));
     }
@@ -690,7 +932,6 @@ fn parse_sp_container(
             ..PptxLine::default()
         });
     } else if has_visible_fill {
-        // Group table cells with explicit fills often carry clean white cell dividers when line is omitted
         node.line = Some(PptxLine {
             width_emu: Some(12_700),
             fill: Some(PptxFill::Solid(ColorSpec::srgb(Rgba::rgb(255, 255, 255)))),
@@ -706,9 +947,11 @@ fn walk_sp_children(
     client_anchor: &mut Option<Transform2D>,
     child_anchor: &mut Option<(i32, i32, i32, i32)>,
     texts: &mut Vec<TextBlock>,
-    style_runs: &mut Vec<PptCharStyle>,
+    parsed_styles: &mut ParsedTextStyles,
     visual: &mut EscherVisualProps,
     current_text_type: &mut u32,
+    scheme: &[Rgba],
+    font_names: &[String],
     depth: usize,
 ) {
     if depth > MAX_CONTAINER_DEPTH {
@@ -718,6 +961,13 @@ fn walk_sp_children(
     while let Some((hdr, payload, next_pos)) = read_record_header(data, pos) {
         pos = next_pos;
         match hdr.rec_type {
+            ESCHER_SP if payload.len() >= 8 => {
+                visual.msospt = hdr.rec_instance;
+                let flags = u32::from_le_bytes([payload[4], payload[5], payload[6], payload[7]]);
+                visual.is_background = (flags & 0x0400) != 0;
+                visual.flip_h = (flags & 0x0040) != 0;
+                visual.flip_v = (flags & 0x0080) != 0;
+            }
             ESCHER_CLIENT_ANCHOR => {
                 if let Some(xfrm) = parse_client_anchor(payload) {
                     *client_anchor = Some(xfrm);
@@ -731,7 +981,7 @@ fn walk_sp_children(
                 *child_anchor = Some((l, t, r, b));
             }
             ESCHER_OPT => {
-                parse_escher_fopt(payload, usize::from(hdr.rec_instance), visual);
+                parse_escher_fopt(payload, usize::from(hdr.rec_instance), visual, scheme);
             }
             RT_TEXT_HEADER_ATOM => {
                 if payload.len() >= 4 {
@@ -760,9 +1010,9 @@ fn walk_sp_children(
             RT_STYLE_TEXT_PROP_ATOM => {
                 if let Some(last_txt) = texts.last() {
                     let char_len = last_txt.text.chars().count();
-                    let parsed = parse_style_text_prop_atom(payload, char_len);
-                    if !parsed.is_empty() {
-                        *style_runs = parsed;
+                    let parsed = parse_style_text_prop_atom(payload, char_len, scheme, font_names);
+                    if !parsed.para_runs.is_empty() || !parsed.char_runs.is_empty() {
+                        *parsed_styles = parsed;
                     }
                 }
             }
@@ -773,9 +1023,11 @@ fn walk_sp_children(
                         client_anchor,
                         child_anchor,
                         texts,
-                        style_runs,
+                        parsed_styles,
                         visual,
                         current_text_type,
+                        scheme,
+                        font_names,
                         depth + 1,
                     );
                 }
@@ -784,7 +1036,7 @@ fn walk_sp_children(
     }
 }
 
-fn decode_escher_color(val: u32) -> Option<Rgba> {
+fn decode_escher_color(val: u32, scheme: &[Rgba]) -> Option<Rgba> {
     let flag = (val >> 24) & 0xFF;
     // 0x00 or 0x02 or 0xFE = direct 0x00BBGGRR RGB color
     if matches!(flag, 0x00 | 0x02 | 0xFE) {
@@ -793,12 +1045,20 @@ fn decode_escher_color(val: u32) -> Option<Rgba> {
         let b = ((val >> 16) & 0xFF) as u8;
         Some(Rgba::rgb(r, g, b))
     } else if flag == 0x08 {
-        // Basic Office scheme color fallback
-        match val & 0xFF {
+        let idx = (val & 0xFF) as usize;
+        if let Some(&c) = scheme.get(idx) {
+            return Some(c);
+        }
+        // Standard Office scheme fallback when ColorSchemeAtom is absent
+        match idx {
             0 => Some(Rgba::rgb(255, 255, 255)),
             1 => Some(Rgba::rgb(0, 0, 0)),
+            2 => Some(Rgba::rgb(128, 128, 128)),
+            3 => Some(Rgba::rgb(0, 0, 0)),
             4 => Some(Rgba::rgb(79, 129, 189)),
             5 => Some(Rgba::rgb(192, 80, 77)),
+            6 => Some(Rgba::rgb(155, 187, 89)),
+            7 => Some(Rgba::rgb(128, 100, 162)),
             _ => None,
         }
     } else {
@@ -806,7 +1066,12 @@ fn decode_escher_color(val: u32) -> Option<Rgba> {
     }
 }
 
-fn parse_escher_fopt(payload: &[u8], prop_count: usize, visual: &mut EscherVisualProps) {
+fn parse_escher_fopt(
+    payload: &[u8],
+    prop_count: usize,
+    visual: &mut EscherVisualProps,
+    scheme: &[Rgba],
+) {
     for k in 0..prop_count {
         let off = k * 6;
         if off + 6 > payload.len() {
@@ -820,44 +1085,57 @@ fn parse_escher_fopt(payload: &[u8], prop_count: usize, visual: &mut EscherVisua
             payload[off + 5],
         ]);
         match pid {
+            0x0004 => {
+                // rotation: fixed-point 16.16 signed degrees
+                visual.rot_deg = Some(f64::from(val as i32) / 65536.0);
+            }
             0x0104 => {
-                // pib (1-based index into OfficeArtBStoreContainer)
                 if val > 0 {
                     visual.pib = Some(val);
                 }
             }
             0x0181 => {
-                visual.fill_color = decode_escher_color(val);
+                visual.fill_color = decode_escher_color(val, scheme);
             }
             0x01BF => {
-                // Bit 20 = fUsefFilled, bit 4 = fFilled
                 if (val & 0x0010_0000) != 0 {
                     visual.has_fill = Some((val & 0x0000_0010) != 0);
                 }
             }
             0x01C0 => {
-                visual.line_color = decode_escher_color(val);
+                visual.line_color = decode_escher_color(val, scheme);
             }
             0x01CB => {
                 visual.line_width_emu = Some(i64::from(val));
             }
-            0x01FF => {
-                // Bit 19 = fUsefLine, bit 3 = fLine
-                if (val & 0x0008_0000) != 0 {
-                    visual.has_line = Some((val & 0x0000_0008) != 0);
-                }
+            0x01FF if (val & 0x0008_0000) != 0 => {
+                visual.has_line = Some((val & 0x0000_0008) != 0);
             }
             _ => {}
         }
     }
 }
 
-fn parse_style_text_prop_atom(payload: &[u8], text_char_len: usize) -> Vec<PptCharStyle> {
+fn decode_ppt_spacing(raw: i16) -> SpacingValue {
+    if raw >= 0 {
+        SpacingValue::Pct(f64::from(raw) / 100.0)
+    } else {
+        SpacingValue::Pts(f64::from(-raw) / 8.0)
+    }
+}
+
+fn parse_style_text_prop_atom(
+    payload: &[u8],
+    text_char_len: usize,
+    scheme: &[Rgba],
+    font_names: &[String],
+) -> ParsedTextStyles {
     let target_len = text_char_len + 1;
     let mut pos = 0usize;
     let mut pf_covered = 0usize;
+    let mut para_runs = Vec::new();
 
-    // 1. Skip TextPFRuns covering `text_char_len + 1` characters
+    // 1. Parse TextPFRuns covering `text_char_len + 1` characters
     while pf_covered < target_len && pos + 10 <= payload.len() {
         let count = u32::from_le_bytes([
             payload[pos],
@@ -865,7 +1143,7 @@ fn parse_style_text_prop_atom(payload: &[u8], text_char_len: usize) -> Vec<PptCh
             payload[pos + 2],
             payload[pos + 3],
         ]) as usize;
-        // indent_level: u16 at pos+4..pos+6
+        let indent_level = usize::from(u16::from_le_bytes([payload[pos + 4], payload[pos + 5]]));
         let mask = u32::from_le_bytes([
             payload[pos + 6],
             payload[pos + 7],
@@ -873,66 +1151,130 @@ fn parse_style_text_prop_atom(payload: &[u8], text_char_len: usize) -> Vec<PptCh
             payload[pos + 9],
         ]);
         pos += 10;
+        if count == 0 {
+            break;
+        }
+        let mut ps = PptParaStyle {
+            count,
+            indent_level,
+            ..PptParaStyle::default()
+        };
         if (mask & 0x000F) != 0 {
+            if pos + 2 > payload.len() {
+                break;
+            }
+            let bflags = u16::from_le_bytes([payload[pos], payload[pos + 1]]);
             pos += 2;
+            if (mask & 0x0001) != 0 {
+                ps.has_bullet = Some((bflags & 0x0001) != 0);
+            }
         }
         if (mask & 0x0080) != 0 {
+            if pos + 2 > payload.len() {
+                break;
+            }
+            let ch_u16 = u16::from_le_bytes([payload[pos], payload[pos + 1]]);
             pos += 2;
+            ps.bullet_char = char::from_u32(u32::from(ch_u16));
         }
         if (mask & 0x0010) != 0 {
-            pos += 2;
+            pos += 2; // bulletFontRef
         }
         if (mask & 0x0040) != 0 {
-            pos += 2;
+            pos += 2; // bulletSize
         }
         if (mask & 0x0020) != 0 {
-            pos += 4;
+            pos += 4; // bulletColor
         }
         if (mask & 0x0800) != 0 {
+            if pos + 2 > payload.len() {
+                break;
+            }
+            let algn = u16::from_le_bytes([payload[pos], payload[pos + 1]]);
             pos += 2;
+            ps.align = match algn {
+                0 => Some(TextAlign::Left),
+                1 => Some(TextAlign::Center),
+                2 => Some(TextAlign::Right),
+                3 => Some(TextAlign::Justify),
+                4 => Some(TextAlign::Dist),
+                _ => None,
+            };
         }
         if (mask & 0x1000) != 0 {
+            if pos + 2 > payload.len() {
+                break;
+            }
+            let v = i16::from_le_bytes([payload[pos], payload[pos + 1]]);
             pos += 2;
+            ps.line_spacing = Some(decode_ppt_spacing(v));
         }
         if (mask & 0x2000) != 0 {
+            if pos + 2 > payload.len() {
+                break;
+            }
+            let v = i16::from_le_bytes([payload[pos], payload[pos + 1]]);
             pos += 2;
+            ps.space_before = Some(decode_ppt_spacing(v));
         }
         if (mask & 0x4000) != 0 {
+            if pos + 2 > payload.len() {
+                break;
+            }
+            let v = i16::from_le_bytes([payload[pos], payload[pos + 1]]);
             pos += 2;
+            ps.space_after = Some(decode_ppt_spacing(v));
         }
         if (mask & 0x0100) != 0 {
+            if pos + 2 > payload.len() {
+                break;
+            }
+            let v = i16::from_le_bytes([payload[pos], payload[pos + 1]]);
             pos += 2;
+            ps.left_margin_emu = Some(master_units_to_emu(i32::from(v)));
         }
         if (mask & 0x0400) != 0 {
+            if pos + 2 > payload.len() {
+                break;
+            }
+            let v = i16::from_le_bytes([payload[pos], payload[pos + 1]]);
             pos += 2;
+            ps.indent_emu = Some(master_units_to_emu(i32::from(v)));
         }
         if (mask & 0x8000) != 0 {
-            pos += 2;
+            pos += 2; // defaultTabSize
         }
         if (mask & 0x0010_0000) != 0 {
             if pos + 2 > payload.len() {
-                return Vec::new();
+                return ParsedTextStyles {
+                    para_runs,
+                    char_runs: Vec::new(),
+                };
             }
             let tab_cnt = usize::from(u16::from_le_bytes([payload[pos], payload[pos + 1]]));
             pos += 2 + tab_cnt * 4;
         }
         if (mask & 0x0001_0000) != 0 {
-            pos += 2;
+            pos += 2; // fontAlign
         }
         if (mask & 0x000E_0000) != 0 {
-            pos += 2;
+            pos += 2; // wrapFlags
         }
         if (mask & 0x0020_0000) != 0 {
-            pos += 2;
+            pos += 2; // textDirection
         }
-        if pos > payload.len() || count == 0 {
-            return Vec::new();
+        if pos > payload.len() {
+            return ParsedTextStyles {
+                para_runs,
+                char_runs: Vec::new(),
+            };
         }
         pf_covered = pf_covered.saturating_add(count);
+        para_runs.push(ps);
     }
 
     // 2. Parse TextCFRuns covering `text_char_len + 1` characters
-    let mut out = Vec::new();
+    let mut char_runs = Vec::new();
     let mut cf_covered = 0usize;
     while cf_covered < target_len && pos + 8 <= payload.len() {
         let count = u32::from_le_bytes([
@@ -952,7 +1294,10 @@ fn parse_style_text_prop_atom(payload: &[u8], text_char_len: usize) -> Vec<PptCh
             break;
         }
 
-        let mut st = PptCharStyle::default();
+        let mut st = PptCharStyle {
+            count,
+            ..PptCharStyle::default()
+        };
         if (mask & 0x0000_FFFF) != 0 {
             if pos + 2 > payload.len() {
                 break;
@@ -970,10 +1315,28 @@ fn parse_style_text_prop_atom(payload: &[u8], text_char_len: usize) -> Vec<PptCh
             }
         }
         if (mask & 0x0001_0000) != 0 {
-            pos += 2; // typeface
+            if pos + 2 > payload.len() {
+                break;
+            }
+            let idx = usize::from(u16::from_le_bytes([payload[pos], payload[pos + 1]]));
+            pos += 2;
+            if let Some(name) = font_names.get(idx)
+                && !name.is_empty()
+            {
+                st.latin_font = Some(name.clone());
+            }
         }
         if (mask & 0x0020_0000) != 0 {
-            pos += 2; // oldEATypeface
+            if pos + 2 > payload.len() {
+                break;
+            }
+            let idx = usize::from(u16::from_le_bytes([payload[pos], payload[pos + 1]]));
+            pos += 2;
+            if let Some(name) = font_names.get(idx)
+                && !name.is_empty()
+            {
+                st.ea_font = Some(name.clone());
+            }
         }
         if (mask & 0x0040_0000) != 0 {
             pos += 2; // ansiTypeface
@@ -999,7 +1362,7 @@ fn parse_style_text_prop_atom(payload: &[u8], text_char_len: usize) -> Vec<PptCh
                 payload[pos + 3],
             ]);
             pos += 4;
-            st.color = decode_escher_color(cval);
+            st.color = decode_escher_color(cval, scheme);
         }
         if (mask & 0x0008_0000) != 0 {
             pos += 2; // position
@@ -1008,10 +1371,13 @@ fn parse_style_text_prop_atom(payload: &[u8], text_char_len: usize) -> Vec<PptCh
             break;
         }
         cf_covered = cf_covered.saturating_add(count);
-        out.push(st);
+        char_runs.push(st);
     }
 
-    out
+    ParsedTextStyles {
+        para_runs,
+        char_runs,
+    }
 }
 
 fn parse_client_anchor(payload: &[u8]) -> Option<Transform2D> {
@@ -1095,7 +1461,128 @@ fn default_shape_transform(is_title: bool, slide_w: i64, slide_h: i64, idx: usiz
 }
 
 fn build_shape_node(id: u32, text_type: u32, text: &str, xfrm: Transform2D) -> ShapeNode {
-    build_shape_node_styled(id, text_type, text, xfrm, &[])
+    build_shape_node_styled(
+        id,
+        text_type,
+        text,
+        xfrm,
+        &ParsedTextStyles::default(),
+        "rect",
+    )
+}
+
+fn lookup_para_style(para_runs: &[PptParaStyle], char_offset: usize) -> Option<&PptParaStyle> {
+    let mut acc = 0usize;
+    for pr in para_runs {
+        acc = acc.saturating_add(pr.count);
+        if char_offset < acc {
+            return Some(pr);
+        }
+    }
+    para_runs.last()
+}
+
+fn build_char_runs_for_range(
+    line_chars: &[char],
+    line_start_offset: usize,
+    char_runs: &[PptCharStyle],
+    default_font_size: i32,
+    is_title: bool,
+) -> Vec<TextRun> {
+    if char_runs.is_empty() || line_chars.is_empty() {
+        let first = char_runs.first();
+        let font_size = first
+            .and_then(|s| s.size_pt)
+            .filter(|&sz| sz > 0)
+            .map_or(default_font_size, |sz| i32::from(sz) * 100);
+        let clean: String = line_chars
+            .iter()
+            .map(|&c| if c == '\x0B' { '\n' } else { c })
+            .collect();
+        return vec![TextRun {
+            text: clean,
+            rpr: RunProps {
+                size_hundredths_pt: Some(font_size),
+                bold: first
+                    .and_then(|s| s.bold)
+                    .or(if is_title { Some(true) } else { None }),
+                italic: first.and_then(|s| s.italic),
+                underline: first.and_then(|s| s.underline),
+                color: first.and_then(|s| s.color).map(ColorSpec::srgb),
+                latin_font: first.and_then(|s| s.latin_font.clone()),
+                ea_font: first.and_then(|s| s.ea_font.clone()),
+                ..RunProps::default()
+            },
+            is_break: false,
+            is_tab: false,
+            field_type: None,
+            math: None,
+        }];
+    }
+
+    let line_end = line_start_offset + line_chars.len();
+    let mut runs = Vec::new();
+    let mut run_start = 0usize;
+    let mut covered_to = line_start_offset;
+
+    for cf in char_runs {
+        let run_end = run_start.saturating_add(cf.count);
+        let seg_start = run_start.max(line_start_offset);
+        let seg_end = run_end.min(line_end);
+        if seg_start < seg_end {
+            let text_slice: String = line_chars
+                [seg_start - line_start_offset..seg_end - line_start_offset]
+                .iter()
+                .map(|&c| if c == '\x0B' { '\n' } else { c })
+                .collect();
+            let font_size = cf
+                .size_pt
+                .filter(|&sz| sz > 0)
+                .map_or(default_font_size, |sz| i32::from(sz) * 100);
+            runs.push(TextRun {
+                text: text_slice,
+                rpr: RunProps {
+                    size_hundredths_pt: Some(font_size),
+                    bold: cf.bold.or(if is_title { Some(true) } else { None }),
+                    italic: cf.italic,
+                    underline: cf.underline,
+                    color: cf.color.map(ColorSpec::srgb),
+                    latin_font: cf.latin_font.clone(),
+                    ea_font: cf.ea_font.clone(),
+                    ..RunProps::default()
+                },
+                is_break: false,
+                is_tab: false,
+                field_type: None,
+                math: None,
+            });
+            covered_to = seg_end;
+        }
+        run_start = run_end;
+        if run_start >= line_end {
+            break;
+        }
+    }
+
+    if covered_to < line_end {
+        let rest: String = line_chars[covered_to - line_start_offset..]
+            .iter()
+            .map(|&c| if c == '\x0B' { '\n' } else { c })
+            .collect();
+        runs.push(TextRun {
+            text: rest,
+            rpr: RunProps {
+                size_hundredths_pt: Some(default_font_size),
+                bold: if is_title { Some(true) } else { None },
+                ..RunProps::default()
+            },
+            is_break: false,
+            is_tab: false,
+            field_type: None,
+            math: None,
+        });
+    }
+    runs
 }
 
 fn build_shape_node_styled(
@@ -1103,7 +1590,8 @@ fn build_shape_node_styled(
     text_type: u32,
     text: &str,
     xfrm: Transform2D,
-    style_runs: &[PptCharStyle],
+    styles: &ParsedTextStyles,
+    prst_geom: &str,
 ) -> ShapeNode {
     let is_title = matches!(text_type, 0 | 6);
     let default_font_size = if is_title { 3600 } else { 1800 };
@@ -1115,43 +1603,42 @@ fn build_shape_node_styled(
         None
     };
 
-    let first_style = style_runs.first();
-    let font_size = first_style
-        .and_then(|s| s.size_pt)
-        .filter(|&sz| sz > 0)
-        .map_or(default_font_size, |sz| i32::from(sz) * 100);
-    let bold = first_style
-        .and_then(|s| s.bold)
-        .or(if is_title { Some(true) } else { None });
-    let italic = first_style.and_then(|s| s.italic);
-    let underline = first_style.and_then(|s| s.underline);
-    let color = first_style.and_then(|s| s.color).map(ColorSpec::srgb);
-
-    let paragraphs: Vec<TextParagraph> = text
-        .split(['\r', '\n'])
-        .map(|line| {
-            let clean = line.replace('\x0B', "\n");
-            TextParagraph {
-                ppr: ParaProps::default(),
-                runs: vec![TextRun {
-                    text: clean,
-                    rpr: RunProps {
-                        size_hundredths_pt: Some(font_size),
-                        bold,
-                        italic,
-                        underline,
-                        color: color.clone(),
-                        ..RunProps::default()
-                    },
-                    is_break: false,
-                    is_tab: false,
-                    field_type: None,
-                    math: None,
-                }],
-                end_rpr: RunProps::default(),
+    let mut paragraphs = Vec::new();
+    let mut char_cursor = 0usize;
+    for line in text.split(['\r', '\n']) {
+        let line_chars: Vec<char> = line.chars().collect();
+        let mut ppr = ParaProps::default();
+        if let Some(ps) = lookup_para_style(&styles.para_runs, char_cursor) {
+            ppr.lvl = Some(ps.indent_level);
+            ppr.algn = ps.align;
+            ppr.ln_spc = ps.line_spacing;
+            ppr.spc_bef = ps.space_before;
+            ppr.spc_aft = ps.space_after;
+            ppr.mar_l_emu = ps.left_margin_emu;
+            ppr.indent_emu = ps.indent_emu;
+            if ps.has_bullet == Some(true) {
+                let ch = ps.bullet_char.unwrap_or('•');
+                ppr.bullet = Some(BulletSpec::Char(ch.to_string()));
+            } else if ps.has_bullet == Some(false) {
+                ppr.bullet = Some(BulletSpec::None);
             }
-        })
-        .collect();
+        }
+        let runs = build_char_runs_for_range(
+            &line_chars,
+            char_cursor,
+            &styles.char_runs,
+            default_font_size,
+            is_title,
+        );
+        paragraphs.push(TextParagraph {
+            ppr,
+            runs,
+            end_rpr: RunProps::default(),
+        });
+        char_cursor = char_cursor
+            .saturating_add(line_chars.len())
+            .saturating_add(1);
+    }
 
     ShapeNode {
         id: id.to_string(),
@@ -1165,7 +1652,10 @@ fn build_shape_node_styled(
             idx: None,
         }),
         xfrm,
-        geometry: Some(GeometrySpec::default()),
+        geometry: Some(GeometrySpec::Preset {
+            name: prst_geom.to_string(),
+            guides: Vec::new(),
+        }),
         text_body: if text.is_empty() {
             None
         } else {
@@ -1572,6 +2062,117 @@ pub(crate) mod tests {
                 assert_eq!(pres.media.get(&pic.media_key).unwrap(), &png_bytes);
             }
             other => panic!("expected Picture element, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_master_bg_color_scheme_msospt_and_para_multi_runs() {
+        // 1. FontEntityAtom: "Calibri"
+        let mut font_pay = vec![0u8; 68];
+        for (i, u) in "Calibri\0".encode_utf16().enumerate() {
+            font_pay[i * 2..i * 2 + 2].copy_from_slice(&u.to_le_bytes());
+        }
+        let font_rec = make_record(0, 0, RT_FONT_ENTITY_ATOM, &font_pay);
+
+        // 2. MainMasterContainer with ColorSchemeAtom (slot 0=#0F172A, slot 4=#2563EB) + bg shape
+        let mut scheme_pay = vec![0u8; 32];
+        scheme_pay[0..4].copy_from_slice(&[0x0F, 0x17, 0x2A, 0x00]); // bg
+        scheme_pay[16..20].copy_from_slice(&[0x25, 0x63, 0xEB, 0x00]); // accent slot 4
+        let scheme_rec = make_record(0, 1, RT_COLOR_SCHEME_ATOM, &scheme_pay);
+
+        let mut bg_sp_pay = vec![0u8; 8];
+        bg_sp_pay[4..8].copy_from_slice(&0x0400u32.to_le_bytes()); // fBackground
+        let bg_sp = make_record(2, 1, ESCHER_SP, &bg_sp_pay);
+        let mut bg_opt_pay = Vec::new();
+        bg_opt_pay.extend_from_slice(&0x0181u16.to_le_bytes());
+        bg_opt_pay.extend_from_slice(&0x0800_0000u32.to_le_bytes()); // scheme[0] = #0F172A
+        let bg_opt = make_record(3, 1, ESCHER_OPT, &bg_opt_pay);
+        let bg_sp_cont = make_record(0x0F, 0, ESCHER_SP_CONTAINER, &[bg_sp, bg_opt].concat());
+        let master = make_record(
+            0x0F,
+            0,
+            RT_MAIN_MASTER_CONTAINER,
+            &[scheme_rec, bg_sp_cont].concat(),
+        );
+
+        // 3. SlideContainer with msospt=13 ("rightArrow"), scheme[4] fill, centered bullet & 2 CF runs
+        let sp_atom = make_record(2, 13, ESCHER_SP, &[1, 0, 0, 0, 0, 0, 0, 0]);
+        let mut opt_pay = Vec::new();
+        opt_pay.extend_from_slice(&0x0181u16.to_le_bytes());
+        opt_pay.extend_from_slice(&0x0800_0004u32.to_le_bytes()); // scheme[4] = #2563EB
+        opt_pay.extend_from_slice(&0x01BFu16.to_le_bytes());
+        opt_pay.extend_from_slice(&0x0010_0010u32.to_le_bytes()); // fUsefFilled + fFilled
+        let opt_rec = make_record(3, 2, ESCHER_OPT, &opt_pay);
+
+        let text = b"Hello World";
+        // StyleTextPropAtom:
+        // PF run (count=12): mask = 0x0001 (hasBullet) | 0x0080 (bulletChar) | 0x0800 (align) = 0x0881
+        let mut stp = Vec::new();
+        stp.extend_from_slice(&12u32.to_le_bytes());
+        stp.extend_from_slice(&1u16.to_le_bytes()); // indent level 1
+        stp.extend_from_slice(&0x0000_0881u32.to_le_bytes());
+        stp.extend_from_slice(&0x0001u16.to_le_bytes()); // hasBullet=1
+        stp.extend_from_slice(&0x25AAu16.to_le_bytes()); // '▪'
+        stp.extend_from_slice(&1u16.to_le_bytes()); // Center
+        // CF run 0 (count=6, "Hello "): mask = 0x0001 (bold) | 0x0001_0000 (typeface) | 0x0004_0000 (color)
+        stp.extend_from_slice(&6u32.to_le_bytes());
+        stp.extend_from_slice(&0x0005_0001u32.to_le_bytes());
+        stp.extend_from_slice(&0x0001u16.to_le_bytes()); // bold=true
+        stp.extend_from_slice(&0u16.to_le_bytes()); // font 0 = Calibri
+        stp.extend_from_slice(&0x0800_0004u32.to_le_bytes()); // scheme[4] = #2563EB
+        // CF run 1 (count=6, "World" + sentinel): mask = 0x0002 (italic)
+        stp.extend_from_slice(&6u32.to_le_bytes());
+        stp.extend_from_slice(&0x0000_0002u32.to_le_bytes());
+        stp.extend_from_slice(&0x0002u16.to_le_bytes()); // italic=true
+
+        let tb_inner = [
+            make_record(0, 0, RT_TEXT_HEADER_ATOM, &1u32.to_le_bytes()),
+            make_record(0, 0, RT_TEXT_BYTES_ATOM, text),
+            make_record(0, 0, RT_STYLE_TEXT_PROP_ATOM, &stp),
+        ]
+        .concat();
+        let tb = make_record(0x0F, 0, 0xF00D, &tb_inner);
+        let sp = make_record(
+            0x0F,
+            0,
+            ESCHER_SP_CONTAINER,
+            &[sp_atom, opt_rec, tb].concat(),
+        );
+        let slide = make_record(0x0F, 0, RT_SLIDE_CONTAINER, &sp);
+
+        let stream = [font_rec, master, slide].concat();
+        let cfbf = build_cfbf_v3(&[("PowerPoint Document", &stream)]);
+        let pres = parse_ppt_bytes(&cfbf).expect("parse master+scheme+para ppt");
+
+        let s0 = &pres.slides[0];
+        // Master background inherited as solid #0F172A
+        assert!(matches!(
+            s0.background.as_ref().and_then(|b| b.fill.as_ref()),
+            Some(PptxFill::Solid(c)) if c.source == oxpage_pptx::ColorSource::Srgb(Rgba::rgb(0x0F, 0x17, 0x2A))
+        ));
+
+        match &s0.elements[0] {
+            SlideElement::Shape(sh) => {
+                assert!(matches!(
+                    &sh.geometry,
+                    Some(GeometrySpec::Preset { name, .. }) if name == "rightArrow"
+                ));
+                assert!(matches!(
+                    &sh.fill,
+                    Some(PptxFill::Solid(c)) if c.source == oxpage_pptx::ColorSource::Srgb(Rgba::rgb(0x25, 0x63, 0xEB))
+                ));
+                let p0 = &sh.text_body.as_ref().unwrap().paragraphs[0];
+                assert_eq!(p0.ppr.algn, Some(TextAlign::Center));
+                assert_eq!(p0.ppr.lvl, Some(1));
+                assert_eq!(p0.ppr.bullet, Some(BulletSpec::Char("▪".to_string())));
+                assert_eq!(p0.runs.len(), 2);
+                assert_eq!(p0.runs[0].text, "Hello ");
+                assert_eq!(p0.runs[0].rpr.bold, Some(true));
+                assert_eq!(p0.runs[0].rpr.latin_font.as_deref(), Some("Calibri"));
+                assert_eq!(p0.runs[1].text, "World");
+                assert_eq!(p0.runs[1].rpr.italic, Some(true));
+            }
+            other => panic!("expected Shape, got {other:?}"),
         }
     }
 }

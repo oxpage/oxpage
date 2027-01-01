@@ -29,8 +29,8 @@
 No LibreOffice. No headless Chrome. No external daemon processes. **Live Browser Playground & Docs:** [https://oxpage.cc/](https://oxpage.cc/)
 
 > **Supported Inputs → Outputs at a Glance**
-> - **Production Input**: `.docx` · `.pptx` · `.xlsx` · `.xlsm` · `.csv` · `.tsv` (UTF-8 / GBK auto-detect) · Encrypted OOXML (Standard / Agile password)
-> - **Preview Input**: `.wps` · `.et` · `.dps` (OOXML & OLE2 container auto-routing) · Legacy Binary Office (`.doc` · `.xls` · `.ppt`)
+> - **OOXML & Data Input**: `.docx` · `.pptx` · `.xlsx` · `.xlsm` · `.csv` · `.tsv` (UTF-8 / GBK auto-detect) · Encrypted OOXML (Standard / Agile password)
+> - **WPS & Legacy Input**: `.wps` · `.et` · `.dps` (OOXML & OLE2 auto-routing) · Binary Office 97–2003 (`.doc` · `.xls` · `.ppt`)
 > - **Unified Output**: **SVG** (embedded media) · **PNG** (`tiny-skia`, 36–300 DPI) · **Vector PDF 1.7** (`pdf-writer`) · **XLSX Virtual Viewport**
 
 <p align="center">
@@ -176,14 +176,14 @@ Measured on Linux x86_64 with `bash scripts/bench.sh` (`target/release/oxpage`, 
 
 | Format | Extensions | Status | Engine Capabilities |
 | --- | --- | :---: | --- |
-| **WordprocessingML** | `.docx` | ✅ Production | Styles inheritance, East Asian kinsoku, vertical text (`tbRl`/`btLr`/`eaVert`), header VML/image watermarks & logos, `rustybuzz` OpenType shaping, BiDi, headers/footers, footnotes/endnotes, cross-page tables, 187 preset shapes & `wpg:wgp` groups, embedded Charts/ChartEx & SmartArt, OMML math, dynamic fields (`PAGE`/`NUMPAGES`/`TOC`/`STYLEREF`/`DATE`) |
-| **PresentationML** | `.pptx` | ✅ Production | Master/Layout/Slide inheritance, all 187 ECMA-376 `a:prstGeom` shapes, gradient WordArt + text outline + per-run effects, uncached SmartArt 6-family auto-layout, embedded video/audio poster badges, linear-RGB color transforms, `tableStyles.xml`, `a:normAutofit`, shadow/glow/reflection effects, EMF/WMF/SVG vectors |
-| **SpreadsheetML** | `.xlsx`, `.xlsm` | ✅ Production | 1M-row columnar SoA grid, 140+ formulas (Excel 365 `VSTACK`/`HSTACK`/`TAKE`/`DROP`/`TOCOL`/`XLOOKUP`/`FILTER`/`LET`/`XNPV`/`XIRR` + dynamic array spill), ChartEx `<cx:f>` live hydration, multi-level PivotTable styles, full print header/footer codes, conditional formatting, 187 shapes & virtual viewport |
-| **Native Charts** | `c:chartSpace` & `cx:chartSpace` | ✅ Shared | Column, bar, line, area, pie/doughnut, scatter, radar, combo dual-axis, Office 2016+ ChartEx (Waterfall, Funnel, Treemap, Sunburst, Box & Whisker, Histogram/Pareto), trendlines (linear/exp/log/poly/power/movingAvg + `R²`/Eq), and X/Y error bars shared across DOCX/PPTX/XLSX |
-| **Delimited Data** | `.csv`, `.tsv` | ✅ Production | Automatic UTF-8 / GBK encoding detection via `chardetng` + streaming columnar loader |
-| **Encrypted OOXML** | `.docx`, `.pptx`, `.xlsx` | ✅ Production | Pure-Rust MS-OFFCRYPTO Standard & Agile AES/SHA decryption (`from_bytes_with_password`) |
-| **WPS Containers** | `.wps`, `.et`, `.dps` | 🚧 Preview | Automatic magic-byte container routing (OOXML ZIP or OLE2/CFBF fallback) |
-| **Legacy Binary Office** | `.doc`, `.xls`, `.ppt` | 🚧 Preview | Pure-Rust CFBF/OLE2 binary decoders (WW8 / BIFF8 / PPT97-2003) |
+| **Word** | `.docx` | ✅ Production | Style inheritance, `rustybuzz` shaping, CJK kinsoku & Founder fonts, vertical cells/textboxes, header watermarks & logos, cross-page tables, 187 shapes & groups, Charts/ChartEx, SmartArt, OMML math, dynamic fields |
+| **Slides** | `.pptx` | ✅ Production | Master/Layout inheritance, 187 preset shapes, gradient WordArt + outlines + per-run effects, uncached SmartArt 6-family auto-layout, video/audio poster badges, linear-RGB colors, `tableStyles`, EMF/WMF/SVG |
+| **Sheets** | `.xlsx`, `.xlsm` | ✅ Production | 1M-row columnar SoA grid, 140+ Excel 365 formulas (`VSTACK`, `HSTACK`, `TAKE`, `DROP`, `XLOOKUP`, `FILTER`, `LET`, `XNPV`, `XIRR`) + spill, ChartEx live hydration, multi-level PivotTables, print header/footer codes, virtual viewport |
+| **Charts** | `c:` & `cx:` | ✅ Shared | Column, bar, line, area, pie, scatter, radar, dual-axis combo, ChartEx (Waterfall, Funnel, Treemap, Sunburst, Box & Whisker, Pareto), trendlines (Eq & `R²`), and X/Y error bars across DOCX/PPTX/XLSX |
+| **CSV / TSV** | `.csv`, `.tsv` | ✅ Production | Automatic UTF-8 / GBK detection via `chardetng` + streaming columnar loader |
+| **Encrypted** | OOXML AES | ✅ Production | Pure-Rust MS-OFFCRYPTO Standard & Agile AES decryption (`from_bytes_with_password`) |
+| **WPS** | `.wps`, `.et`, `.dps` | ✅ Supported | Auto magic-byte routing: modern WPS OOXML runs on the full production engine; legacy OLE2 falls back to pure-Rust binary decoders |
+| **Legacy Office** | `.doc`, `.xls`, `.ppt` | ✅ Supported | Pure-Rust CFBF/OLE2 decoders: WW8 (fonts, PAPX/TAPX, SEPX, headers/footers, PICF images), BIFF8 (palette, formats, formulas, panes, Escher images), PPT97–2003 (master bg, color schemes, 30+ shapes, bullets, pictures) |
 
 ### Output Backends & Boundaries
 
@@ -205,7 +205,7 @@ See [`docs/architecture.md`](./docs/architecture.md) for the full pipeline diagr
 | `oxpage` | Ergonomic top-level facade (`oxpage::open`, `Engine`, `Document`) |
 | `oxpage-docx` / `oxpage-layout` / `oxpage-pagination` / `oxpage-table` / `oxpage-math` | WordprocessingML parser, shaping, pagination, tables & OMML math |
 | `oxpage-pptx` / `oxpage-drawing` | PresentationML parser, 187 preset shapes & slide scene compiler |
-| `oxpage-xlsx` | SpreadsheetML parser, 120+ formula evaluator, numFmt & 1M-row SoA grid |
+| `oxpage-xlsx` | SpreadsheetML parser, 140+ Excel 365 formulas, numFmt & 1M-row SoA grid |
 | `oxpage-chart` | Shared OOXML DrawingML chart vector layout engine |
 | `oxpage-legacy` | Pure-Rust OLE2/CFBF legacy formats, CSV/TSV & OOXML decryption |
 | `oxpage-font` / `oxpage-shaping` | `fontdb` + `ttf-parser` + `rustybuzz` + `unicode-bidi` + ODTTF loader |

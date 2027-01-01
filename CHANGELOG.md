@@ -5,6 +5,13 @@ All notable changes to `oxpage` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.17] - 2027-01-01
+
+### Added
+- **WW8 `.doc` High-Fidelity Binary Upgrade (`oxpage-legacy`)**: Decodes `SttbFfn` font tables (`ftc` -> font family), `PlcfbtePapx` paragraph formatting (alignment, indents, spacing, line rules, outline levels/headings, bullet lists, paragraph shading), `TAPX` table column widths/header rows/row heights/vertical merges/cell fills, `Plcfsed` + `SEPX` page size/orientation/margins/columns, `Plcfhdd` headers & footers, and `Data` stream `PICF` inline images (PNG/JPEG/GIF/Escher Blips).
+- **BIFF8 `.xls` High-Fidelity Binary Upgrade (`oxpage-legacy`)**: Decodes `HEADER`/`FOOTER` print strings, `PRINTGRIDLINES`/`PRINTHEADERS`/`HCENTER`/`VCENTER`/`WSBOOL` fit-to-page, `WINDOW2` + `PANE` frozen panes, manual row/column page breaks, `BLANK`/`MULBLANK` styled empty cells, and `MSODRAWINGGROUP`/`MSODRAWING` Escher embedded images (`BStoreContainer` + `ClientAnchor`).
+- **PPT97–2003 `.ppt` High-Fidelity Binary Upgrade (`oxpage-legacy`)**: Decodes `FontEntityAtom` font tables, `MainMasterContainer` + `ColorSchemeAtom` theme color resolution and inherited slide backgrounds, 30+ Escher `msospt` preset shapes (roundRect, ellipse, arrows, stars, connectors, callouts, etc.) with flip/rotation, and full `StyleTextPropAtom` paragraph alignment/bullets/margins + multi-run character formatting.
+
 ## [0.1.16] - 2027-01-01
 
 ### Fixed
