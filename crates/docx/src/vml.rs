@@ -174,7 +174,7 @@ fn apply_vml_css_style(style: &str, shape: &mut DocxShape) -> bool {
     hidden
 }
 
-fn init_vml_shape_from_attrs(tag: &[u8], e: &BytesStart<'_>) -> (DocxShape, bool) {
+fn init_vml_shape_from_attrs(tag: &[u8], e: &BytesStart<'_>) -> (DocxShape, bool, bool) {
     let kind = match tag {
         b"rect" => ShapeKind::Rect,
         b"roundrect" => ShapeKind::RoundRect,
@@ -191,6 +191,7 @@ fn init_vml_shape_from_attrs(tag: &[u8], e: &BytesStart<'_>) -> (DocxShape, bool
     };
 
     let mut hidden = false;
+    let mut explicitly_unfilled = false;
     if let Some(style) = attr_str(e, b"style") {
         hidden = apply_vml_css_style(&style, &mut shape);
     }
@@ -198,6 +199,7 @@ fn init_vml_shape_from_attrs(tag: &[u8], e: &BytesStart<'_>) -> (DocxShape, bool
         let low = fc.trim().to_ascii_lowercase();
         if low == "none" {
             shape.fill_color = None;
+            explicitly_unfilled = true;
         } else {
             shape.fill_color = Some(normalize_vml_color(&fc));
         }
@@ -207,6 +209,7 @@ fn init_vml_shape_from_attrs(tag: &[u8], e: &BytesStart<'_>) -> (DocxShape, bool
         Some("f") | Some("false") | Some("0")
     ) {
         shape.fill_color = None;
+        explicitly_unfilled = true;
     }
     if let Some(sc) = attr_str(e, b"strokecolor") {
         let low = sc.trim().to_ascii_lowercase();
@@ -251,10 +254,15 @@ fn init_vml_shape_from_attrs(tag: &[u8], e: &BytesStart<'_>) -> (DocxShape, bool
         shape.vml_path = Some(p);
     }
 
-    (shape, hidden)
+    (shape, hidden, explicitly_unfilled)
 }
 
-fn apply_vml_child_attrs(tag: &[u8], e: &BytesStart<'_>, shape: &mut DocxShape) {
+fn apply_vml_child_attrs(
+    tag: &[u8],
+    e: &BytesStart<'_>,
+    shape: &mut DocxShape,
+    explicitly_unfilled: &mut bool,
+) {
     match tag {
         b"fill" => {
             if matches!(
@@ -262,9 +270,11 @@ fn apply_vml_child_attrs(tag: &[u8], e: &BytesStart<'_>, shape: &mut DocxShape) 
                 Some("f") | Some("false") | Some("0")
             ) {
                 shape.fill_color = None;
+                *explicitly_unfilled = true;
             } else {
                 if let Some(c) = attr_str(e, b"color") {
                     shape.fill_color = Some(normalize_vml_color(&c));
+                    *explicitly_unfilled = false;
                 }
                 if let Some(op) = attr_str(e, b"opacity").and_then(|s| parse_vml_opacity(&s)) {
                     shape.fill_opacity = Some(op);
@@ -275,6 +285,10 @@ fn apply_vml_child_attrs(tag: &[u8], e: &BytesStart<'_>, shape: &mut DocxShape) 
             if let Some(txt) = attr_str(e, b"string")
                 && !txt.trim().is_empty()
             {
+                if *explicitly_unfilled && shape.stroke_color.is_none() {
+                    // Explicit `filled="f" stroked="f"` WordArt is completely invisible in Word/WPS
+                    return;
+                }
                 shape.watermark_text = Some(txt);
                 shape.behind_doc = true;
                 shape.inline = false;
@@ -352,7 +366,7 @@ fn is_vml_shape_tag(ln: &[u8]) -> bool {
 /// Parse `<w:pict>...</w:pict>` containing one or more VML shapes, images, or textboxes.
 pub(crate) fn parse_vml_pict(r: &mut Reader<&[u8]>) -> Vec<DocxShape> {
     let mut shapes = Vec::new();
-    let mut cur: Option<(Vec<u8>, DocxShape, bool)> = None;
+    let mut cur: Option<(Vec<u8>, DocxShape, bool, bool)> = None;
     let mut buf = Vec::new();
 
     while let Ok(ev) = r.read_event_into(&mut buf) {
@@ -361,16 +375,16 @@ pub(crate) fn parse_vml_pict(r: &mut Reader<&[u8]>) -> Vec<DocxShape> {
                 let qn = e.name();
                 let ln = local_name(qn.as_ref());
                 if cur.is_none() && is_vml_shape_tag(ln) {
-                    let (sh, hidden) = init_vml_shape_from_attrs(ln, e);
-                    cur = Some((ln.to_vec(), sh, hidden));
-                } else if let Some((_, ref mut sh, _)) = cur {
+                    let (sh, hidden, unfilled) = init_vml_shape_from_attrs(ln, e);
+                    cur = Some((ln.to_vec(), sh, hidden, unfilled));
+                } else if let Some((_, ref mut sh, _, ref mut unfilled)) = cur {
                     if ln == b"txbxContent" {
                         sh.textbox_blocks = parse_blocks_until(r, b"txbxContent");
                         if sh.kind == ShapeKind::Custom && sh.vml_path.is_none() {
                             sh.kind = ShapeKind::TextBox;
                         }
                     } else {
-                        apply_vml_child_attrs(ln, e, sh);
+                        apply_vml_child_attrs(ln, e, sh, unfilled);
                     }
                 }
             }
@@ -378,23 +392,23 @@ pub(crate) fn parse_vml_pict(r: &mut Reader<&[u8]>) -> Vec<DocxShape> {
                 let qn = e.name();
                 let ln = local_name(qn.as_ref());
                 if cur.is_none() && is_vml_shape_tag(ln) {
-                    let (sh, hidden) = init_vml_shape_from_attrs(ln, e);
+                    let (sh, hidden, _) = init_vml_shape_from_attrs(ln, e);
                     if !hidden
                         && (sh.width_pt > 0.0 || sh.height_pt > 0.0 || sh.line_from.is_some())
                     {
                         shapes.push(sh);
                     }
-                } else if let Some((_, ref mut sh, _)) = cur {
-                    apply_vml_child_attrs(ln, e, sh);
+                } else if let Some((_, ref mut sh, _, ref mut unfilled)) = cur {
+                    apply_vml_child_attrs(ln, e, sh, unfilled);
                 }
             }
             Event::End(ref e) => {
                 let qn = e.name();
                 let ln = local_name(qn.as_ref());
-                if let Some((ref tag, _, _)) = cur
+                if let Some((ref tag, _, _, _)) = cur
                     && tag.as_slice() == ln
                 {
-                    if let Some((_, sh, hidden)) = cur.take()
+                    if let Some((_, sh, hidden, _)) = cur.take()
                         && !hidden
                         && (sh.width_pt > 0.0
                             || sh.height_pt > 0.0
@@ -466,6 +480,7 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
     let mut v_align_center = false;
     let mut h_align: Option<AnchorAlign> = None;
     let mut v_align: Option<AnchorAlign> = None;
+    let mut doc_pr_hidden = false;
 
     let mut buf = Vec::new();
     let mut in_pos_h = false;
@@ -497,6 +512,11 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
                 b"positionV" => {
                     in_pos_v = true;
                     drw.rel_v = parse_rel_from(attr_str(e, b"relativeFrom").as_deref());
+                }
+                b"docPr" | b"cNvPr" => {
+                    if matches!(attr_str(e, b"hidden").as_deref(), Some("1") | Some("true")) {
+                        doc_pr_hidden = true;
+                    }
                 }
                 b"posOffset" => in_offset = true,
                 b"align" if in_pos_h || in_pos_v => in_align = true,
@@ -566,6 +586,11 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
                 b"extent" => {
                     drw.cx_emu = attr_i64(e, b"cx").unwrap_or(drw.cx_emu);
                     drw.cy_emu = attr_i64(e, b"cy").unwrap_or(drw.cy_emu);
+                }
+                b"docPr" | b"cNvPr" => {
+                    if matches!(attr_str(e, b"hidden").as_deref(), Some("1") | Some("true")) {
+                        doc_pr_hidden = true;
+                    }
                 }
                 b"ext" if drw.cx_emu == 0 && drw.cy_emu == 0 => {
                     drw.cx_emu = attr_i64(e, b"cx").unwrap_or(drw.cx_emu);
@@ -700,7 +725,11 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
         buf.clear();
     }
 
-    if drw.cx_emu <= 0 && drw.cy_emu <= 0 && textbox_blocks.is_empty() && group_children.is_empty()
+    if doc_pr_hidden
+        || (drw.cx_emu <= 0
+            && drw.cy_emu <= 0
+            && textbox_blocks.is_empty()
+            && group_children.is_empty())
     {
         return None;
     }

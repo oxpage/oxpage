@@ -337,8 +337,14 @@ pub(crate) fn emit_shape_frame_scene(
 ) {
     let x = bbox_pt[0];
     let y = bbox_pt[1];
-    let w = (bbox_pt[2] - bbox_pt[0]).max(1.0);
-    let h = (bbox_pt[3] - bbox_pt[1]).max(1.0);
+    let raw_w = bbox_pt[2] - bbox_pt[0];
+    let raw_h = bbox_pt[3] - bbox_pt[1];
+    // Skip degenerate sub-pixel (< 1 pt) tracking images (e.g. 0.75pt/0.05pt anti-crawl dots in headers/footers).
+    if shape.rid.is_some() && raw_w < 1.0 && raw_h < 1.0 {
+        return;
+    }
+    let w = raw_w.max(1.0);
+    let h = raw_h.max(1.0);
     let tf = if shape.rot_deg.abs() > 1e-4 {
         Affine2D::around_center(x + w * 0.5, y + h * 0.5, shape.rot_deg, false, false)
     } else {
@@ -485,8 +491,11 @@ pub(crate) fn emit_watermark_text_scene(
     if text.trim().is_empty() {
         return;
     }
-    let w = (bbox_pt[2] - bbox_pt[0]).max(24.0);
-    let h = (bbox_pt[3] - bbox_pt[1]).max(18.0);
+    let w = bbox_pt[2] - bbox_pt[0];
+    let h = bbox_pt[3] - bbox_pt[1];
+    if w < 4.0 || h < 4.0 {
+        return;
+    }
     let cx = (bbox_pt[0] + bbox_pt[2]) * 0.5;
     let cy = (bbox_pt[1] + bbox_pt[3]) * 0.5;
 
@@ -499,7 +508,10 @@ pub(crate) fn emit_watermark_text_scene(
     let prefer_cjk = has_cjk || oxpage_font::is_cjk_family_name(font_name);
     let loaded = fonts.resolve(font_name, false, false, prefer_cjk);
     let w100 = loaded.measure_text_pt(text, 100.0).max(1.0);
-    let size_pt = (h * 0.82).min(w * 92.0 / w100).clamp(6.0, 144.0);
+    let size_pt = (h * 0.82).min(w * 92.0 / w100).min(144.0);
+    if size_pt < 2.0 {
+        return;
+    }
     let tw = loaded.measure_text_pt(text, size_pt);
     let x_pt = if bbox_pt[0] >= 0.0 {
         (cx - tw * 0.5).max(0.0)

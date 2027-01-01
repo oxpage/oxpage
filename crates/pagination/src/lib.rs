@@ -1763,16 +1763,20 @@ fn resolve_hf_shape_bbox(
     let mt = twips_to_pt(sec.margin_top);
     let mb = twips_to_pt(sec.margin_bottom);
     let mr = twips_to_pt(sec.margin_right);
-    let w = shape.width_pt.max(if shape.watermark_text.is_some() {
+    let w = if shape.width_pt > 0.0 {
+        shape.width_pt
+    } else if shape.watermark_text.is_some() {
         (cw * 0.85).max(120.0)
     } else {
         16.0
-    });
-    let h = shape.height_pt.max(if shape.watermark_text.is_some() {
+    };
+    let h = if shape.height_pt > 0.0 {
+        shape.height_pt
+    } else if shape.watermark_text.is_some() {
         72.0
     } else {
         16.0
-    });
+    };
 
     let (h_area_x, h_area_w) = match shape.rel_h {
         RelFrom::Page => (0.0, page_w),
@@ -5141,12 +5145,23 @@ mod tests {
 
         let hdr_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+       xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
        xmlns:v="urn:schemas-microsoft-com:vml">
   <w:p>
     <w:r>
       <w:pict>
         <v:shape id="HiddenNoise" style="position:absolute;visibility:hidden;width:120pt;height:40pt">
           <v:textpath string="HIDDEN_SHOULD_NOT_APPEAR"/>
+        </v:shape>
+        <v:shape id="SubpixelTrackingImg" style="position:absolute;margin-left:351pt;margin-top:8pt;width:0.75pt;height:0.75pt" filled="f" stroked="f">
+          <v:imagedata r:id="rIdImg1"/>
+        </v:shape>
+        <v:shape id="UnfilledMicroWordArt" style="width:0.89pt;height:0.85pt" filled="f" stroked="f">
+          <v:textpath string="UNFILLED_MICRO_WM"/>
+        </v:shape>
+        <v:shape id="TinyMicroWordArt" style="position:absolute;width:2.85pt;height:2.85pt;rotation:315" filled="t" stroked="f">
+          <v:fill opacity="0.5"/>
+          <v:textpath string="TINY_MICRO_WM"/>
         </v:shape>
         <v:shape id="CenteredWatermark" style="width:300pt;height:60pt;rotation:315">
           <v:fill opacity=".35"/>
@@ -5207,6 +5222,23 @@ mod tests {
         assert!(
             !joined_text.contains("HIDDEN_SHOULD_NOT_APPEAR"),
             "visibility:hidden VML shape must be omitted: {all_texts:?}"
+        );
+        assert!(
+            !joined_text.contains("UNFILLED_MICRO_WM"),
+            "filled=f stroked=f VML WordArt must be omitted: {all_texts:?}"
+        );
+        assert!(
+            !joined_text.contains("TINY_MICRO_WM"),
+            "sub-4pt micro WordArt must not be inflated: {all_texts:?}"
+        );
+        let emitted_img_count = scene
+            .cmds
+            .iter()
+            .filter(|cmd| matches!(cmd, SceneCmd::DrawImage { .. }))
+            .count();
+        assert_eq!(
+            emitted_img_count, 1,
+            "sub-pixel 0.75pt tracking image must be omitted; only right-aligned anchor image should emit"
         );
 
         // 2. Watermark without position:absolute still floats centered on page (x_pt > 100pt, never clipped left)

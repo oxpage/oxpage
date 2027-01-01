@@ -5,6 +5,13 @@ All notable changes to `oxpage` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.2] - 2027-01-01
+
+### Fixed
+- **VML Sub-Pixel Tracking Shapes, `filled="f"` WordArt & DrawingML `hidden="1"` (`oxpage-docx`, `oxpage-pagination`)**:
+  - Honored explicit positive VML `width`/`height` in `resolve_hf_shape_bbox` instead of inflating sub-pixel tracking shapes (e.g., `0.75pt × 0.75pt` / `0.05pt × 0.05pt` header/footer dots) to `16pt × 16pt` or `72pt` watermarks.
+  - Skipped explicitly invisible `filled="f" stroked="f"` VML `<v:textpath>` WordArt, sub-pixel `< 1pt` tracking images, sub-4pt micro-watermarks, and DrawingML `<wp:docPr hidden="1"/>` / `<a:cNvPr hidden="1"/>` elements.
+
 ## [0.8.1] - 2027-01-01
 
 ### Fixed
