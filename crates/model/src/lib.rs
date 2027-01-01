@@ -582,6 +582,12 @@ pub struct DocxShape {
     /// Center vertically relative to `rel_v` (`mso-position-vertical:center` or `<wp:align>center</wp:align>`).
     #[serde(default)]
     pub v_align_center: bool,
+    /// Full horizontal anchor alignment (`left`, `center`, `right`, `inside`, `outside`).
+    #[serde(default)]
+    pub h_align: Option<AnchorAlign>,
+    /// Full vertical anchor alignment (`top`, `center`, `bottom`, `inside`, `outside`).
+    #[serde(default)]
+    pub v_align: Option<AnchorAlign>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -624,6 +630,9 @@ pub struct RunProps {
     /// Optional relationship ID from enclosing `<w:hyperlink r:id="..."/>`.
     #[serde(default)]
     pub hyperlink_rid: Option<String>,
+    /// Hidden / vanished text (`<w:vanish/>` or `<w:webHidden/>`) omitted from visual rendering.
+    #[serde(default)]
+    pub vanish: Option<bool>,
 }
 
 impl RunProps {
@@ -659,6 +668,7 @@ impl RunProps {
         ov!(highlight);
         ov!(shading_fill);
         ov!(hyperlink_rid);
+        ov!(vanish);
     }
 }
 
@@ -960,6 +970,24 @@ pub enum RelFrom {
     Margin,
     Page,
     Paragraph,
+    RightMargin,
+    LeftMargin,
+    TopMargin,
+    BottomMargin,
+    Character,
+    Line,
+}
+
+/// Alignment keyword for floating `<wp:align>` or VML `mso-position-horizontal/vertical`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AnchorAlign {
+    Left,
+    Center,
+    Right,
+    Top,
+    Bottom,
+    Inside,
+    Outside,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

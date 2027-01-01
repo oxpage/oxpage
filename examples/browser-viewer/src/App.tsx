@@ -84,6 +84,10 @@ export function App() {
   thumbnailsRef.current = thumbnails;
   const [loadingMessage, setLoadingMessage] = useState<string | null>(() => UI_COPY[lang].initLoading);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [unsupportedNotice, setUnsupportedNotice] = useState<{
+    filename: string;
+    ext: "pdf" | "ofd";
+  } | null>(null);
   const [passwordPrompt, setPasswordPrompt] = useState<{
     filename: string;
     bytes: Uint8Array;
@@ -153,6 +157,7 @@ export function App() {
       if (!engine) return;
       setLoadingMessage(UI_COPY[lang].parsing(filename));
       setErrorMessage(null);
+      setUnsupportedNotice(null);
       try {
         if (docRef.current) {
           const prevDoc = docRef.current;
@@ -593,6 +598,18 @@ export function App() {
   const handleOpenLocalFile = async (file: File) => {
     navigate("playground");
     setPlaygroundTab("preview");
+    const lowerName = file.name.toLowerCase();
+    if (lowerName.endsWith(".pdf") || lowerName.endsWith(".ofd")) {
+      setLoadingMessage(null);
+      setErrorMessage(null);
+      setPasswordPrompt(null);
+      setUnsupportedNotice({
+        filename: file.name,
+        ext: lowerName.endsWith(".ofd") ? "ofd" : "pdf",
+      });
+      return;
+    }
+    setUnsupportedNotice(null);
     setFontBannerDismissed(false);
     await openBytes(file.name, new Uint8Array(await file.arrayBuffer()), "");
     if (systemFontState !== "synced" && !customFontsUploaded) {
@@ -713,6 +730,8 @@ export function App() {
               onRequestThumbnail={handleRequestThumbnail}
               loadingMessage={loadingMessage}
               errorMessage={errorMessage}
+              unsupportedNotice={unsupportedNotice}
+              onDismissUnsupportedNotice={() => setUnsupportedNotice(null)}
               timing={timing}
               fontFaceCount={fontFaceCount}
               canSyncSystemFonts={canSyncSystemFonts}
@@ -793,7 +812,7 @@ export function App() {
         <footer className="mt-10 border-t border-border bg-[#fafbfd] py-6 text-[12.5px] text-slate-500 sm:mt-12">
           <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-3 px-4 sm:px-6">
             <div>
-              © 2026–2027 <strong className="text-foreground">oxpage</strong> · v0.8.0 · {c.footerCopy}
+              © 2026–2027 <strong className="text-foreground">oxpage</strong> · v0.8.1 · {c.footerCopy}
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:gap-5">
               <button type="button" onClick={() => navigate("playground")} className="cursor-pointer hover:text-foreground">

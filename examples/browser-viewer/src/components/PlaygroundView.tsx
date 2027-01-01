@@ -68,6 +68,8 @@ export interface PlaygroundViewProps {
   onRequestThumbnail: (pageIndex: number) => void;
   loadingMessage: string | null;
   errorMessage: string | null;
+  unsupportedNotice: { filename: string; ext: "pdf" | "ofd" } | null;
+  onDismissUnsupportedNotice: () => void;
   timing: { openMs: string | null; renderMs: string } | null;
   fontFaceCount: number;
   canSyncSystemFonts: boolean;
@@ -119,6 +121,8 @@ export function PlaygroundView({
   onRequestThumbnail,
   loadingMessage,
   errorMessage,
+  unsupportedNotice,
+  onDismissUnsupportedNotice,
   timing,
   fontFaceCount,
   canSyncSystemFonts,
@@ -163,7 +167,7 @@ export function PlaygroundView({
 
   const activeEntry = SHOWCASE_CATALOG.find((item) => item.id === activeSampleId);
 
-  const hasDoc = pageCount > 0 && !loadingMessage && !errorMessage;
+  const hasDoc = pageCount > 0 && !loadingMessage && !errorMessage && !unsupportedNotice;
   const isViewport = docKind === "xlsx" && sheetMode === "viewport";
   const showThumbRail = hasDoc && pageCount > 1 && !isViewport;
   const currentKind = activeEntry?.kind ?? "";
@@ -688,6 +692,50 @@ export function PlaygroundView({
                         </Button>
                       </div>
                     </form>
+                  </div>
+                ) : unsupportedNotice ? (
+                  <div className="m-auto w-full max-w-[500px] rounded-2xl border border-primary/20 bg-white p-6 text-left shadow-xl shadow-slate-900/10">
+                    <div className="flex items-start justify-between gap-3">
+                      <Badge variant="default" className="font-mono text-[11px] uppercase">
+                        {unsupportedNotice.ext} · {lang === "zh" ? "仅支持导出，不解析输入" : "Export Only · Not an Input Format"}
+                      </Badge>
+                      <button
+                        type="button"
+                        onClick={onDismissUnsupportedNotice}
+                        aria-label={c.dismiss}
+                        className="cursor-pointer rounded p-1 text-slate-400 transition-colors hover:bg-secondary hover:text-slate-700"
+                      >
+                        <X className="size-4" />
+                      </button>
+                    </div>
+                    <h3 className="mt-3 text-[16.5px] font-bold tracking-tight text-foreground">
+                      {lang === "zh"
+                        ? "oxpage 开源版专注 Office 渲染与矢量 PDF 1.7 导出"
+                        : "oxpage Open Source Focuses on Office Rendering & PDF 1.7 Export"}
+                    </h3>
+                    <p className="mt-2 text-[13px] leading-relaxed text-slate-600">
+                      {lang === "zh"
+                        ? `您选择的文件「${unsupportedNotice.filename}」为 ${unsupportedNotice.ext.toUpperCase()} 格式。oxpage 开源内核支持将 16 种 Office / 表格 / WPS / 旧版 / RTF / ODF 文档渲染为 SVG / PNG 并导出矢量 PDF 1.7，不包含 ${unsupportedNotice.ext.toUpperCase()} 输入解析器。`
+                        : `"${unsupportedNotice.filename}" is a ${unsupportedNotice.ext.toUpperCase()} file. The open-source oxpage engine renders 16 Office / Spreadsheet / WPS / Legacy / RTF / ODF formats to SVG, PNG, and vector PDF 1.7, and does not parse ${unsupportedNotice.ext.toUpperCase()} input.`}
+                    </p>
+                    <p className="mt-2 text-[12.5px] leading-relaxed text-slate-500">
+                      {lang === "zh"
+                        ? "如需在内网服务端一站式预览 PDF（PDFium）/ OFD / CAD 与全格式 Office，并支持防下载水印与全端 1:1 字体，可了解企业离线版。"
+                        : "Need unified server-side preview for PDF (PDFium), OFD, CAD, and Office with anti-download watermarks and 1:1 OS fonts? Check out Enterprise Offline."}
+                    </p>
+                    <div className="mt-5 flex flex-wrap items-center gap-2">
+                      <Button variant="default" size="sm" onClick={onGoEnterprise}>
+                        <span>{lang === "zh" ? "查看企业离线版（支持 PDF / OFD）" : "Explore Enterprise Offline (PDF / OFD)"}</span>
+                        <ArrowUpRight className="size-3.5" />
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
+                        <FolderOpen className="size-3.5" />
+                        <span>{lang === "zh" ? "打开 Office 文件" : "Open Office File"}</span>
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={onDismissUnsupportedNotice}>
+                        <span>{lang === "zh" ? "返回当前演示" : "Back to Preview"}</span>
+                      </Button>
+                    </div>
                   </div>
                 ) : loadingMessage || errorMessage ? (
                   <div

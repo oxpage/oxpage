@@ -1113,13 +1113,55 @@ fn run_single_pass_streaming(
                             }
                         }
                         for sh in &lp.floating_shapes {
-                            let (placed, zone) = place_floating_shape(
+                            let (mut placed, mut zone) = place_floating_shape(
                                 sh,
                                 page.col_left_pt(),
                                 page.margin_left_pt,
                                 twips_to_pt(sec.props.margin_top),
                                 para_top,
                             );
+                            if sh.h_align.is_some()
+                                || sh.v_align.is_some()
+                                || sh.h_align_center
+                                || sh.v_align_center
+                                || !matches!(
+                                    sh.rel_h,
+                                    RelFrom::Column
+                                        | RelFrom::Margin
+                                        | RelFrom::Page
+                                        | RelFrom::Paragraph
+                                )
+                                || !matches!(
+                                    sh.rel_v,
+                                    RelFrom::Column
+                                        | RelFrom::Margin
+                                        | RelFrom::Page
+                                        | RelFrom::Paragraph
+                                )
+                            {
+                                let bb = resolve_hf_shape_bbox(
+                                    sh,
+                                    &sec.props,
+                                    page.col_left_pt(),
+                                    page.col_width_pt,
+                                    para_top,
+                                );
+                                let dx = bb[0] - placed.bbox_pt[0];
+                                let dy = bb[1] - placed.bbox_pt[1];
+                                placed.bbox_pt = bb;
+                                if let Some(ref mut z) = zone {
+                                    z.left += dx;
+                                    z.right += dx;
+                                    z.top += dy;
+                                    z.bottom += dy;
+                                    if let Some(ref mut poly) = z.polygon_pt {
+                                        for pt in poly {
+                                            pt.0 += dx;
+                                            pt.1 += dy;
+                                        }
+                                    }
+                                }
+                            }
                             if !placed.shape.textbox_blocks.is_empty() {
                                 deferred_textboxes.push((placed.shape.clone(), placed.bbox_pt));
                             } else {
@@ -1720,6 +1762,7 @@ fn resolve_hf_shape_bbox(
     let page_h = twips_to_pt(sec.height_twips).max(72.0);
     let mt = twips_to_pt(sec.margin_top);
     let mb = twips_to_pt(sec.margin_bottom);
+    let mr = twips_to_pt(sec.margin_right);
     let w = shape.width_pt.max(if shape.watermark_text.is_some() {
         (cw * 0.85).max(120.0)
     } else {
@@ -1730,31 +1773,43 @@ fn resolve_hf_shape_bbox(
     } else {
         16.0
     });
-    let x0 = if shape.h_align_center {
-        match shape.rel_h {
-            RelFrom::Page => (page_w - w) * 0.5,
-            _ => ml + (cw - w) * 0.5,
-        }
-    } else {
-        let base_x = match shape.rel_h {
-            RelFrom::Page => 0.0,
-            _ => ml,
-        };
-        base_x + shape.x_pt
+
+    let (h_area_x, h_area_w) = match shape.rel_h {
+        RelFrom::Page => (0.0, page_w),
+        RelFrom::LeftMargin => (0.0, ml.max(1.0)),
+        RelFrom::RightMargin => ((page_w - mr).max(0.0), mr.max(1.0)),
+        _ => (ml, cw),
     };
-    let y0 = if shape.v_align_center {
-        match shape.rel_v {
-            RelFrom::Page => (page_h - h) * 0.5,
-            RelFrom::Margin => mt + ((page_h - mt - mb) - h) * 0.5,
+    let eff_h_align = shape
+        .h_align
+        .or_else(|| shape.h_align_center.then_some(AnchorAlign::Center));
+    let x0 = match eff_h_align {
+        Some(AnchorAlign::Center) => h_area_x + (h_area_w - w) * 0.5,
+        Some(AnchorAlign::Right | AnchorAlign::Outside) => h_area_x + (h_area_w - w),
+        Some(AnchorAlign::Left | AnchorAlign::Inside) => h_area_x,
+        _ => h_area_x + shape.x_pt,
+    };
+
+    let (v_area_y, v_area_h) = match shape.rel_v {
+        RelFrom::Page => (0.0, page_h),
+        RelFrom::Margin => (mt, (page_h - mt - mb).max(1.0)),
+        RelFrom::TopMargin => (0.0, mt.max(1.0)),
+        RelFrom::BottomMargin => ((page_h - mb).max(0.0), mb.max(1.0)),
+        _ => (para_top, (page_h - mt - mb).max(1.0)),
+    };
+    let eff_v_align = shape
+        .v_align
+        .or_else(|| shape.v_align_center.then_some(AnchorAlign::Center));
+    let y0 = match eff_v_align {
+        Some(AnchorAlign::Center) => match shape.rel_v {
+            RelFrom::Page | RelFrom::Margin | RelFrom::TopMargin | RelFrom::BottomMargin => {
+                v_area_y + (v_area_h - h) * 0.5
+            }
             _ => (page_h - h) * 0.5,
-        }
-    } else {
-        let base_y = match shape.rel_v {
-            RelFrom::Page => 0.0,
-            RelFrom::Margin => mt,
-            _ => para_top,
-        };
-        base_y + shape.y_pt
+        },
+        Some(AnchorAlign::Bottom | AnchorAlign::Outside) => v_area_y + (v_area_h - h),
+        Some(AnchorAlign::Top | AnchorAlign::Inside) => v_area_y,
+        _ => v_area_y + shape.y_pt,
     };
     [x0, y0, x0 + w, y0 + h]
 }
@@ -5049,5 +5104,137 @@ mod tests {
         assert_eq!(first_two.page_count, 2);
         assert_eq!(first_two.pages.len(), 2);
         assert_eq!(first_two.pages[0].line_count, full.pages[0].line_count);
+    }
+
+    #[test]
+    fn renders_anchor_align_right_margin_vanish_and_hidden_vml_watermark_correctly() {
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+            xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+            xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"
+            xmlns:v="urn:schemas-microsoft-com:vml">
+  <w:body>
+    <w:p>
+      <w:r><w:t>Visible Title</w:t></w:r>
+      <w:r><w:rPr><w:vanish/></w:rPr><w:t>SecretVanishText</w:t></w:r>
+      <w:r>
+        <w:drawing>
+          <wp:anchor behindDoc="0" distT="0" distB="0" distL="0" distR="0">
+            <wp:positionH relativeFrom="margin"><wp:align>right</wp:align></wp:positionH>
+            <wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>
+            <wp:extent cx="914400" cy="457200"/>
+            <wp:wrapNone/>
+            <a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="rIdImg1"/></pic:blipFill></pic:pic></a:graphicData></a:graphic>
+          </wp:anchor>
+        </w:drawing>
+      </w:r>
+    </w:p>
+    <w:sectPr>
+      <w:pgSz w:w="11906" w:h="16838"/>
+      <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/>
+      <w:headerReference w:type="default" r:id="rIdHdr1"/>
+    </w:sectPr>
+  </w:body>
+</w:document>"#;
+
+        let hdr_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+       xmlns:v="urn:schemas-microsoft-com:vml">
+  <w:p>
+    <w:r>
+      <w:pict>
+        <v:shape id="HiddenNoise" style="position:absolute;visibility:hidden;width:120pt;height:40pt">
+          <v:textpath string="HIDDEN_SHOULD_NOT_APPEAR"/>
+        </v:shape>
+        <v:shape id="CenteredWatermark" style="width:300pt;height:60pt;rotation:315">
+          <v:fill opacity=".35"/>
+          <v:textpath string="CENTERED_WM"/>
+        </v:shape>
+      </w:pict>
+    </w:r>
+  </w:p>
+</w:hdr>"#;
+
+        let rels_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdHdr1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>
+  <Relationship Id="rIdImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/barcode.png"/>
+</Relationships>"#;
+
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            use std::io::Write;
+            let mut z = zip::ZipWriter::new(&mut cursor);
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("word/document.xml", opts).expect("doc");
+            z.write_all(doc_xml.as_bytes()).expect("write doc");
+            z.start_file("word/header1.xml", opts).expect("hdr");
+            z.write_all(hdr_xml.as_bytes()).expect("write hdr");
+            z.start_file("word/_rels/document.xml.rels", opts)
+                .expect("rels");
+            z.write_all(rels_xml.as_bytes()).expect("write rels");
+            z.start_file("word/media/barcode.png", opts).expect("img");
+            z.write_all(&[0x89, b'P', b'N', b'G']).expect("write img");
+            z.finish().expect("finish");
+        }
+
+        let doc = oxpage_docx::parse_docx_bytes(&cursor.into_inner()).expect("parse docx");
+        let mut fonts = FontManager::new_empty();
+        let scene_doc = paginate_document_to_scene(&doc, &mut fonts);
+        let scene = &scene_doc.pages[0];
+
+        let all_texts: Vec<(&str, f64)> = scene
+            .cmds
+            .iter()
+            .filter_map(|cmd| match cmd {
+                SceneCmd::DrawText(t) => Some((t.text.as_str(), t.x_pt)),
+                _ => None,
+            })
+            .collect();
+
+        // 1. Visible title rendered; <w:vanish/> run and visibility:hidden VML watermark omitted
+        let joined_text: String = all_texts.iter().map(|(t, _)| *t).collect();
+        assert!(
+            joined_text.contains("Visible") && joined_text.contains("Title"),
+            "expected visible title in scene texts, got: {all_texts:?}"
+        );
+        assert!(
+            !joined_text.contains("SecretVanishText"),
+            "<w:vanish/> text must be omitted: {all_texts:?}"
+        );
+        assert!(
+            !joined_text.contains("HIDDEN_SHOULD_NOT_APPEAR"),
+            "visibility:hidden VML shape must be omitted: {all_texts:?}"
+        );
+
+        // 2. Watermark without position:absolute still floats centered on page (x_pt > 100pt, never clipped left)
+        let wm = all_texts
+            .iter()
+            .find(|(t, _)| t.contains("CENTERED_WM"))
+            .expect("centered watermark present");
+        assert!(
+            wm.1 > 100.0,
+            "watermark should center inside margins, not clip left: x_pt={}",
+            wm.1
+        );
+
+        // 3. <wp:anchor><wp:positionH relativeFrom="margin"><wp:align>right</wp:align>
+        //    Page width = 595.3pt, ml = 72pt, mr = 72pt, cw = 451.3pt, img w = 72pt => x0 ≈ 451.3pt
+        let img_bbox = scene
+            .cmds
+            .iter()
+            .find_map(|cmd| match cmd {
+                SceneCmd::DrawImage {
+                    media_key, bbox_pt, ..
+                } if media_key == "rIdImg1" => Some(*bbox_pt),
+                _ => None,
+            })
+            .expect("right-aligned anchor image emitted");
+        assert!(
+            img_bbox[0] > 420.0 && img_bbox[2] <= 525.0,
+            "right-aligned floating image must align to right margin, got bbox={img_bbox:?}"
+        );
     }
 }

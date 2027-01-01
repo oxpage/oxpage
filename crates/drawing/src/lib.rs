@@ -166,14 +166,14 @@ pub fn place_floating_drawing_with_polygon(
 ) -> (LayoutImage, Option<ExclusionZone>) {
     let (w, h) = rotated_extent_pt(drw);
     let base_x = match drw.rel_h {
-        RelFrom::Page => 0.0,
+        RelFrom::Page | RelFrom::LeftMargin => 0.0,
         RelFrom::Margin => margin_left_pt,
-        RelFrom::Column | RelFrom::Paragraph => col_left_pt,
+        _ => col_left_pt,
     };
     let base_y = match drw.rel_v {
-        RelFrom::Page => 0.0,
+        RelFrom::Page | RelFrom::TopMargin => 0.0,
         RelFrom::Margin => margin_top_pt,
-        RelFrom::Paragraph | RelFrom::Column => para_top_y_pt,
+        _ => para_top_y_pt,
     };
     let x0 = base_x + emu_to_pt(drw.pos_h_emu);
     let y0 = base_y + emu_to_pt(drw.pos_v_emu);
@@ -222,14 +222,14 @@ pub fn place_floating_shape(
 ) -> (PlacedShape, Option<ExclusionZone>) {
     let (w, h) = rotated_dims_pt(shape.width_pt, shape.height_pt, shape.rot_deg);
     let base_x = match shape.rel_h {
-        RelFrom::Page => 0.0,
+        RelFrom::Page | RelFrom::LeftMargin => 0.0,
         RelFrom::Margin => margin_left_pt,
-        RelFrom::Column | RelFrom::Paragraph => col_left_pt,
+        _ => col_left_pt,
     };
     let base_y = match shape.rel_v {
-        RelFrom::Page => 0.0,
+        RelFrom::Page | RelFrom::TopMargin => 0.0,
         RelFrom::Margin => margin_top_pt,
-        RelFrom::Paragraph | RelFrom::Column => para_top_y_pt,
+        _ => para_top_y_pt,
     };
     let x0 = base_x + shape.x_pt;
     let y0 = base_y + shape.y_pt;

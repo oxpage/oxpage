@@ -43,7 +43,21 @@ fn parse_vml_point_pair(raw: &str) -> Option<(f64, f64)> {
     Some((x, y))
 }
 
-fn apply_vml_css_style(style: &str, shape: &mut DocxShape) {
+fn parse_anchor_align(val: &str) -> Option<AnchorAlign> {
+    match val.trim().to_ascii_lowercase().as_str() {
+        "left" => Some(AnchorAlign::Left),
+        "center" => Some(AnchorAlign::Center),
+        "right" => Some(AnchorAlign::Right),
+        "top" => Some(AnchorAlign::Top),
+        "bottom" => Some(AnchorAlign::Bottom),
+        "inside" => Some(AnchorAlign::Inside),
+        "outside" => Some(AnchorAlign::Outside),
+        _ => None,
+    }
+}
+
+fn apply_vml_css_style(style: &str, shape: &mut DocxShape) -> bool {
+    let mut hidden = false;
     for decl in style.split(';') {
         let Some((k, v)) = decl.split_once(':') else {
             continue;
@@ -51,6 +65,16 @@ fn apply_vml_css_style(style: &str, shape: &mut DocxShape) {
         let key = k.trim().to_ascii_lowercase();
         let val = v.trim();
         match key.as_str() {
+            "visibility" => {
+                if val.eq_ignore_ascii_case("hidden") {
+                    hidden = true;
+                }
+            }
+            "display" => {
+                if val.eq_ignore_ascii_case("none") {
+                    hidden = true;
+                }
+            }
             "position" => {
                 if val.eq_ignore_ascii_case("absolute") {
                     shape.inline = false;
@@ -89,13 +113,21 @@ fn apply_vml_css_style(style: &str, shape: &mut DocxShape) {
                 }
             }
             "mso-position-horizontal" => {
-                if val.eq_ignore_ascii_case("center") {
-                    shape.h_align_center = true;
+                if let Some(al) = parse_anchor_align(val) {
+                    shape.inline = false;
+                    shape.h_align = Some(al);
+                    if al == AnchorAlign::Center {
+                        shape.h_align_center = true;
+                    }
                 }
             }
             "mso-position-vertical" => {
-                if val.eq_ignore_ascii_case("center") {
-                    shape.v_align_center = true;
+                if let Some(al) = parse_anchor_align(val) {
+                    shape.inline = false;
+                    shape.v_align = Some(al);
+                    if al == AnchorAlign::Center {
+                        shape.v_align_center = true;
+                    }
                 }
             }
             "layout-flow" => {
@@ -104,16 +136,15 @@ fn apply_vml_css_style(style: &str, shape: &mut DocxShape) {
                 }
             }
             "mso-position-horizontal-relative" => {
-                shape.rel_h = match val {
-                    "page" => RelFrom::Page,
-                    "margin" => RelFrom::Margin,
-                    _ => RelFrom::Column,
-                };
+                shape.rel_h = parse_rel_from(Some(val));
             }
             "mso-position-vertical-relative" => {
-                shape.rel_v = match val {
+                shape.rel_v = match val.trim().to_ascii_lowercase().as_str() {
                     "page" => RelFrom::Page,
                     "margin" => RelFrom::Margin,
+                    "top-margin-area" | "topmargin" => RelFrom::TopMargin,
+                    "bottom-margin-area" | "bottommargin" => RelFrom::BottomMargin,
+                    "line" => RelFrom::Line,
                     _ => RelFrom::Paragraph,
                 };
             }
@@ -140,9 +171,10 @@ fn apply_vml_css_style(style: &str, shape: &mut DocxShape) {
             _ => {}
         }
     }
+    hidden
 }
 
-fn init_vml_shape_from_attrs(tag: &[u8], e: &BytesStart<'_>) -> DocxShape {
+fn init_vml_shape_from_attrs(tag: &[u8], e: &BytesStart<'_>) -> (DocxShape, bool) {
     let kind = match tag {
         b"rect" => ShapeKind::Rect,
         b"roundrect" => ShapeKind::RoundRect,
@@ -158,8 +190,9 @@ fn init_vml_shape_from_attrs(tag: &[u8], e: &BytesStart<'_>) -> DocxShape {
         ..DocxShape::default()
     };
 
+    let mut hidden = false;
     if let Some(style) = attr_str(e, b"style") {
-        apply_vml_css_style(&style, &mut shape);
+        hidden = apply_vml_css_style(&style, &mut shape);
     }
     if let Some(fc) = attr_str(e, b"fillcolor") {
         let low = fc.trim().to_ascii_lowercase();
@@ -218,7 +251,7 @@ fn init_vml_shape_from_attrs(tag: &[u8], e: &BytesStart<'_>) -> DocxShape {
         shape.vml_path = Some(p);
     }
 
-    shape
+    (shape, hidden)
 }
 
 fn apply_vml_child_attrs(tag: &[u8], e: &BytesStart<'_>, shape: &mut DocxShape) {
@@ -244,8 +277,19 @@ fn apply_vml_child_attrs(tag: &[u8], e: &BytesStart<'_>, shape: &mut DocxShape) 
             {
                 shape.watermark_text = Some(txt);
                 shape.behind_doc = true;
+                shape.inline = false;
                 if shape.fill_color.is_none() {
                     shape.fill_color = Some("C0C0C0".to_string());
+                }
+                if shape.h_align.is_none() && shape.x_pt.abs() < 1e-4 {
+                    shape.h_align = Some(AnchorAlign::Center);
+                    shape.h_align_center = true;
+                    shape.rel_h = RelFrom::Margin;
+                }
+                if shape.v_align.is_none() && shape.y_pt.abs() < 1e-4 {
+                    shape.v_align = Some(AnchorAlign::Center);
+                    shape.v_align_center = true;
+                    shape.rel_v = RelFrom::Margin;
                 }
             }
             if let Some(st) = attr_str(e, b"style") {
@@ -308,7 +352,7 @@ fn is_vml_shape_tag(ln: &[u8]) -> bool {
 /// Parse `<w:pict>...</w:pict>` containing one or more VML shapes, images, or textboxes.
 pub(crate) fn parse_vml_pict(r: &mut Reader<&[u8]>) -> Vec<DocxShape> {
     let mut shapes = Vec::new();
-    let mut cur: Option<(Vec<u8>, DocxShape)> = None;
+    let mut cur: Option<(Vec<u8>, DocxShape, bool)> = None;
     let mut buf = Vec::new();
 
     while let Ok(ev) = r.read_event_into(&mut buf) {
@@ -317,8 +361,9 @@ pub(crate) fn parse_vml_pict(r: &mut Reader<&[u8]>) -> Vec<DocxShape> {
                 let qn = e.name();
                 let ln = local_name(qn.as_ref());
                 if cur.is_none() && is_vml_shape_tag(ln) {
-                    cur = Some((ln.to_vec(), init_vml_shape_from_attrs(ln, e)));
-                } else if let Some((_, ref mut sh)) = cur {
+                    let (sh, hidden) = init_vml_shape_from_attrs(ln, e);
+                    cur = Some((ln.to_vec(), sh, hidden));
+                } else if let Some((_, ref mut sh, _)) = cur {
                     if ln == b"txbxContent" {
                         sh.textbox_blocks = parse_blocks_until(r, b"txbxContent");
                         if sh.kind == ShapeKind::Custom && sh.vml_path.is_none() {
@@ -333,21 +378,24 @@ pub(crate) fn parse_vml_pict(r: &mut Reader<&[u8]>) -> Vec<DocxShape> {
                 let qn = e.name();
                 let ln = local_name(qn.as_ref());
                 if cur.is_none() && is_vml_shape_tag(ln) {
-                    let sh = init_vml_shape_from_attrs(ln, e);
-                    if sh.width_pt > 0.0 || sh.height_pt > 0.0 || sh.line_from.is_some() {
+                    let (sh, hidden) = init_vml_shape_from_attrs(ln, e);
+                    if !hidden
+                        && (sh.width_pt > 0.0 || sh.height_pt > 0.0 || sh.line_from.is_some())
+                    {
                         shapes.push(sh);
                     }
-                } else if let Some((_, ref mut sh)) = cur {
+                } else if let Some((_, ref mut sh, _)) = cur {
                     apply_vml_child_attrs(ln, e, sh);
                 }
             }
             Event::End(ref e) => {
                 let qn = e.name();
                 let ln = local_name(qn.as_ref());
-                if let Some((ref tag, _)) = cur
+                if let Some((ref tag, _, _)) = cur
                     && tag.as_slice() == ln
                 {
-                    if let Some((_, sh)) = cur.take()
+                    if let Some((_, sh, hidden)) = cur.take()
+                        && !hidden
                         && (sh.width_pt > 0.0
                             || sh.height_pt > 0.0
                             || sh.line_from.is_some()
@@ -416,6 +464,8 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
     let mut text_direction = TextDirection::Horizontal;
     let mut h_align_center = false;
     let mut v_align_center = false;
+    let mut h_align: Option<AnchorAlign> = None;
+    let mut v_align: Option<AnchorAlign> = None;
 
     let mut buf = Vec::new();
     let mut in_pos_h = false;
@@ -606,11 +656,17 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
                 if let Ok(s) = t.xml_content() {
                     let trimmed = s.trim();
                     if in_align {
-                        if trimmed.eq_ignore_ascii_case("center") {
+                        if let Some(al) = parse_anchor_align(trimmed) {
                             if in_pos_h {
-                                h_align_center = true;
+                                h_align = Some(al);
+                                if al == AnchorAlign::Center {
+                                    h_align_center = true;
+                                }
                             } else if in_pos_v {
-                                v_align_center = true;
+                                v_align = Some(al);
+                                if al == AnchorAlign::Center {
+                                    v_align_center = true;
+                                }
                             }
                         }
                     } else if let Ok(v) = trimmed.parse::<i64>() {
@@ -654,7 +710,17 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
         || !textbox_blocks.is_empty()
         || !wrap_polygon.is_empty()
         || prst_geom.is_some()
-        || drw.rid.is_none();
+        || drw.rid.is_none()
+        || h_align.is_some()
+        || v_align.is_some()
+        || !matches!(
+            drw.rel_h,
+            RelFrom::Column | RelFrom::Margin | RelFrom::Page | RelFrom::Paragraph
+        )
+        || !matches!(
+            drw.rel_v,
+            RelFrom::Column | RelFrom::Margin | RelFrom::Page | RelFrom::Paragraph
+        );
     if !needs_rich {
         return Some(ParsedDrawing::Simple(drw));
     }
@@ -719,6 +785,8 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
         fill_opacity: None,
         h_align_center,
         v_align_center,
+        h_align,
+        v_align,
     }))
 }
 
@@ -1028,10 +1096,16 @@ fn parse_grouped_wsp(r: &mut Reader<&[u8]>) -> Option<(i64, i64, i64, i64, DocxS
 }
 
 fn parse_rel_from(s: Option<&str>) -> RelFrom {
-    match s {
+    match s.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
         Some("page") => RelFrom::Page,
         Some("margin") => RelFrom::Margin,
         Some("paragraph") => RelFrom::Paragraph,
+        Some("rightmargin") | Some("right-margin-area") => RelFrom::RightMargin,
+        Some("leftmargin") | Some("left-margin-area") => RelFrom::LeftMargin,
+        Some("topmargin") | Some("top-margin-area") => RelFrom::TopMargin,
+        Some("bottommargin") | Some("bottom-margin-area") => RelFrom::BottomMargin,
+        Some("character") | Some("char") => RelFrom::Character,
+        Some("line") => RelFrom::Line,
         _ => RelFrom::Column,
     }
 }

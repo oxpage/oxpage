@@ -1050,6 +1050,7 @@ fn parse_rpr(r: &mut Reader<&[u8]>) -> RunProps {
                 b"sz" => rp.size_half_pt = attr_i32(e, b"val"),
                 b"b" => rp.bold = Some(attr_bool_val(e)),
                 b"i" => rp.italic = Some(attr_bool_val(e)),
+                b"vanish" | b"webHidden" => rp.vanish = Some(attr_bool_val(e)),
                 b"spacing" => rp.spacing_twips = attr_i32(e, b"val"),
                 b"w" => rp.char_scale_pct = attr_i32(e, b"val"),
                 b"kern" => rp.kern_half_pt = attr_i32(e, b"val"),

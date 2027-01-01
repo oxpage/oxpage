@@ -459,6 +459,18 @@ pub fn layout_paragraph_with_options(
         match item {
             ParaItem::Run(run) => {
                 let rpr = resolve_run_props(doc, &para.ppr, &para.rpr_default, &run.rpr);
+                if rpr.vanish == Some(true)
+                    && matches!(
+                        &run.content,
+                        RunContent::Text(_)
+                            | RunContent::Field { .. }
+                            | RunContent::Drawing(_)
+                            | RunContent::Shape(_)
+                            | RunContent::Tab
+                    )
+                {
+                    continue;
+                }
                 let sz = f64::from(rpr.size_half_pt.unwrap_or(21)) / 2.0;
                 if first_run_size_pt.is_none() {
                     first_run_size_pt = Some(sz);

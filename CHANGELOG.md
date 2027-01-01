@@ -5,6 +5,15 @@ All notable changes to `oxpage` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1] - 2027-01-01
+
+### Fixed
+- **DOCX Floating Anchors, Hidden Runs & VML Watermark Placement (`oxpage-model`, `oxpage-docx`, `oxpage-drawing`, `oxpage-layout`, `oxpage-pagination`)**:
+  - Preserved `<wp:align>` (`left` / `center` / `right` / `top` / `bottom` / `inside` / `outside`) and extended `relativeFrom` (`rightMargin` / `leftMargin` / `topMargin` / `bottomMargin` / `character` / `line`) for floating `<wp:anchor>` images and shapes so right-aligned header/margin graphics no longer drift onto body headings.
+  - Filtered `<w:vanish/>` / `<w:webHidden/>` hidden runs and VML `visibility:hidden` / `display:none` shapes.
+  - Ensured header VML `<v:textpath>` watermarks always float centered within page margins (even when `position:absolute` is omitted) and clamp font scaling cleanly without clipping off the left edge.
+- **Playground UX (`oxpage.cc`)**: Added friendly bilingual guidance card for `.pdf` / `.ofd` input uploads (clarifying open-source PDF 1.7 export vs. Enterprise PDFium input preview), fixed local font guide dialog dismissal across all sync outcomes, and expanded localized Chinese/Linux OS font matching.
+
 ## [0.8.0] - 2027-01-01
 
 ### Added

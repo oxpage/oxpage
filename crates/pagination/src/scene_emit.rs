@@ -499,8 +499,13 @@ pub(crate) fn emit_watermark_text_scene(
     let prefer_cjk = has_cjk || oxpage_font::is_cjk_family_name(font_name);
     let loaded = fonts.resolve(font_name, false, false, prefer_cjk);
     let w100 = loaded.measure_text_pt(text, 100.0).max(1.0);
-    let size_pt = (h * 0.82).min(w * 92.0 / w100).clamp(14.0, 144.0);
+    let size_pt = (h * 0.82).min(w * 92.0 / w100).clamp(6.0, 144.0);
     let tw = loaded.measure_text_pt(text, size_pt);
+    let x_pt = if bbox_pt[0] >= 0.0 {
+        (cx - tw * 0.5).max(0.0)
+    } else {
+        cx - tw * 0.5
+    };
 
     let base_col = shape
         .fill_color
@@ -524,7 +529,7 @@ pub(crate) fn emit_watermark_text_scene(
         color,
         bold: false,
         italic: false,
-        x_pt: cx - tw * 0.5,
+        x_pt,
         y_baseline_pt: cy + size_pt * 0.34,
         width_pt: tw,
         transform: tf,
