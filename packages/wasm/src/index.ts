@@ -231,6 +231,15 @@ export async function createOxPage(options: CreateOxPageOptions = {}): Promise<O
 }
 
 export {
+  createOxPageWorker,
+  OxPageWorker,
+  OxPageWorkerHandle,
+  type CreateOxPageWorkerOptions,
+} from "./worker-client.js";
+
+export type { WorkerPortLike } from "./worker-protocol.js";
+
+export {
   RawOxPageDocument,
   RawOxPageEngine,
   initWasm,

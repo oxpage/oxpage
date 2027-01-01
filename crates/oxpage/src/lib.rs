@@ -702,4 +702,231 @@ mod tests {
                 .starts_with(b"%PDF-1.7")
         );
     }
+
+    #[test]
+    fn golden_suite_legacy_doc_xls_ppt_end_to_end_svg_png_pdf() {
+        // Minimal pure-Rust CFBF v3 (512-byte sector) container builder for legacy golden fixtures.
+        fn build_cfbf_v3(streams: &[(&str, &[u8])]) -> Vec<u8> {
+            const SEC: usize = 512;
+            const ENDOFCHAIN: u32 = 0xFFFF_FFFE;
+            const FREESECT: u32 = 0xFFFF_FFFF;
+            const FATSECT: u32 = 0xFFFF_FFFD;
+
+            // Sector 0 = FAT, Sector 1 = Directory, Sector 2+ = stream data (pad each stream >= 4096B so regular FAT is used)
+            let mut padded_streams: Vec<(&str, Vec<u8>, usize)> = Vec::new();
+            let mut next_sec = 2u32;
+            let mut fat = vec![FREESECT; 128];
+            fat[0] = FATSECT;
+            fat[1] = ENDOFCHAIN;
+
+            let mut data_sectors: Vec<u8> = Vec::new();
+            for &(name, raw) in streams {
+                let actual_len = raw.len();
+                let alloc_len = actual_len.max(4096);
+                let nsec = alloc_len.div_ceil(SEC);
+                let start_sec = next_sec;
+                for i in 0..nsec {
+                    let cur = (start_sec as usize) + i;
+                    if cur >= fat.len() {
+                        fat.resize(cur + 128, FREESECT);
+                    }
+                    fat[cur] = if i + 1 == nsec {
+                        ENDOFCHAIN
+                    } else {
+                        (cur + 1) as u32
+                    };
+                }
+                next_sec += nsec as u32;
+                let mut buf = vec![0u8; nsec * SEC];
+                buf[..raw.len()].copy_from_slice(raw);
+                data_sectors.extend_from_slice(&buf);
+                padded_streams.push((name, vec![], actual_len));
+                let _ = start_sec;
+            }
+
+            // Recompute start sectors cleanly
+            let mut dir = vec![0u8; SEC];
+            let write_dir_entry = |dir: &mut [u8],
+                                   slot: usize,
+                                   name: &str,
+                                   obj_type: u8,
+                                   start_sid: u32,
+                                   size: u32,
+                                   child: u32,
+                                   left: u32,
+                                   right: u32| {
+                let e = &mut dir[slot * 128..(slot + 1) * 128];
+                let mut u16s: Vec<u16> = name.encode_utf16().collect();
+                u16s.push(0);
+                for (i, u) in u16s.iter().enumerate() {
+                    e[i * 2..i * 2 + 2].copy_from_slice(&u.to_le_bytes());
+                }
+                e[64..66].copy_from_slice(&((u16s.len() * 2) as u16).to_le_bytes());
+                e[66] = obj_type;
+                e[67] = 1; // black
+                e[68..72].copy_from_slice(&left.to_le_bytes());
+                e[72..76].copy_from_slice(&right.to_le_bytes());
+                e[76..80].copy_from_slice(&child.to_le_bytes());
+                e[116..120].copy_from_slice(&start_sid.to_le_bytes());
+                e[120..124].copy_from_slice(&size.to_le_bytes());
+            };
+            write_dir_entry(
+                &mut dir,
+                0,
+                "Root Entry",
+                5,
+                ENDOFCHAIN,
+                0,
+                1,
+                FREESECT,
+                FREESECT,
+            );
+            let mut cur_sid = 2u32;
+            for (idx, &(name, raw)) in streams.iter().enumerate() {
+                let nsec = raw.len().max(4096).div_ceil(SEC) as u32;
+                let right = if idx + 1 < streams.len() {
+                    (idx + 2) as u32
+                } else {
+                    FREESECT
+                };
+                write_dir_entry(
+                    &mut dir,
+                    idx + 1,
+                    name,
+                    2,
+                    cur_sid,
+                    raw.len() as u32,
+                    FREESECT,
+                    FREESECT,
+                    right,
+                );
+                cur_sid += nsec;
+            }
+
+            let mut header = vec![0u8; SEC];
+            header[0..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+            header[24..26].copy_from_slice(&0x003Eu16.to_le_bytes());
+            header[26..28].copy_from_slice(&0x0003u16.to_le_bytes());
+            header[28..30].copy_from_slice(&0xFFFEu16.to_le_bytes());
+            header[30..32].copy_from_slice(&9u16.to_le_bytes()); // 512B sectors
+            header[32..34].copy_from_slice(&6u16.to_le_bytes()); // 64B mini
+            header[44..48].copy_from_slice(&1u32.to_le_bytes()); // 1 FAT sector
+            header[48..52].copy_from_slice(&1u32.to_le_bytes()); // dir start = 1
+            header[56..60].copy_from_slice(&0u32.to_le_bytes()); // disable mini-stream so all streams use regular FAT
+            header[60..64].copy_from_slice(&ENDOFCHAIN.to_le_bytes());
+            header[68..72].copy_from_slice(&ENDOFCHAIN.to_le_bytes());
+            // DIFAT: sector 0 is FAT, rest FREESECT
+            header[76..80].copy_from_slice(&0u32.to_le_bytes());
+            for i in 1..109 {
+                header[76 + i * 4..80 + i * 4].copy_from_slice(&FREESECT.to_le_bytes());
+            }
+
+            let mut fat_sec = vec![0u8; SEC];
+            for i in 0..128 {
+                fat_sec[i * 4..i * 4 + 4].copy_from_slice(&fat[i].to_le_bytes());
+            }
+
+            let mut out = header;
+            out.extend_from_slice(&fat_sec);
+            out.extend_from_slice(&dir);
+            out.extend_from_slice(&data_sectors);
+            out
+        }
+
+        // 1. Legacy .doc (WW8) golden render
+        let mut word_doc = vec![0u8; 0x0200];
+        word_doc[0..2].copy_from_slice(&0xA5ECu16.to_le_bytes());
+        let txt = b"Legacy WW8 Report\rCell A\x07Cell B\x07\x07";
+        let fc_min = word_doc.len() as u32;
+        word_doc.extend_from_slice(txt);
+        let fc_mac = word_doc.len() as u32;
+        word_doc[0x18..0x1C].copy_from_slice(&fc_min.to_le_bytes());
+        word_doc[0x1C..0x20].copy_from_slice(&fc_mac.to_le_bytes());
+        let doc_bytes = build_cfbf_v3(&[("WordDocument", &word_doc)]);
+        let mut doc = from_bytes("legacy-golden.doc", &doc_bytes).expect("open legacy .doc");
+        assert!(doc.render_svg(0).expect("doc svg").contains("<svg"));
+        assert!(
+            doc.render_png(0, 72.0)
+                .expect("doc png")
+                .starts_with(b"\x89PNG")
+        );
+        assert!(
+            doc.to_pdf_bytes()
+                .expect("doc pdf")
+                .starts_with(b"%PDF-1.7")
+        );
+
+        // 2. Legacy .xls (BIFF8) golden render
+        let push_biff = |out: &mut Vec<u8>, id: u16, pay: &[u8]| {
+            out.extend_from_slice(&id.to_le_bytes());
+            out.extend_from_slice(&(pay.len() as u16).to_le_bytes());
+            out.extend_from_slice(pay);
+        };
+        let mut globals = Vec::new();
+        push_biff(&mut globals, 0x0809, &[0x00, 0x06, 0x05, 0x00, 0, 0, 0, 0]);
+        let bs_pos = globals.len();
+        push_biff(
+            &mut globals,
+            0x0085,
+            &[0, 0, 0, 0, 0, 0, 4, 0, b'D', b'a', b't', b'a'],
+        );
+        push_biff(&mut globals, 0x000A, &[]);
+        let sheet_off = globals.len() as u32;
+        globals[bs_pos + 4..bs_pos + 8].copy_from_slice(&sheet_off.to_le_bytes());
+        let mut sheet = Vec::new();
+        push_biff(&mut sheet, 0x0809, &[0x00, 0x06, 0x10, 0x00, 0, 0, 0, 0]);
+        let mut lbl = vec![0, 0, 0, 0, 0, 0, 5, 0, 0];
+        lbl.extend_from_slice(b"BIFF8");
+        push_biff(&mut sheet, 0x0204, &lbl);
+        push_biff(&mut sheet, 0x000A, &[]);
+        globals.extend_from_slice(&sheet);
+        let xls_bytes = build_cfbf_v3(&[("Workbook", &globals)]);
+        let mut xls = from_bytes("legacy-golden.xls", &xls_bytes).expect("open legacy .xls");
+        let xls_svg = xls.render_svg(0).expect("xls svg");
+        assert!(xls_svg.contains("<svg") && xls_svg.contains("BIFF8"));
+        assert!(
+            xls.render_png(0, 72.0)
+                .expect("xls png")
+                .starts_with(b"\x89PNG")
+        );
+        assert!(
+            xls.to_pdf_bytes()
+                .expect("xls pdf")
+                .starts_with(b"%PDF-1.7")
+        );
+
+        // 3. Legacy .ppt (PPT97-2003) golden render
+        let mk_ppt = |ver: u8, inst: u16, rtype: u16, pay: &[u8]| -> Vec<u8> {
+            let mut v = Vec::with_capacity(8 + pay.len());
+            let vi = (u16::from(ver) & 0x0F) | ((inst & 0x0FFF) << 4);
+            v.extend_from_slice(&vi.to_le_bytes());
+            v.extend_from_slice(&rtype.to_le_bytes());
+            v.extend_from_slice(&(pay.len() as u32).to_le_bytes());
+            v.extend_from_slice(pay);
+            v
+        };
+        let sp_atom = mk_ppt(2, 13, 0xF00A, &[1, 0, 0, 0, 0, 0, 0, 0]); // rightArrow
+        let tb_inner = [
+            mk_ppt(0, 0, 0x0F9F, &0u32.to_le_bytes()),
+            mk_ppt(0, 0, 0x0FA8, b"Legacy PPT97 Slide"),
+        ]
+        .concat();
+        let tb = mk_ppt(0x0F, 0, 0xF00D, &tb_inner);
+        let sp = mk_ppt(0x0F, 0, 0xF004, &[sp_atom, tb].concat());
+        let slide = mk_ppt(0x0F, 0, 0x03EE, &sp);
+        let ppt_bytes = build_cfbf_v3(&[("PowerPoint Document", &slide)]);
+        let mut ppt = from_bytes("legacy-golden.ppt", &ppt_bytes).expect("open legacy .ppt");
+        let ppt_svg = ppt.render_svg(0).expect("ppt svg");
+        assert!(ppt_svg.contains("<svg"));
+        assert!(
+            ppt.render_png(0, 72.0)
+                .expect("ppt png")
+                .starts_with(b"\x89PNG")
+        );
+        assert!(
+            ppt.to_pdf_bytes()
+                .expect("ppt pdf")
+                .starts_with(b"%PDF-1.7")
+        );
+    }
 }

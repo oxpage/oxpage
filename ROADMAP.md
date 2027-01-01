@@ -1,6 +1,8 @@
 # Roadmap
 
-## Completed (`v0.1.0` – `v0.1.16`)
+## Completed (`v0.1.0` – `v0.2.0`)
+- [x] **PDF TrueType Font Subsetting (`oxpage-render`)**: Automatically subsets embedded TrueType glyph tables (`FontFile2`) with compact glyph remapping + `/ToUnicode` preservation, shrinking exported PDFs by 10×–20×
+- [x] **Web Worker Adapter (`oxpage` / `oxpage/worker`)**: Off-main-thread `createOxPageWorker()` RPC client with zero-copy `Transferable` buffers so large multi-hundred-page documents keep browsers at 60fps
 - [x] **Pure-Rust WordprocessingML (`oxpage-docx`)**: Full style inheritance, `rustybuzz` shaping, CJK kinsoku & Chinese official/Founder (`方正`) font aliases, vertical table cells & textboxes (`tbRl`/`btLr`/`eaVert`), diagonal VML text & header/footer picture watermarks, cross-page tables, DrawingML/VML + `wpg:wgp` groups, OMML math, and dynamic fields
 - [x] **Pure-Rust PresentationML (`oxpage-pptx`)**: Master/Layout/Slide inheritance, all 187 ECMA-376 preset geometries, gradient WordArt + text outlines + per-run effects, uncached SmartArt 6-family auto-layout, embedded video/audio poster badges, linear-RGB color transforms, themed tables, `a:normAutofit`, and DrawingML effects
 - [x] **Pure-Rust SpreadsheetML (`oxpage-xlsx`)**: 1M-row columnar SoA grid, 140+ Excel & Excel 365 formula functions (`VSTACK`, `HSTACK`, `TAKE`, `DROP`, `TOCOL`, `XLOOKUP`, `FILTER`, `LET`, `XNPV`, `XIRR` + dynamic array spill), ChartEx `<cx:f>` live cell hydration, multi-level PivotTable styles, full print header/footer codes, conditional formatting, and print/viewport layout
@@ -9,9 +11,7 @@
 - [x] **Legacy & Encrypted Containers (`oxpage-legacy`)**: CFBF/OLE2 decoders (`.doc`/`.xls`/`.ppt`), WPS container routing (`.wps`/`.et`/`.dps`), CSV/TSV UTF-8/GBK auto-detection, and MS-OFFCRYPTO Standard/Agile AES decryption
 - [x] **crates.io & npm Automated Releases**: All 16 publishable Rust crates (`oxpage`, `oxpage-cli`, and sub-crates) live on crates.io, `oxpage` WASM SDK live on npm, cross-platform CLI binaries on GitHub Releases, and zero-backend Playground at `https://oxpage.cc/`
 
-## Next Milestones (`v0.2.x`)
-- [ ] **Web Worker Adapter for `oxpage`**: Off-main-thread rendering helper so multi-hundred-page documents stay 60fps responsive in browsers
+## Next Milestones (`v0.2.x`+)
 - [ ] **Incremental Font Sharding for WASM**: Built-in on-demand CJK/Latin open-source metric-compatible font subset loader
-- [ ] **PDF Font Subsetting**: Reduce exported vector PDF file size by subsetting embedded TrueType/OpenType glyph outlines
 - [ ] **Public Visual Regression Suite**: Open synthetic corpus with automated SSIM & layout-coordinate CI tracking
 - [ ] **Additional Chart & Layout Polish**: 3D perspective charts, complex RTL/Indic script coverage, and extended SmartArt diagram variants

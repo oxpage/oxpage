@@ -121,15 +121,16 @@ oxpage render examples/samples/oxpage-whitepaper-zh.docx -o ./whitepaper.pdf --f
 > 查看 **React 19、Next.js、Vue 3、Nuxt 3、Svelte 5、SvelteKit 与原生 TypeScript** 完整复制即用示例（含 Vite / SSR 防踩坑配置）：[框架集成指南 →](https://oxpage.cc/zh-CN/#docs/frameworks)
 
 ```ts
-import { createOxPage } from "oxpage";
+import { createOxPageWorker } from "oxpage";
 
-const oxpage = await createOxPage();
+// Web Worker 后台离屏渲染防主线程卡顿（也可使用 createOxPage() 主线程同步调用）
+const oxpage = await createOxPageWorker();
 const doc = await oxpage.openFile(selectedFile);
 
-previewEl.innerHTML = doc.renderPageSvg(0);
-const pngBytes = doc.renderPagePng(0, 150);
-const pdfBytes = doc.exportPdf();
-doc.dispose();
+previewEl.innerHTML = await doc.renderPageSvg(0);
+const pngBytes = await doc.renderPagePng(0, 150);
+const pdfBytes = await doc.exportPdf(); // 自动字体子集化的纯矢量 PDF 1.7
+await doc.dispose();
 ```
 
 一键启动基于 React + shadcn/ui 的零后端浏览器在线演示、案例与文档站（推送 `main` 即通过 `.github/workflows/pages.yml` 自动部署至 GitHub Pages）：
@@ -189,7 +190,7 @@ pnpm --dir examples/browser-viewer dev
 | --- | :---: | --- |
 | **矢量 SVG** | ✅ 生产可用 | 单页/幻灯片独立矢量 SVG（自动内嵌图片）+ 表格虚拟滚动视口 SVG |
 | **高清 PNG** | ✅ 生产可用 | 纯 Rust `tiny-skia` 软件光栅化（支持 `36–300 DPI`） |
-| **矢量 PDF 1.7** | ✅ 生产可用 | 纯 Rust `pdf-writer` 导出，与 SVG/PNG 共享同一布局树，页码严格一致 |
+| **矢量 PDF 1.7** | ✅ 生产可用 | 纯 Rust `pdf-writer` + **TrueType 字体子集化**（导出体积缩小 10×–20×），与 SVG/PNG 共享同一布局树 |
 | **不支持 / 非目标** | — | 不解析 PDF/OFD 作为输入；不执行 `.xlsm` 中的 VBA 宏（仅渲染表格与公式）；不含在线协同编辑 |
 
 ---

@@ -1,6 +1,6 @@
 {
   "name": "oxpage",
-  "version": "0.1.17",
+  "version": "0.2.0",
   "description": "Pure-Rust, zero-AGPL Office document layout & rendering engine for WebAssembly (DOCX, PPTX, XLSX, CSV, legacy Office -> SVG/PNG/PDF)",
   "license": "MIT OR Apache-2.0",
   "homepage": "https://oxpage.cc/",
@@ -27,6 +27,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./worker": {
+      "types": "./dist/worker-entry.d.ts",
+      "import": "./dist/worker-entry.js"
+    },
+    "./worker-client": {
+      "types": "./dist/worker-client.d.ts",
+      "import": "./dist/worker-client.js"
     },
     "./pkg/oxpage_wasm.js": {
       "types": "./pkg/oxpage_wasm.d.ts",

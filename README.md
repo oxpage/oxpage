@@ -123,15 +123,16 @@ oxpage render examples/samples/oxpage-whitepaper-en.docx -o ./whitepaper.pdf --f
 > Full copy-paste integration guides for **React 19, Next.js, Vue 3, Nuxt 3, Svelte 5, SvelteKit & Vanilla TS** (including Vite `optimizeDeps.exclude` setup): [Framework Guides →](https://oxpage.cc/#docs/frameworks)
 
 ```ts
-import { createOxPage } from "oxpage";
+import { createOxPageWorker } from "oxpage";
 
-const oxpage = await createOxPage();
+// Off-main-thread Web Worker (60fps UI), or use createOxPage() on main thread
+const oxpage = await createOxPageWorker();
 const doc = await oxpage.openFile(selectedFile);
 
-previewEl.innerHTML = doc.renderPageSvg(0);
-const pngBytes = doc.renderPagePng(0, 150);
-const pdfBytes = doc.exportPdf();
-doc.dispose();
+previewEl.innerHTML = await doc.renderPageSvg(0);
+const pngBytes = await doc.renderPagePng(0, 150);
+const pdfBytes = await doc.exportPdf(); // TrueType font-subsetted vector PDF 1.7
+await doc.dispose();
 ```
 
 Run the zero-backend React + shadcn/ui Playground, Showcase & Docs locally (or deploy to GitHub Pages via `.github/workflows/pages.yml`):
@@ -191,7 +192,7 @@ Measured on Linux x86_64 with `bash scripts/bench.sh` (`target/release/oxpage`, 
 | --- | :---: | --- |
 | **Standalone SVG** | ✅ Production | Vector page/slide SVG with embedded base64 images + sub-ms spreadsheet virtual viewport |
 | **PNG Raster** | ✅ Production | Pure-Rust `tiny-skia` software rasterizer (configurable `36–300 DPI`) |
-| **Vector PDF 1.7** | ✅ Production | Pure-Rust `pdf-writer` sharing the exact same `ScenePage` layout tree as SVG/PNG |
+| **Vector PDF 1.7** | ✅ Production | Pure-Rust `pdf-writer` with **TrueType font subsetting** (10×–20× smaller PDFs) sharing the exact same `ScenePage` layout tree |
 | **Not Supported / Out of Scope** | — | PDF/OFD input parsing, VBA macro execution (`.xlsm` renders sheets/formulas without executing macros), and real-time collaborative editing |
 
 ---

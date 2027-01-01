@@ -5,6 +5,13 @@ All notable changes to `oxpage` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2027-01-01
+
+### Added
+- **PDF TrueType Font Subsetting (`oxpage-render`)**: Subsets embedded TrueType fonts (`FontFile2`) with compact glyph-ID remapping (`subsetter`) and bulletproof `/CIDToGIDMap` fallback, shrinking pure-text/table exported PDFs by **10×–20×** (e.g. a 757 KB TrueType font drops to `< 25 KB` inside the exported PDF while preserving full `/ToUnicode` text search & copy).
+- **Web Worker Off-Main-Thread SDK (`oxpage` / `oxpage/worker`)**: Added `createOxPageWorker()`, `OxPageWorker`, `OxPageWorkerHandle`, and `attachOxPageWorker()` with zero-copy `Transferable` `ArrayBuffer` transfers so large multi-hundred-page DOCX/PPTX/XLSX renders and PDF exports keep browser UIs at 60fps.
+- **Legacy Office End-to-End Golden Suite (`oxpage`)**: Added end-to-end SVG, PNG, and vector PDF 1.7 golden tests covering binary `.doc` (WW8), `.xls` (BIFF8), and `.ppt` (PPT97–2003) containers alongside OOXML `.docx`/`.pptx`/`.xlsx`.
+
 ## [0.1.17] - 2027-01-01
 
 ### Added

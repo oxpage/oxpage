@@ -129,7 +129,7 @@ for path in ["report.docx", "deck.pptx", "model.xlsx"] {
               rows: [
                 ["SVG", "oxpage-render", "Crisp web preview, thumbnails, virtual spreadsheet viewport"],
                 ["PNG", "tiny-skia (36–300 DPI)", "Thumbnails, visual regression, high-DPI rasterization"],
-                ["PDF 1.7", "pdf-writer", "Client or server vector PDF export without LibreOffice"],
+                ["PDF 1.7", "pdf-writer + subsetter", "Client or server vector PDF export with automatic TrueType font subsetting (10×–20× smaller files)"],
               ],
             },
           },
@@ -188,11 +188,24 @@ container.innerHTML = doc.renderPageSvg(0);
 // 2. Virtual-scrolled spreadsheet viewport
 const vpSvg = doc.renderSheetViewportSvg(0, { widthPt: 920, heightPt: 520 });
 
-// 3. PNG raster (150 DPI) or vector PDF 1.7
+// 3. PNG raster (150 DPI) or font-subsetted vector PDF 1.7
 const png = doc.renderPagePng(0, 150);
 const pdf = doc.exportPdf();
 
 doc.dispose();`,
+              },
+              {
+                label: "Web Worker (60fps)",
+                code: `import { createOxPageWorker } from "oxpage";
+
+// Runs WASM parsing, PNG rasterization & PDF export off the main UI thread
+const worker = await createOxPageWorker({
+  fonts: ["/fonts/NotoSansSC-Regular.ttf"],
+});
+const doc = await worker.openFile(file);
+container.innerHTML = await doc.renderPageSvg(0);
+const pdf = await doc.exportPdf();
+await doc.dispose();`,
               },
             ],
             callout: {
@@ -803,7 +816,7 @@ for path in ["report.docx", "deck.pptx", "model.xlsx"] {
               rows: [
                 ["SVG", "oxpage-render", "无损网页预览、缩略图、Excel 虚拟滚动视口"],
                 ["PNG", "tiny-skia (36–300 DPI)", "封面缩略图、视觉回归、高分逐页光栅化"],
-                ["PDF 1.7", "pdf-writer", "浏览器或服务端零依赖导出矢量 PDF"],
+                ["PDF 1.7", "pdf-writer + subsetter", "浏览器或服务端零依赖导出矢量 PDF，自动 TrueType 字体子集化（体积缩小 10×–20×）"],
               ],
             },
           },
@@ -862,11 +875,24 @@ container.innerHTML = doc.renderPageSvg(0);
 // 2. 渲染大表格虚拟滚动视口
 const vpSvg = doc.renderSheetViewportSvg(0, { widthPt: 920, heightPt: 520 });
 
-// 3. 导出 150 DPI PNG 或纯 Rust 矢量 PDF 1.7
+// 3. 导出 150 DPI PNG 或自动字体子集化纯 Rust 矢量 PDF 1.7
 const png = doc.renderPagePng(0, 150);
 const pdf = doc.exportPdf();
 
 doc.dispose();`,
+              },
+              {
+                label: "Web Worker 离屏防卡顿",
+                code: `import { createOxPageWorker } from "oxpage";
+
+// 在独立 Web Worker 线程完成解析、PNG 光栅化与 PDF 导出，保持主线程 60fps 流畅
+const worker = await createOxPageWorker({
+  fonts: ["/fonts/NotoSansSC-Regular.ttf"],
+});
+const doc = await worker.openFile(file);
+container.innerHTML = await doc.renderPageSvg(0);
+const pdf = await doc.exportPdf();
+await doc.dispose();`,
               },
             ],
             callout: {

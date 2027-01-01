@@ -31,6 +31,7 @@ use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
 use std::sync::Arc;
+use subsetter::GlyphRemapper;
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
 /// Convert a DOCX [`LayoutPage`] into a unified [`ScenePage`] so DOCX, PPTX, XLSX, and Charts
@@ -358,8 +359,11 @@ struct EmbeddedFontEntry {
     desc_ref: Ref,
     font_file_ref: Ref,
     to_unicode_ref: Ref,
+    cid_to_gid_ref: Ref,
     loaded: Arc<LoadedFont>,
-    /// Used glyphs: GlyphId -> (Unicode char, width in 1000-em units)
+    /// Compact glyph-ID remapper for TrueType font subsetting (`old_gid -> compact new_gid`).
+    remapper: GlyphRemapper,
+    /// Used glyphs keyed by remapped `new_gid`: `new_gid -> (Unicode char, width in 1000-em units)`
     used_glyphs: BTreeMap<u16, (char, f32)>,
 }
 
@@ -536,6 +540,7 @@ impl PdfBuildState {
         let desc_ref = self.alloc.alloc();
         let font_file_ref = self.alloc.alloc();
         let to_unicode_ref = self.alloc.alloc();
+        let cid_to_gid_ref = self.alloc.alloc();
 
         self.fonts.push(EmbeddedFontEntry {
             pdf_name: pdf_name.clone(),
@@ -545,7 +550,9 @@ impl PdfBuildState {
             desc_ref,
             font_file_ref,
             to_unicode_ref,
+            cid_to_gid_ref,
             loaded: Arc::clone(loaded),
+            remapper: GlyphRemapper::new(),
             used_glyphs: BTreeMap::new(),
         });
         self.font_map.insert(key, idx);
@@ -1020,11 +1027,12 @@ fn emit_text_pdf(
                     } else {
                         ((cadv / t.size_pt) * 1000.0) as f32
                     };
+                let new_gid = state.fonts[font_idx].remapper.remap(cgid);
                 state.fonts[font_idx]
                     .used_glyphs
-                    .entry(cgid)
+                    .entry(new_gid)
                     .or_insert((c, w_1000));
-                gid_bytes.extend_from_slice(&cgid.to_be_bytes());
+                gid_bytes.extend_from_slice(&new_gid.to_be_bytes());
                 cursor_x += cadv;
                 i += 1;
             }
@@ -1847,10 +1855,27 @@ pub fn render_scene_pages_pdf(
         supplement: 0,
     };
     for font in &state.fonts {
-        let compressed_ttf = flate_compress(&font.loaded.data)?;
+        let subset_res =
+            subsetter::subset(&font.loaded.data, font.loaded.face_index, &font.remapper);
+        let (ttf_bytes, used_identity_map): (&[u8], bool) = match &subset_res {
+            Ok(subset_ttf) => (subset_ttf.as_slice(), true),
+            Err(_) => (font.loaded.data.as_slice(), false),
+        };
+        let compressed_ttf = flate_compress(ttf_bytes)?;
         pdf.stream(font.font_file_ref, &compressed_ttf)
             .filter(Filter::FlateDecode)
-            .pair(Name(b"Length1"), font.loaded.data.len() as i32);
+            .pair(Name(b"Length1"), ttf_bytes.len() as i32);
+
+        if !used_identity_map {
+            // Fallback CIDToGIDMap stream mapping remapped CIDs -> original TrueType GIDs
+            let mut map_bytes = Vec::with_capacity(usize::from(font.remapper.num_gids()) * 2);
+            for old_gid in font.remapper.remapped_gids() {
+                map_bytes.extend_from_slice(&old_gid.to_be_bytes());
+            }
+            let map_zlib = flate_compress(&map_bytes)?;
+            pdf.stream(font.cid_to_gid_ref, &map_zlib)
+                .filter(Filter::FlateDecode);
+        }
 
         let upm = f32::from(font.loaded.units_per_em).max(1.0);
         let scale_1000 = 1000.0 / upm;
@@ -1917,7 +1942,11 @@ pub fn render_scene_pages_pdf(
         cid.system_info(sys_info);
         cid.font_descriptor(font.desc_ref);
         cid.default_width(1000.0);
-        cid.cid_to_gid_map_predefined(Name(b"Identity"));
+        if used_identity_map {
+            cid.cid_to_gid_map_predefined(Name(b"Identity"));
+        } else {
+            cid.cid_to_gid_map_stream(font.cid_to_gid_ref);
+        }
         if !font.used_glyphs.is_empty() {
             let mut widths_w = cid.widths();
             let mut run_start: Option<u16> = None;
@@ -2040,5 +2069,44 @@ mod tests {
         );
         assert!(raw.contains("/STSong-Light"), "missing CJK fallback");
         assert!(raw.contains("/UniGB-UTF16-H"), "missing CJK encoding");
+    }
+
+    #[test]
+    fn subsetted_pdf_shrinks_embedded_truetype_font_dramatically() {
+        let font_path = std::path::Path::new("../../assets/fonts/DejaVuSans.ttf");
+        let Ok(ttf_bytes) = std::fs::read(font_path) else {
+            return;
+        };
+        let mut fonts = FontManager::new_empty();
+        fonts.load_font_bytes(ttf_bytes.clone());
+
+        let page = ScenePage {
+            page_index: 0,
+            name: "Subset Test".to_string(),
+            width_pt: 400.0,
+            height_pt: 200.0,
+            cmds: vec![SceneCmd::DrawText(SceneText {
+                text: "Hello oxpage v0.2!".to_string(),
+                font: "DejaVu Sans".to_string(),
+                size_pt: 18.0,
+                color: Rgba::BLACK,
+                bold: false,
+                italic: false,
+                x_pt: 24.0,
+                y_baseline_pt: 60.0,
+                width_pt: 200.0,
+                transform: Affine2D::identity(),
+            })],
+        };
+        let media = HashMap::new();
+        let pdf = render_scene_pages_pdf(&[page], &media, &mut fonts).expect("subsetted pdf");
+        assert!(pdf.starts_with(b"%PDF-1.7"));
+        // Full compressed DejaVuSans.ttf is ~380 KB; subsetted PDF for 18 chars should be < 25 KB!
+        assert!(
+            pdf.len() < 25_000,
+            "expected subsetted PDF < 25 KB (original TTF is {} bytes), got {} bytes",
+            ttf_bytes.len(),
+            pdf.len()
+        );
     }
 }
