@@ -5,13 +5,13 @@
 use crate::model::{
     AnimationEffect, ArrowEnd, AutoFitMode, Bevel3DEffect, BodyProps, BulletSpec, ChartNode,
     ColorSource, ColorSpec, ColorTransform, ConnectorNode, CustomFormulaCmd, CustomFormulaPath,
-    CustomPath, CustomPathCmd, EffectList, GeometrySpec, GlowEffect, GroupNode, ParaProps,
-    PictureNode, PlaceholderRef, PptxError, PptxFill, PptxGradStop, PptxLine, PresentationDoc,
-    ReflectionEffect, RunProps, ShadowEffect, ShapeNode, ShapeStyleRef, Slide, SlideAnimationModel,
-    SlideBackground, SlideElement, SlideLayout, SlideMaster, SmartArtNode, SpacingValue,
-    TabStopAlign, TabStopDef, TableCell, TableNode, TablePartStyle, TableRow, TableStyleDef,
-    TextAlign, TextAnchor, TextBody, TextParagraph, TextRun, TextStyleLevels, TextVert, TextWrap,
-    ThemeData, TileFillProps, Transform2D,
+    CustomPath, CustomPathCmd, EffectList, GeometrySpec, GlowEffect, GroupNode, MediaKind,
+    ParaProps, PictureNode, PlaceholderRef, PptxError, PptxFill, PptxGradStop, PptxLine,
+    PresentationDoc, ReflectionEffect, RunProps, ShadowEffect, ShapeNode, ShapeStyleRef, Slide,
+    SlideAnimationModel, SlideBackground, SlideElement, SlideLayout, SlideMaster, SmartArtNode,
+    SpacingValue, TabStopAlign, TabStopDef, TableCell, TableNode, TablePartStyle, TableRow,
+    TableStyleDef, TextAlign, TextAnchor, TextBody, TextParagraph, TextRun, TextStyleLevels,
+    TextVert, TextWrap, ThemeData, TileFillProps, Transform2D,
 };
 use oxpage_model::{
     MathColAlign, OmmlNode, Rgba, SecurityLimits, safe_read_bounded, validate_xml_depth,
@@ -1008,6 +1008,22 @@ struct ParsedBlipEffects {
     alpha_bilevel_thresh: Option<f32>,
 }
 
+impl Default for ParsedBlipEffects {
+    fn default() -> Self {
+        Self {
+            alpha: 1.0,
+            grayscale: false,
+            bilevel_thresh: None,
+            lum_bright: 0.0,
+            lum_contrast: 0.0,
+            clr_change: None,
+            duotone: None,
+            clr_repl: None,
+            alpha_bilevel_thresh: None,
+        }
+    }
+}
+
 fn parse_blip_effects(blip: &XmlNode) -> ParsedBlipEffects {
     let mut alpha: f32 = 1.0;
     if let Some(amf) = blip.child("alphaModFix")
@@ -1077,21 +1093,50 @@ fn parse_tile_props(blip_fill: &XmlNode) -> Option<TileFillProps> {
     })
 }
 
-fn parse_picture_node(node: &XmlNode, rels: &HashMap<String, RelEntry>) -> Option<PictureNode> {
-    let (id, name, placeholder, hidden) = parse_nv_common(node.child("nvPicPr"));
-    let blip_fill = node.child("blipFill")?;
-    let blip = blip_fill.child("blip")?;
-    let rid = blip.attr_rel("embed").or_else(|| blip.attr_rel("link"))?;
-    let media_key = rels
-        .get(rid)
-        .map(|e| e.target.clone())
-        .unwrap_or_else(|| rid.to_string());
+fn detect_pic_media_kind(nv_pic_pr: Option<&XmlNode>) -> Option<MediaKind> {
+    let nv_pr = nv_pic_pr?.child("nvPr")?;
+    if nv_pr.child("videoFile").is_some() || nv_pr.child("quickTimeFile").is_some() {
+        return Some(MediaKind::Video);
+    }
+    if nv_pr.child("audioFile").is_some()
+        || nv_pr.child("wavAudioFile").is_some()
+        || nv_pr.child("audioCd").is_some()
+    {
+        return Some(MediaKind::Audio);
+    }
+    if let Some(ext_lst) = nv_pr.child("extLst") {
+        for ext in ext_lst.children_by("ext") {
+            if ext.child("media").is_some() {
+                return Some(MediaKind::Video);
+            }
+        }
+    }
+    None
+}
 
-    let eff = parse_blip_effects(blip);
-    let tile = parse_tile_props(blip_fill);
+fn parse_picture_node(node: &XmlNode, rels: &HashMap<String, RelEntry>) -> Option<PictureNode> {
+    let nv_pic_pr = node.child("nvPicPr");
+    let (id, name, placeholder, hidden) = parse_nv_common(nv_pic_pr);
+    let media_kind = detect_pic_media_kind(nv_pic_pr);
+    let blip_fill = node.child("blipFill");
+    let blip = blip_fill.and_then(|bf| bf.child("blip"));
+    let rid = blip.and_then(|b| b.attr_rel("embed").or_else(|| b.attr_rel("link")));
+    if rid.is_none() && media_kind.is_none() {
+        return None;
+    }
+    let media_key = rid
+        .map(|r| {
+            rels.get(r)
+                .map(|e| e.target.clone())
+                .unwrap_or_else(|| r.to_string())
+        })
+        .unwrap_or_default();
+
+    let eff = blip.map(parse_blip_effects).unwrap_or_default();
+    let tile = blip_fill.and_then(parse_tile_props);
 
     let mut src_rect = [0.0_f64; 4];
-    if let Some(sr) = blip_fill.child("srcRect") {
+    if let Some(sr) = blip_fill.and_then(|bf| bf.child("srcRect")) {
         src_rect[0] = sr.attr_i64("l").unwrap_or(0) as f64 / 100000.0;
         src_rect[1] = sr.attr_i64("t").unwrap_or(0) as f64 / 100000.0;
         src_rect[2] = sr.attr_i64("r").unwrap_or(0) as f64 / 100000.0;
@@ -1130,6 +1175,7 @@ fn parse_picture_node(node: &XmlNode, rels: &HashMap<String, RelEntry>) -> Optio
         tile,
         line,
         effects,
+        media_kind,
     })
 }
 

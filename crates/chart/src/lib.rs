@@ -9,6 +9,7 @@
     clippy::print_stderr
 )]
 
+mod analytics;
 mod chartex;
 
 use oxpage_font::FontManager;
@@ -112,6 +113,94 @@ pub struct ChartSeries {
     pub show_outlier_points: Option<bool>,
     #[serde(default)]
     pub quartile_inclusive: bool,
+    /// ECMA-376 `<c:trendline>` regression / moving-average curves on this series.
+    #[serde(default)]
+    pub trendlines: Vec<TrendlineSpec>,
+    /// ECMA-376 `<c:errBars>` vertical (`y`) and horizontal (`x`) error bars on this series.
+    #[serde(default)]
+    pub error_bars: Vec<ErrorBarsSpec>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TrendlineKind {
+    #[default]
+    Linear,
+    Exponential,
+    Logarithmic,
+    Polynomial,
+    Power,
+    MovingAvg,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrendlineSpec {
+    pub kind: TrendlineKind,
+    /// Polynomial order (`2..=6`, default `2`).
+    pub order: usize,
+    /// Moving-average period (`>= 2`, default `2`).
+    pub period: usize,
+    pub forward: f64,
+    pub backward: f64,
+    pub disp_eq: bool,
+    pub disp_r_sqr: bool,
+    pub color: Option<Rgba>,
+    pub width_pt: Option<f64>,
+    pub dashed: bool,
+}
+
+impl Default for TrendlineSpec {
+    fn default() -> Self {
+        Self {
+            kind: TrendlineKind::Linear,
+            order: 2,
+            period: 2,
+            forward: 0.0,
+            backward: 0.0,
+            disp_eq: false,
+            disp_r_sqr: false,
+            color: None,
+            width_pt: None,
+            dashed: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ErrorBarDirection {
+    #[default]
+    Y,
+    X,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ErrorBarType {
+    #[default]
+    Both,
+    Plus,
+    Minus,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ErrorBarValType {
+    #[default]
+    FixedVal,
+    Percentage,
+    StdDev,
+    StdErr,
+    Custom,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ErrorBarsSpec {
+    pub dir: ErrorBarDirection,
+    pub bar_type: ErrorBarType,
+    pub val_type: ErrorBarValType,
+    pub val: Option<f64>,
+    pub no_end_cap: bool,
+    pub plus: Vec<f64>,
+    pub minus: Vec<f64>,
+    pub color: Option<Rgba>,
+    pub width_pt: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -370,6 +459,10 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
     let mut in_dpt = false;
     let mut cur_dpt_idx: Option<usize> = None;
     let mut cur_pt_idx: usize = 0;
+    let mut cur_trendline: Option<TrendlineSpec> = None;
+    let mut cur_err_bars: Option<ErrorBarsSpec> = None;
+    let mut in_err_plus = false;
+    let mut in_err_minus = false;
 
     let mut buf = Vec::new();
     loop {
@@ -404,6 +497,30 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                     "dPt" if cur_ser.is_some() => {
                         in_dpt = true;
                         cur_dpt_idx = None;
+                    }
+                    "trendline" if cur_ser.is_some() => {
+                        cur_trendline = Some(TrendlineSpec::default());
+                    }
+                    "errBars" if cur_ser.is_some() => {
+                        cur_err_bars = Some(ErrorBarsSpec::default());
+                        in_err_plus = false;
+                        in_err_minus = false;
+                    }
+                    "plus" if cur_err_bars.is_some() => in_err_plus = true,
+                    "minus" if cur_err_bars.is_some() => in_err_minus = true,
+                    "ln" if cur_trendline.is_some() => {
+                        if let Some(ref mut tl) = cur_trendline
+                            && let Some(w) = attr_val(&e, "w").and_then(|s| s.parse::<f64>().ok())
+                        {
+                            tl.width_pt = Some((w / 12700.0).max(0.4));
+                        }
+                    }
+                    "ln" if cur_err_bars.is_some() => {
+                        if let Some(ref mut eb) = cur_err_bars
+                            && let Some(w) = attr_val(&e, "w").and_then(|s| s.parse::<f64>().ok())
+                        {
+                            eb.width_pt = Some((w / 12700.0).max(0.4));
+                        }
                     }
                     "ln" if parent_tag == "spPr"
                         && stack.len() >= 3
@@ -653,7 +770,15 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                     }
                     "srgbClr" => {
                         if let Some(color) = attr_val(&e, "val").and_then(|h| Rgba::from_hex(&h)) {
-                            if in_dpt {
+                            if let Some(ref mut tl) = cur_trendline {
+                                if tl.color.is_none() {
+                                    tl.color = Some(color);
+                                }
+                            } else if let Some(ref mut eb) = cur_err_bars {
+                                if eb.color.is_none() {
+                                    eb.color = Some(color);
+                                }
+                            } else if in_dpt {
                                 if let (Some(ser), Some(didx)) = (&mut cur_ser, cur_dpt_idx) {
                                     ser.point_colors.entry(didx).or_insert(color);
                                 }
@@ -668,6 +793,107 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                             {
                                 model.chart_border_color = Some(color);
                             }
+                        }
+                    }
+                    "trendlineType" if cur_trendline.is_some() => {
+                        if let (Some(tl), Some(v)) = (&mut cur_trendline, attr_val(&e, "val")) {
+                            tl.kind = match v.as_str() {
+                                "exp" => TrendlineKind::Exponential,
+                                "log" => TrendlineKind::Logarithmic,
+                                "poly" => TrendlineKind::Polynomial,
+                                "power" => TrendlineKind::Power,
+                                "movingAvg" => TrendlineKind::MovingAvg,
+                                _ => TrendlineKind::Linear,
+                            };
+                        }
+                    }
+                    "order" if cur_trendline.is_some() => {
+                        if let (Some(tl), Some(v)) = (
+                            &mut cur_trendline,
+                            attr_val(&e, "val").and_then(|s| s.parse::<usize>().ok()),
+                        ) {
+                            tl.order = v.clamp(2, 6);
+                        }
+                    }
+                    "period" if cur_trendline.is_some() => {
+                        if let (Some(tl), Some(v)) = (
+                            &mut cur_trendline,
+                            attr_val(&e, "val").and_then(|s| s.parse::<usize>().ok()),
+                        ) {
+                            tl.period = v.max(2);
+                        }
+                    }
+                    "forward" if cur_trendline.is_some() => {
+                        if let (Some(tl), Some(v)) = (
+                            &mut cur_trendline,
+                            attr_val(&e, "val").and_then(|s| s.parse::<f64>().ok()),
+                        ) {
+                            tl.forward = v.max(0.0);
+                        }
+                    }
+                    "backward" if cur_trendline.is_some() => {
+                        if let (Some(tl), Some(v)) = (
+                            &mut cur_trendline,
+                            attr_val(&e, "val").and_then(|s| s.parse::<f64>().ok()),
+                        ) {
+                            tl.backward = v.max(0.0);
+                        }
+                    }
+                    "dispEq" if cur_trendline.is_some() => {
+                        if let Some(ref mut tl) = cur_trendline {
+                            tl.disp_eq = bool_attr_default_true(&e);
+                        }
+                    }
+                    "dispRSqr" if cur_trendline.is_some() => {
+                        if let Some(ref mut tl) = cur_trendline {
+                            tl.disp_r_sqr = bool_attr_default_true(&e);
+                        }
+                    }
+                    "prstDash" if cur_trendline.is_some() => {
+                        if let (Some(tl), Some(v)) = (&mut cur_trendline, attr_val(&e, "val")) {
+                            tl.dashed = v != "solid";
+                        }
+                    }
+                    "errDir" if cur_err_bars.is_some() => {
+                        if let (Some(eb), Some(v)) = (&mut cur_err_bars, attr_val(&e, "val")) {
+                            eb.dir = if v == "x" {
+                                ErrorBarDirection::X
+                            } else {
+                                ErrorBarDirection::Y
+                            };
+                        }
+                    }
+                    "errBarType" if cur_err_bars.is_some() => {
+                        if let (Some(eb), Some(v)) = (&mut cur_err_bars, attr_val(&e, "val")) {
+                            eb.bar_type = match v.as_str() {
+                                "plus" => ErrorBarType::Plus,
+                                "minus" => ErrorBarType::Minus,
+                                _ => ErrorBarType::Both,
+                            };
+                        }
+                    }
+                    "errValType" if cur_err_bars.is_some() => {
+                        if let (Some(eb), Some(v)) = (&mut cur_err_bars, attr_val(&e, "val")) {
+                            eb.val_type = match v.as_str() {
+                                "percentage" => ErrorBarValType::Percentage,
+                                "stdDev" => ErrorBarValType::StdDev,
+                                "stdErr" => ErrorBarValType::StdErr,
+                                "cust" => ErrorBarValType::Custom,
+                                _ => ErrorBarValType::FixedVal,
+                            };
+                        }
+                    }
+                    "val" if cur_err_bars.is_some() => {
+                        if let (Some(eb), Some(v)) = (
+                            &mut cur_err_bars,
+                            attr_val(&e, "val").and_then(|s| s.parse::<f64>().ok()),
+                        ) {
+                            eb.val = Some(v);
+                        }
+                    }
+                    "noEndCap" if cur_err_bars.is_some() => {
+                        if let Some(ref mut eb) = cur_err_bars {
+                            eb.no_end_cap = bool_attr_default_true(&e);
                         }
                     }
                     "axId" => {
@@ -822,6 +1048,20 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                         in_dpt = false;
                         cur_dpt_idx = None;
                     }
+                    "trendline" => {
+                        if let (Some(ser), Some(tl)) = (&mut cur_ser, cur_trendline.take()) {
+                            ser.trendlines.push(tl);
+                        }
+                    }
+                    "plus" => in_err_plus = false,
+                    "minus" => in_err_minus = false,
+                    "errBars" => {
+                        if let (Some(ser), Some(eb)) = (&mut cur_ser, cur_err_bars.take()) {
+                            ser.error_bars.push(eb);
+                        }
+                        in_err_plus = false;
+                        in_err_minus = false;
+                    }
                     "marker" => in_marker = false,
                     "txPr" if in_top_txpr => in_top_txpr = false,
                     "tx" => in_ser_tx = false,
@@ -832,6 +1072,20 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                         in_v = false;
                         let txt = v_buf.trim().to_string();
                         if !txt.is_empty()
+                            && let Some(ref mut eb) = cur_err_bars
+                            && (in_err_plus || in_err_minus)
+                            && let Ok(fv) = txt.parse::<f64>()
+                        {
+                            let dst = if in_err_plus {
+                                &mut eb.plus
+                            } else {
+                                &mut eb.minus
+                            };
+                            if dst.len() <= cur_pt_idx {
+                                dst.resize(cur_pt_idx + 1, 0.0);
+                            }
+                            dst[cur_pt_idx] = fv;
+                        } else if !txt.is_empty()
                             && let Some(ref mut ser) = cur_ser
                         {
                             if in_ser_tx {
@@ -2774,6 +3028,49 @@ pub fn render_chart_to_scene_with_options(
                         }
                     }
                 }
+                if !ser.error_bars.is_empty() && n > 0 {
+                    let anchor_xs: Vec<f64> = pts.iter().map(|p| p.0).collect();
+                    let anchor_ys: Vec<f64> = pts.iter().map(|p| p.1).collect();
+                    analytics::emit_vertical_error_bars(
+                        &mut cmds,
+                        ser,
+                        &anchor_xs,
+                        &ser.values[..n],
+                        &prim_scale,
+                        py,
+                        ph,
+                        col,
+                    );
+                    analytics::emit_horizontal_error_bars(
+                        &mut cmds,
+                        ser,
+                        &anchor_ys,
+                        &ser.x_values[..n],
+                        &scatter_x_scale,
+                        px,
+                        pw,
+                        col,
+                        ErrorBarDirection::X,
+                    );
+                }
+                if !ser.trendlines.is_empty() && n >= 2 {
+                    analytics::emit_series_trendlines(
+                        &mut cmds,
+                        &mut label_placer,
+                        ser,
+                        &ser.x_values[..n],
+                        &ser.values[..n],
+                        |xv| px + scatter_x_scale.norm(xv) * pw,
+                        &prim_scale,
+                        px,
+                        py,
+                        pw,
+                        ph,
+                        col,
+                        dlbl_fs,
+                        fonts,
+                    );
+                }
             }
         }
         ChartKind::Bar | ChartKind::BarStacked | ChartKind::BarPercentStacked => {
@@ -3220,6 +3517,65 @@ pub fn render_chart_to_scene_with_options(
                         }
                     }
                 }
+                // Column series error bars & trendlines
+                for (ci, &si) in col_indices.iter().enumerate() {
+                    let ser = &model.series[si];
+                    if ser.error_bars.is_empty() && ser.trendlines.is_empty() {
+                        continue;
+                    }
+                    let sc = if ser.secondary_axis {
+                        &sec_scale
+                    } else {
+                        &prim_scale
+                    };
+                    let col = series_color(ser, si, theme_acc);
+                    let anchor_xs: Vec<f64> = (0..ser.values.len())
+                        .map(|c| {
+                            if col_stacked {
+                                px + (c as f64 + 0.5) * cat_w
+                            } else {
+                                let gl = px + (c as f64) * cat_w + (cat_w - group_w) * 0.5;
+                                gl + (ci as f64 + 0.5) * bar_w
+                            }
+                        })
+                        .collect();
+                    if !ser.error_bars.is_empty() {
+                        analytics::emit_vertical_error_bars(
+                            &mut cmds,
+                            ser,
+                            &anchor_xs,
+                            &ser.values,
+                            sc,
+                            py,
+                            ph,
+                            col,
+                        );
+                    }
+                    if !ser.trendlines.is_empty() && ser.values.len() >= 2 {
+                        let cat_xs: Vec<f64> = (1..=ser.values.len()).map(|i| i as f64).collect();
+                        let col_off = if col_stacked {
+                            0.0
+                        } else {
+                            ((ci as f64 + 0.5) * bar_w) - group_w * 0.5
+                        };
+                        analytics::emit_series_trendlines(
+                            &mut cmds,
+                            &mut label_placer,
+                            ser,
+                            &cat_xs,
+                            &ser.values,
+                            |xv| px + (xv - 0.5) * cat_w + col_off,
+                            sc,
+                            px,
+                            py,
+                            pw,
+                            ph,
+                            col,
+                            dlbl_fs,
+                            fonts,
+                        );
+                    }
+                }
             }
 
             // Area series (standard, stacked, or 100% percentStacked)
@@ -3430,6 +3786,31 @@ pub fn render_chart_to_scene_with_options(
                                 fonts,
                             );
                         }
+                    }
+                    if !ser.error_bars.is_empty() {
+                        let anchor_xs: Vec<f64> = pts.iter().map(|p| p.0).collect();
+                        analytics::emit_vertical_error_bars(
+                            &mut cmds, ser, &anchor_xs, &vals, sc, py, ph, col,
+                        );
+                    }
+                    if !ser.trendlines.is_empty() && vals.len() >= 2 {
+                        let cat_xs: Vec<f64> = (1..=vals.len()).map(|i| i as f64).collect();
+                        analytics::emit_series_trendlines(
+                            &mut cmds,
+                            &mut label_placer,
+                            ser,
+                            &cat_xs,
+                            &vals,
+                            |xv| px + (xv - 0.5) * cat_w,
+                            sc,
+                            px,
+                            py,
+                            pw,
+                            ph,
+                            col,
+                            dlbl_fs,
+                            fonts,
+                        );
                     }
                 }
             }
@@ -4038,5 +4419,91 @@ mod tests {
         // Pie slices must use exact dPt colors
         assert!(cmds.iter().any(|c| matches!(c, SceneCmd::FillPath { fill: FillStyle::Solid(col), tag: Some(t), .. } if t == "chart_slice" && *col == Rgba::rgb(0x33, 0x33, 0x99))));
         assert!(cmds.iter().any(|c| matches!(c, SceneCmd::FillPath { fill: FillStyle::Solid(col), tag: Some(t), .. } if t == "chart_slice" && *col == Rgba::rgb(0xCC, 0x99, 0x33))));
+    }
+
+    #[test]
+    fn test_trendlines_and_error_bars_parse_and_render() {
+        let xml = br#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <c:chart>
+            <c:plotArea>
+              <c:scatterChart>
+                <c:ser>
+                  <c:tx><c:v>Lab</c:v></c:tx>
+                  <c:xVal><c:numLit>
+                    <c:pt idx="0"><c:v>1</c:v></c:pt>
+                    <c:pt idx="1"><c:v>2</c:v></c:pt>
+                    <c:pt idx="2"><c:v>3</c:v></c:pt>
+                    <c:pt idx="3"><c:v>4</c:v></c:pt>
+                  </c:numLit></c:xVal>
+                  <c:yVal><c:numLit>
+                    <c:pt idx="0"><c:v>3</c:v></c:pt>
+                    <c:pt idx="1"><c:v>5</c:v></c:pt>
+                    <c:pt idx="2"><c:v>7</c:v></c:pt>
+                    <c:pt idx="3"><c:v>9</c:v></c:pt>
+                  </c:numLit></c:yVal>
+                  <c:trendline>
+                    <c:trendlineType val="linear"/>
+                    <c:dispEq val="1"/>
+                    <c:dispRSqr val="1"/>
+                    <c:spPr><a:ln w="19050"><a:solidFill><a:srgbClr val="DC2626"/></a:solidFill></a:ln></c:spPr>
+                  </c:trendline>
+                  <c:trendline>
+                    <c:trendlineType val="poly"/>
+                    <c:order val="2"/>
+                  </c:trendline>
+                  <c:errBars>
+                    <c:errDir val="y"/>
+                    <c:errBarType val="both"/>
+                    <c:errValType val="cust"/>
+                    <c:plus><c:numLit><c:pt idx="0"><c:v>0.5</c:v></c:pt><c:pt idx="1"><c:v>0.8</c:v></c:pt><c:pt idx="2"><c:v>0.6</c:v></c:pt><c:pt idx="3"><c:v>0.7</c:v></c:pt></c:numLit></c:plus>
+                    <c:minus><c:numLit><c:pt idx="0"><c:v>0.4</c:v></c:pt><c:pt idx="1"><c:v>0.5</c:v></c:pt><c:pt idx="2"><c:v>0.5</c:v></c:pt><c:pt idx="3"><c:v>0.6</c:v></c:pt></c:numLit></c:minus>
+                  </c:errBars>
+                  <c:errBars>
+                    <c:errDir val="x"/>
+                    <c:errBarType val="both"/>
+                    <c:errValType val="fixedVal"/>
+                    <c:val val="0.25"/>
+                  </c:errBars>
+                </c:ser>
+              </c:scatterChart>
+              <c:valAx><c:axId val="1"/><c:axPos val="b"/></c:valAx>
+              <c:valAx><c:axId val="2"/><c:axPos val="l"/></c:valAx>
+            </c:plotArea>
+          </c:chart>
+        </c:chartSpace>"#;
+
+        let model = parse_chart_xml(xml).expect("parse trendline & errBars");
+        assert_eq!(model.series[0].trendlines.len(), 2);
+        assert_eq!(model.series[0].trendlines[0].kind, TrendlineKind::Linear);
+        assert!(model.series[0].trendlines[0].disp_eq && model.series[0].trendlines[0].disp_r_sqr);
+        assert_eq!(
+            model.series[0].trendlines[1].kind,
+            TrendlineKind::Polynomial
+        );
+        assert_eq!(model.series[0].error_bars.len(), 2);
+        assert_eq!(model.series[0].error_bars[0].plus, vec![0.5, 0.8, 0.6, 0.7]);
+
+        let mut fonts = FontManager::new();
+        let cmds = render_chart_to_scene(&model, [0.0, 0.0, 400.0, 260.0], &mut fonts);
+        let trend_strokes = cmds
+            .iter()
+            .filter(|c| matches!(c, SceneCmd::StrokePath { tag: Some(t), .. } if t == "chart_trendline"))
+            .count();
+        let err_strokes = cmds
+            .iter()
+            .filter(|c| matches!(c, SceneCmd::StrokePath { tag: Some(t), .. } if t == "chart_error_bar"))
+            .count();
+        let has_eq_label = cmds.iter().any(|c| {
+            matches!(c, SceneCmd::DrawText(t) if t.text.contains("y = 2.00x + 1.00") && t.text.contains("R² = 1.0000"))
+        });
+        assert_eq!(trend_strokes, 2, "linear + poly trendlines must render");
+        assert_eq!(
+            err_strokes, 8,
+            "4 Y error bars + 4 X error bars must render"
+        );
+        assert!(
+            has_eq_label,
+            "exact linear equation & R²=1.0000 label must render"
+        );
     }
 }

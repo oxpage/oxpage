@@ -66,6 +66,12 @@ Every image below is rendered directly from the original showcase documents in [
       <sub><strong>DOCX Technical Whitepaper</strong> — <code>oxpage-whitepaper-en.docx</code> (Typography, Image &amp; Styled Table)</sub>
     </td>
   </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <img src="./assets/preview-modern-showcase.png" alt="oxpage ChartEx Waterfall, Treemap, and Gradient WordArt render" width="85%" /><br/>
+      <sub><strong>ChartEx &amp; Gradient WordArt</strong> — <code>oxpage-modern-showcase.pptx</code> (Office 2016+ Waterfall, 2-Level Treemap, Gradient Stroked WordArt &amp; Uncached SmartArt)</sub>
+    </td>
+  </tr>
 </table>
 
 ---
@@ -164,10 +170,10 @@ Measured on Linux x86_64 with `bash scripts/bench.sh` (`target/release/oxpage`, 
 
 | Format | Extensions | Status | Engine Capabilities |
 | --- | --- | :---: | --- |
-| **WordprocessingML** | `.docx` | ✅ Production | Styles inheritance, East Asian kinsoku & auto-spacing, `rustybuzz` OpenType shaping, BiDi, headers/footers, footnotes/endnotes, cross-page tables, DrawingML + VML, OMML math, dynamic fields (`PAGE`/`NUMPAGES`/`TOC`/`DATE`) |
-| **PresentationML** | `.pptx` | ✅ Production | Master/Layout/Slide inheritance, all 187 ECMA-376 `a:prstGeom` shapes, linear-RGB color transforms, gradients/patterns, `tableStyles.xml`, `a:normAutofit`, shadow/glow/reflection effects, EMF/WMF/SVG vectors |
-| **SpreadsheetML** | `.xlsx`, `.xlsm` | ✅ Production | 1M-row columnar SoA grid, 120+ formula functions & dynamic array spill, accounting/date/CJK numFmts, conditional formatting (data bars/color scales/icons), PivotTable cache views, print pagination & virtual viewport |
-| **Native Charts** | `c:chartSpace` | ✅ Shared | Column, bar, line, area, pie/doughnut, scatter, radar, combo dual-axis, data labels & legends shared across DOCX/PPTX/XLSX |
+| **WordprocessingML** | `.docx` | ✅ Production | Styles inheritance, East Asian kinsoku, vertical text (`tbRl`/`btLr`/`eaVert`), header VML/image watermarks & logos, `rustybuzz` OpenType shaping, BiDi, headers/footers, footnotes/endnotes, cross-page tables, 187 preset shapes & `wpg:wgp` groups, embedded Charts/ChartEx & SmartArt, OMML math, dynamic fields (`PAGE`/`NUMPAGES`/`TOC`/`STYLEREF`/`DATE`) |
+| **PresentationML** | `.pptx` | ✅ Production | Master/Layout/Slide inheritance, all 187 ECMA-376 `a:prstGeom` shapes, gradient WordArt + text outline + per-run effects, uncached SmartArt 6-family auto-layout, embedded video/audio poster badges, linear-RGB color transforms, `tableStyles.xml`, `a:normAutofit`, shadow/glow/reflection effects, EMF/WMF/SVG vectors |
+| **SpreadsheetML** | `.xlsx`, `.xlsm` | ✅ Production | 1M-row columnar SoA grid, 140+ formulas (Excel 365 `VSTACK`/`HSTACK`/`TAKE`/`DROP`/`TOCOL`/`XLOOKUP`/`FILTER`/`LET`/`XNPV`/`XIRR` + dynamic array spill), ChartEx `<cx:f>` live hydration, multi-level PivotTable styles, full print header/footer codes, conditional formatting, 187 shapes & virtual viewport |
+| **Native Charts** | `c:chartSpace` & `cx:chartSpace` | ✅ Shared | Column, bar, line, area, pie/doughnut, scatter, radar, combo dual-axis, Office 2016+ ChartEx (Waterfall, Funnel, Treemap, Sunburst, Box & Whisker, Histogram/Pareto), trendlines (linear/exp/log/poly/power/movingAvg + `R²`/Eq), and X/Y error bars shared across DOCX/PPTX/XLSX |
 | **Delimited Data** | `.csv`, `.tsv` | ✅ Production | Automatic UTF-8 / GBK encoding detection via `chardetng` + streaming columnar loader |
 | **Encrypted OOXML** | `.docx`, `.pptx`, `.xlsx` | ✅ Production | Pure-Rust MS-OFFCRYPTO Standard & Agile AES/SHA decryption (`from_bytes_with_password`) |
 | **WPS Containers** | `.wps`, `.et`, `.dps` | 🚧 Preview | Automatic magic-byte container routing (OOXML ZIP or OLE2/CFBF fallback) |

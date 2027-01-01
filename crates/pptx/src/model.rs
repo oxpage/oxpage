@@ -782,6 +782,12 @@ pub struct ConnectorNode {
     pub style: Option<ShapeStyleRef>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MediaKind {
+    Video,
+    Audio,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PictureNode {
     pub id: String,
@@ -822,6 +828,9 @@ pub struct PictureNode {
     pub tile: Option<TileFillProps>,
     pub line: Option<PptxLine>,
     pub effects: EffectList,
+    /// Optional embedded media indicator (`<a:videoFile>`, `<a:audioFile>`, `<p14:media>`).
+    #[serde(default)]
+    pub media_kind: Option<MediaKind>,
 }
 
 impl Default for PictureNode {
@@ -847,6 +856,7 @@ impl Default for PictureNode {
             tile: None,
             line: None,
             effects: EffectList::default(),
+            media_kind: None,
         }
     }
 }

@@ -642,7 +642,8 @@ pub fn canonical_aliases(name: &str) -> Vec<&'static str> {
             "IPAPMincho",
             "IPAMincho",
         ],
-        "黑体" | "simhei" => vec![
+        "黑体" | "simhei" | "方正黑体简体" | "方正黑体_gbk" | "fzhtjw--gb1-0" | "华文黑体"
+        | "stxihei" | "stheiti" | "思源黑体" => vec![
             "SimHei",
             "Noto Sans CJK SC",
             "Source Han Sans SC",
@@ -666,7 +667,8 @@ pub fn canonical_aliases(name: &str) -> Vec<&'static str> {
             "IPAPGothic",
             "SimSun",
         ],
-        "楷体" | "kaiti" | "楷体_gb2312" => vec![
+        "楷体" | "kaiti" | "楷体_gb2312" | "kaiti_gb2312" | "方正楷体简体" | "方正楷体_gbk"
+        | "fzktjw--gb1-0" | "华文楷体" | "stkaiti" => vec![
             "KaiTi",
             "STKaiti",
             "AR PL UKai CN",
@@ -675,7 +677,8 @@ pub fn canonical_aliases(name: &str) -> Vec<&'static str> {
             "IPAPMincho",
             "IPAMincho",
         ],
-        "仿宋" | "fangsong" | "仿宋_gb2312" => {
+        "仿宋" | "fangsong" | "仿宋_gb2312" | "fangsong_gb2312" | "方正仿宋简体"
+        | "方正仿宋_gbk" | "fzfsjw--gb1-0" | "华文仿宋" | "stfangsong" => {
             vec![
                 "FangSong",
                 "STFangsong",
@@ -685,6 +688,23 @@ pub fn canonical_aliases(name: &str) -> Vec<&'static str> {
                 "IPAMincho",
             ]
         }
+        "方正小标宋简体"
+        | "方正小标宋_gbk"
+        | "fzxbsjw--gb1-0"
+        | "fzxbsk--gbk1-0"
+        | "华文中宋"
+        | "stzhongsong"
+        | "华文宋体"
+        | "stsong"
+        | "思源宋体" => vec![
+            "FZXiaoBiaoSong-B05S",
+            "STZhongsong",
+            "Noto Serif CJK SC",
+            "Source Han Serif SC",
+            "SimSun",
+            "AR PL UMing CN",
+            "IPAPMincho",
+        ],
         "ms gothic" | "ｍｓ ゴシック" => vec![
             "MS Gothic",
             "Noto Sans CJK JP",
@@ -783,12 +803,27 @@ fn metric_equivalence_group(normalized: &str) -> Option<&'static str> {
         "times new roman" | "liberation serif" => Some("times"),
         "arial" | "liberation sans" => Some("arial"),
         "courier new" | "liberation mono" => Some("courier"),
-        "simsun" | "nsimsun" | "宋体" | "新宋体" => Some("simsun"),
-        "simhei" | "黑体" => Some("simhei"),
+        "simsun"
+        | "nsimsun"
+        | "宋体"
+        | "新宋体"
+        | "方正小标宋简体"
+        | "方正小标宋_gbk"
+        | "fzxbsjw--gb1-0"
+        | "fzxbsk--gbk1-0"
+        | "华文中宋"
+        | "stzhongsong"
+        | "华文宋体"
+        | "stsong"
+        | "思源宋体" => Some("simsun"),
+        "simhei" | "黑体" | "方正黑体简体" | "方正黑体_gbk" | "fzhtjw--gb1-0" | "华文黑体"
+        | "stxihei" | "stheiti" | "思源黑体" => Some("simhei"),
         "microsoft yahei" | "微软雅黑" => Some("yahei"),
         "dengxian" | "等线" => Some("dengxian"),
-        "kaiti" | "stkaiti" | "楷体" | "楷体_gb2312" => Some("kaiti"),
-        "fangsong" | "stfangsong" | "仿宋" | "仿宋_gb2312" => Some("fangsong"),
+        "kaiti" | "stkaiti" | "楷体" | "楷体_gb2312" | "kaiti_gb2312" | "方正楷体简体"
+        | "方正楷体_gbk" | "fzktjw--gb1-0" | "华文楷体" => Some("kaiti"),
+        "fangsong" | "stfangsong" | "仿宋" | "仿宋_gb2312" | "fangsong_gb2312" | "方正仿宋简体"
+        | "方正仿宋_gbk" | "fzfsjw--gb1-0" | "华文仿宋" => Some("fangsong"),
         "ms gothic" | "ms pgothic" | "ｍｓ ゴシック" | "ｍｓ ｐゴシック" => {
             Some("msgothic")
         }

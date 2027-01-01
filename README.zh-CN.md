@@ -64,6 +64,12 @@
       <sub><strong>DOCX 技术白皮书</strong> — <code>oxpage-whitepaper-zh.docx</code>（中英混排、插图与样式表）</sub>
     </td>
   </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <img src="./assets/preview-modern-showcase.png" alt="oxpage ChartEx 瀑布图、多级树状图与渐变艺术字渲染" width="85%" /><br/>
+      <sub><strong>ChartEx 与渐变艺术字</strong> — <code>oxpage-modern-showcase.pptx</code>（Office 2016+ 瀑布图、多级树状图、渐变描边艺术字与无缓存 SmartArt）</sub>
+    </td>
+  </tr>
 </table>
 
 ---
@@ -162,10 +168,10 @@ pnpm --dir examples/browser-viewer dev
 
 | 格式类别 | 扩展名 | 支持状态 | 核心能力 |
 | --- | --- | :---: | --- |
-| **Word 文档** | `.docx` | ✅ 生产可用 | 完整样式继承、中日韩禁则与自动间距、`rustybuzz` OpenType 塑形、BiDi、页眉页脚、脚注尾注、跨页嵌套表格、DrawingML + VML、OMML 数学公式、动态域求值 |
-| **PPT 演示文稿** | `.pptx` | ✅ 生产可用 | 母版/版式/幻灯片继承、全量 187 种 ECMA-376 预设图形、Linear-RGB 色彩管线、渐变与图案填充、`tableStyles.xml`、`a:normAutofit`、阴影/发光/倒影滤镜、EMF/WMF/SVG 矢量图 |
-| **Excel 电子表格** | `.xlsx`, `.xlsm` | ✅ 生产可用 | 百万行级列式 SoA 网格、120+ 内置公式函数与动态数组溢出、会计/本地化日期/中文大写格式、条件格式（数据条/色阶/图标集）、透视表缓存、打印分页与虚拟视口 |
-| **原生图表** | `c:chartSpace` | ✅ 三端共享 | 柱状、条形、折线、面积、饼图/圆环、散点、雷达、双轴组合图、数据标签与图例 |
+| **Word 文档** | `.docx` | ✅ 生产可用 | 完整样式继承、中日韩禁则与方正/公文字体映射、竖排单元格/文本框（`tbRl`/`btLr`/`eaVert`）、页眉斜排文字与图片水印、187 预设图形与 `wpg:wgp` 编组、内嵌原生图表/ChartEx 与 SmartArt、OMML 数学公式与动态域求值 |
+| **PPT 演示文稿** | `.pptx` | ✅ 生产可用 | 母版/版式/幻灯片继承、全量 187 种预设图形、渐变描边艺术字与单段文字特效、无缓存 SmartArt 6 大类自动布局、音视频封面帧与播放标识、Linear-RGB 色彩管线、`tableStyles.xml`、`a:normAutofit`、EMF/WMF/SVG 矢量图 |
+| **Excel 电子表格** | `.xlsx`, `.xlsm` | ✅ 生产可用 | 百万行级列式 SoA 网格、140+ 内置公式（含 Excel 365 `VSTACK`/`HSTACK`/`TAKE`/`DROP`/`TOCOL`/`XLOOKUP`/`FILTER`/`LET`/`XNPV`/`XIRR` 与动态数组溢出）、ChartEx `<cx:f>` 无缓存实时水合、多级 PivotTable 样式、全量打印页眉页脚格式码与虚拟视口 |
+| **原生图表** | `c:chartSpace` & `cx:chartSpace` | ✅ 三端共享 | 柱状、条形、折线、面积、饼图/圆环、散点、雷达、双轴组合图、Office 2016+ ChartEx（瀑布/漏斗/树状/旭日/箱线/帕累托）、趋势线（线性/指数/对数/多项式/幂/移动平均 + 公式与 `R²`）与 X/Y 误差线 |
 | **纯文本数据表** | `.csv`, `.tsv` | ✅ 生产可用 | `chardetng` 自动识别 UTF-8 / GBK 编码并流式装载进表格引擎 |
 | **加密 OOXML** | `.docx`, `.pptx`, `.xlsx` | ✅ 生产可用 | 纯 Rust MS-OFFCRYPTO Standard / Agile AES 加密文档解密（`from_bytes_with_password`） |
 | **WPS 容器格式** | `.wps`, `.et`, `.dps` | 🚧 预览阶段 | 自动按魔数识别 OOXML ZIP 封装或 OLE2/CFBF 容器并路由至对应排版内核 |

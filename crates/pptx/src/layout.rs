@@ -6,11 +6,11 @@ use crate::geometry::{
 };
 use crate::model::{
     ChartNode, ColorSpec, ConnectorNode, EffectList, GeometrySpec, GroupNode, LaidOutChartSummary,
-    LaidOutImageSummary, LaidOutShapeSummary, LaidOutTableSummary, LaidOutTextLine, ParaProps,
-    PictureNode, PptxFill, PptxLayoutOptions, PptxLayoutResult, PptxLine, PresentationDoc,
-    RunProps, ShapeNode, Slide, SlideBackground, SlideElement, SlideLayout, SlideLayoutSummary,
-    SlideMaster, SmartArtNode, TableNode, TablePartStyle, TableStyleDef, TextAnchor,
-    TextStyleLevels, TextWrap, ThemeData, TileFillProps, Transform2D,
+    LaidOutImageSummary, LaidOutShapeSummary, LaidOutTableSummary, LaidOutTextLine, MediaKind,
+    ParaProps, PictureNode, PptxFill, PptxLayoutOptions, PptxLayoutResult, PptxLine,
+    PresentationDoc, RunProps, ShapeNode, Slide, SlideBackground, SlideElement, SlideLayout,
+    SlideLayoutSummary, SlideMaster, SmartArtNode, TableNode, TablePartStyle, TableStyleDef,
+    TextAnchor, TextStyleLevels, TextWrap, ThemeData, TileFillProps, Transform2D,
 };
 use crate::text::{layout_text_body, layout_text_body_with_slide_num};
 use crate::theme::{
@@ -970,15 +970,74 @@ fn compile_picture(pic: &PictureNode, parent_tf: Affine2D, ctx: &mut SlideCompil
         ctx.derived_media,
     );
 
-    ctx.cmds.push(SceneCmd::DrawImage {
-        bbox_pt: img_bbox,
-        transform: img_tf,
-        crop: effective_crop,
-        alpha: pic.alpha,
-        grayscale: pic.grayscale,
-        clip_ops: clip_ops.clone(),
-        media_key: effective_media_key,
-    });
+    let has_poster = !pic.media_key.is_empty() && ctx.doc.media.contains_key(&pic.media_key);
+    if has_poster || pic.media_kind.is_none() {
+        ctx.cmds.push(SceneCmd::DrawImage {
+            bbox_pt: img_bbox,
+            transform: img_tf,
+            crop: effective_crop,
+            alpha: pic.alpha,
+            grayscale: pic.grayscale,
+            clip_ops: clip_ops.clone(),
+            media_key: effective_media_key,
+        });
+    }
+
+    if let Some(mk) = pic.media_kind {
+        let bg_ops = clip_ops
+            .clone()
+            .unwrap_or_else(|| transform_ops(&rect_path_ops(0.0, 0.0, w_pt, h_pt), total_tf));
+        if !has_poster {
+            let bg_col = match mk {
+                MediaKind::Video => Rgba::rgb(0x1E, 0x29, 0x3B),
+                MediaKind::Audio => Rgba::rgb(0xF1, 0xF5, 0xF9),
+            };
+            ctx.cmds.push(SceneCmd::FillPath {
+                ops: bg_ops.clone(),
+                fill: FillStyle::Solid(bg_col),
+                bbox_pt: bbox,
+                tag: Some("media_placeholder_bg".to_string()),
+            });
+            ctx.cmds.push(SceneCmd::StrokePath {
+                ops: bg_ops,
+                stroke: StrokeStyle {
+                    color: Rgba::rgb(0x94, 0xA3, 0xB8),
+                    width_pt: 0.75,
+                    dash: Vec::new(),
+                    round_cap: false,
+                },
+                tag: Some("media_placeholder_border".to_string()),
+            });
+        }
+        // Subtle centered play badge for videos (and speaker badge for poster-less audio)
+        if mk == MediaKind::Video || !has_poster {
+            let cx = (bbox[0] + bbox[2]) * 0.5;
+            let cy = (bbox[1] + bbox[3]) * 0.5;
+            let r = (w_pt.min(h_pt) * 0.18).clamp(10.0, 28.0);
+            let badge_ops = crate::preset_shapes::ellipse_ops(cx, cy, r, r, true);
+            ctx.cmds.push(SceneCmd::FillPath {
+                ops: badge_ops,
+                fill: FillStyle::Solid(Rgba::new(0x0F, 0x17, 0x2A, 178)),
+                bbox_pt: [cx - r, cy - r, cx + r, cy + r],
+                tag: Some("media_play_badge".to_string()),
+            });
+            let tri = vec![
+                PathOp::MoveTo(cx - r * 0.30, cy - r * 0.42),
+                PathOp::LineTo(cx + r * 0.48, cy),
+                PathOp::LineTo(cx - r * 0.30, cy + r * 0.42),
+                PathOp::Close,
+            ];
+            ctx.cmds.push(SceneCmd::FillPath {
+                ops: tri,
+                fill: FillStyle::Solid(Rgba::WHITE),
+                bbox_pt: [cx - r * 0.35, cy - r * 0.45, cx + r * 0.5, cy + r * 0.45],
+                tag: Some(match mk {
+                    MediaKind::Video => "media_play_icon".to_string(),
+                    MediaKind::Audio => "media_audio_icon".to_string(),
+                }),
+            });
+        }
+    }
 
     // Optional border stroke on picture
     if let Some(ref ln) = pic.line

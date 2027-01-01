@@ -5,6 +5,58 @@ All notable changes to `oxpage` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.14] - 2027-01-01
+
+### Added
+- **Shared Chart Trendlines & Error Bars (`oxpage-chart`)**: Full ECMA-376 `<c:trendline>` (linear, exponential, logarithmic, polynomial order 2..6, power, moving average, forward/backward forecast, equation label `<c:dispEq/>`, and `R²` `<c:dispRSqr/>`) and `<c:errBars>` (fixed, percentage, stdDev, stdErr, custom `+`/`-`, `x` & `y` directions, optional end caps) across Scatter, Column, Bar, and Line charts.
+- **PPTX Embedded Video/Audio Poster Badges & Placeholders (`oxpage-pptx`)**: Detects `<a:videoFile>`, `<a:audioFile>`, `<a:wavAudioFile>`, and `<p14:media>` on `<p:pic>`, overlays centered vector play badges on video poster frames, and renders clean media placeholders when poster frames are omitted.
+- **Chinese Official / Founder (`方正`) Font Aliases & Metrics (`oxpage-font`)**: Added metric equivalence and fallback chains for `方正小标宋简体` / `方正仿宋_GBK` / `方正楷体_GBK` / `方正黑体_GBK` / `华文中宋` / `华文仿宋` / `华文楷体` / `思源宋体` / `思源黑体`.
+
+## [0.1.13] - 2027-01-01
+
+### Added
+- **DOCX Vertical Text & Header Watermarks (`oxpage-docx`, `oxpage-table`, `oxpage-pagination`)**: East Asian vertical table cells (`<w:textDirection w:val="tbRl|btLr"/>`), vertical DrawingML/VML textboxes (`<a:bodyPr vert="eaVert|vert270"/>`), diagonal translucent VML `<v:textpath>` header watermarks rendered behind body text, and namespaced `word/_rels/header*.xml.rels` / `footer*.xml.rels` media loading for header logos & image watermarks.
+- **PPTX Gradient WordArt, Text Outlines & Per-Run Effects (`oxpage-pptx`)**: Renders `<a:rPr><a:gradFill>`, `<a:rPr><a:ln>` vector glyph outlines, and per-run `<a:effectLst>` shadows/glows/reflections.
+- **True SVG Gradients (`oxpage-render`)**: Upgraded SVG export from flat single-stop fallback to real `<defs><linearGradient>` and `<radialGradient>` definitions.
+- **XLSX Multi-Level PivotTable Styles & Full Print Header/Footer Codes (`oxpage-xlsx`)**: Parses `<rowItems>`/`<colItems>` subtotals & grand totals with `PivotStyleLight/Medium/Dark` palettes, plus `&P+N`, `&N`, `&A`, `&D`, `&T`, `&"Font,Bold Italic"`, `&12`, `&B/&I`, `&KRRGGBB`, and multi-line headers/footers.
+- **Multi-Format Golden Suite & Modern Capability Showcase**: Added end-to-end DOCX/PPTX/XLSX SVG+PNG+PDF golden tests and `examples/samples/oxpage-modern-showcase.pptx`.
+
+## [0.1.12] - 2027-01-01
+
+### Added
+- **18 Modern Excel 365 & Financial Functions (`oxpage-xlsx`)**: `VSTACK`, `HSTACK`, `TOCOL`, `TOROW`, `TAKE`, `DROP`, `CHOOSEROWS`, `CHOOSECOLS`, `WRAPROWS`, `WRAPCOLS`, `EXPAND`, `TRIMRANGE`, `FREQUENCY`, `PERCENTOF`, `VALUETOTEXT`, `ARRAYTOTEXT`, `XNPV`, and `XIRR` (including `_xlfn.` prefixed forms).
+- **ChartEx Uncached `<cx:f>` Live Formula Hydration (`oxpage-xlsx`)**: Resolves live worksheet values and 2-column sparse hierarchical category ranges (`parent_categories` + `categories`) for uncached ChartEx charts, evaluating missing formula caches beforehand.
+
+## [0.1.11] - 2027-01-01
+
+### Added
+- **Shared 187 ECMA-376 Preset Shapes, Arrows & `<wpg:wgp>` Groups (`oxpage-drawing`, `oxpage-docx`, `oxpage-xlsx`, `oxpage-pptx`)**: Extracted all 187 OOXML preset geometries, guide evaluator, and arrow-head builders into `oxpage-drawing` so DOCX (`<wpg:wgp>` group recursion + DrawingML shapes/arrows) and XLSX (`<xdr:sp>` / `<xdr:cxnSp>` preset shapes & arrow connectors) share the exact same geometry engine as PPTX.
+
+## [0.1.10] - 2027-01-01
+
+### Added
+- **Uncached SmartArt 6-Family Auto-Layout (`oxpage-pptx`, `oxpage-docx`)**: Automatically synthesizes vector shapes and connectors directly from `diagrams/data*.xml` + `layout*.xml` when cached `diagrams/drawing*.xml` is missing (Process/Chevron, List, Cycle, Hierarchy/OrgChart via `cxnLst parOf`, Matrix, and Pyramid).
+
+## [0.1.9] - 2027-01-01
+
+### Added
+- **DOCX Embedded Charts, ChartEx & SmartArt Rendering (`oxpage-docx`, `oxpage-pagination`)**: Parses and renders `<c:chart>`, `<cx:chart>`, and `<dgm:relIds>` SmartArt diagrams embedded inside WordprocessingML documents directly to the unified vector scene.
+
+## [0.1.8] - 2027-01-01
+
+### Added
+- **Office 2016+ ChartEx (`<cx:chartSpace>`) Vector Engine (`oxpage-chart`, `oxpage-pptx`, `oxpage-xlsx`)**: Full pure-Rust parser and vector renderers for Waterfall (subtotals & connectors), Funnel, flat & 2-level hierarchical Squarified Treemap, 2-ring Sunburst, Box & Whisker (exclusive/inclusive quartiles, mean & outliers), and Histogram/Pareto, plus `<mc:AlternateContent>` skipping `<mc:Fallback>` when ChartEx succeeds.
+
+## [0.1.7] - 2027-01-01
+
+### Added
+- **K12 STEM OMML Math, MathType OLE & WMF/EMF GBK (`oxpage-math`, `oxpage-pptx`, `oxpage-render`)**: Extended OMML node coverage (`m:sSubSup`, `m:acc`, `m:bar`, `m:func`, `m:limLow`, `m:limUpp`, `m:sPre`, `m:groupChr`, `m:borderBox`), PPTX `<mc:AlternateContent>` & MathType OLE `<p:pic>` extraction, and GBK text decoding inside WMF/EMF metafiles.
+
+## [0.1.6] - 2027-01-01
+
+### Added
+- **WPS Showcase Templates**: Added `wps-academic-thesis.docx`, `wps-gov-redhead.docx`, and `wps-financial-charts.xlsx` with live Browser Playground previews.
+
 ## [0.1.0] - 2026-12-30
 
 ### Added

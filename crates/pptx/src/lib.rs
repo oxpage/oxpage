@@ -3341,4 +3341,50 @@ mod tests {
         assert_eq!(push_count, pop_count, "effect layers must be balanced");
         assert!(has_shadow_sub, "shadow-only run must keep DrawText");
     }
+
+    #[test]
+    fn test_pptx_embedded_video_and_audio_placeholder_and_play_badge() {
+        let pres_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+  <p:sldSz cx="9144000" cy="5143500"/>
+</p:presentation>"#;
+        let pres_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+</Relationships>"#;
+        let slide_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+       xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+       xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <p:cSld><p:spTree>
+    <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
+    <p:pic>
+      <p:nvPicPr><p:cNvPr id="2" name="DemoVideo"/><p:cNvPicPr/><p:nvPr><a:videoFile r:link="rIdVid"/></p:nvPr></p:nvPicPr>
+      <p:blipFill/>
+      <p:spPr><a:xfrm><a:off x="457200" y="457200"/><a:ext cx="3657600" cy="2286000"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+    </p:pic>
+    <p:pic>
+      <p:nvPicPr><p:cNvPr id="3" name="Narration"/><p:cNvPicPr/><p:nvPr><a:audioFile r:link="rIdAud"/></p:nvPr></p:nvPicPr>
+      <p:blipFill/>
+      <p:spPr><a:xfrm><a:off x="4572000" y="457200"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+    </p:pic>
+  </p:spTree></p:cSld>
+</p:sld>"#;
+
+        let bytes = make_zip(&[
+            ("ppt/presentation.xml", pres_xml),
+            ("ppt/_rels/presentation.xml.rels", pres_rels),
+            ("ppt/slides/slide1.xml", slide_xml),
+        ]);
+        let doc = parse_pptx_bytes(&bytes).expect("parse media pptx");
+        assert_eq!(doc.slides[0].elements.len(), 2);
+        let mut fonts = FontManager::new_empty();
+        let res = layout_presentation(&doc, &mut fonts);
+        let cmds = &res.scene.pages[0].cmds;
+        assert!(cmds.iter().any(|c| matches!(c, oxpage_model::SceneCmd::FillPath { tag: Some(t), .. } if t == "media_placeholder_bg")));
+        assert!(cmds.iter().any(|c| matches!(c, oxpage_model::SceneCmd::FillPath { tag: Some(t), .. } if t == "media_play_icon")));
+        assert!(cmds.iter().any(|c| matches!(c, oxpage_model::SceneCmd::FillPath { tag: Some(t), .. } if t == "media_audio_icon")));
+    }
 }
