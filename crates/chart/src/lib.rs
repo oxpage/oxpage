@@ -48,6 +48,8 @@ pub enum ChartKind {
     Doughnut,
     Scatter,
     Bubble,
+    Stock,
+    Surface,
     Radar,
     Waterfall,
     Funnel,
@@ -610,6 +612,17 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                     }
                     "bubbleChart" => {
                         current_plot_kind = Some(ChartKind::Bubble);
+                        plot_series_start = model.series.len();
+                    }
+                    "stockChart" => {
+                        current_plot_kind = Some(ChartKind::Stock);
+                        plot_series_start = model.series.len();
+                    }
+                    "surfaceChart" | "surface3DChart" => {
+                        if tag == "surface3DChart" {
+                            model.is_3d = true;
+                        }
+                        current_plot_kind = Some(ChartKind::Surface);
                         plot_series_start = model.series.len();
                     }
                     "radarChart" => {
@@ -1240,7 +1253,8 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                         current_plot_kind = None;
                     }
                     "pieChart" | "pie3DChart" | "doughnutChart" | "scatterChart"
-                    | "bubbleChart" | "radarChart" => {
+                    | "bubbleChart" | "stockChart" | "surfaceChart" | "surface3DChart"
+                    | "radarChart" => {
                         if let Some(pk) = current_plot_kind.take() {
                             if model.plot_kinds.is_empty() {
                                 model.primary_kind = pk;
@@ -3611,6 +3625,271 @@ pub fn render_chart_to_scene_with_options(
                 }
             }
         }
+        ChartKind::Stock => {
+            // Horizontal gridlines + Y ticks
+            for &tv in &prim_scale.ticks {
+                let frac = prim_scale.norm(tv);
+                let gy = py + ph * (1.0 - frac);
+                push_line(&mut cmds, px, gy, px + pw, gy, grid_gray, grid_w);
+                push_line(&mut cmds, px - tick_len, gy, px, gy, grid_gray, grid_w);
+                let tick_str = format_chart_number(tv, prim_fmt);
+                let tw = measure_label(&tick_str, base_fs, false, fonts);
+                push_label(
+                    &mut cmds,
+                    tick_str,
+                    (px - tw - 11.5).max(bx + 2.0),
+                    gy + base_fs * 0.34,
+                    base_fs,
+                    text_black,
+                    false,
+                    fonts,
+                );
+            }
+            push_line(&mut cmds, px, py, px, py + ph, grid_gray, grid_w);
+            push_line(&mut cmds, px, py + ph, px + pw, py + ph, grid_gray, grid_w);
+
+            let cat_w = pw / (n_cats as f64);
+            let body_w = (cat_w * 0.44).clamp(4.0, 22.0);
+            let up_fill = Rgba::rgb(0x16, 0xA3, 0x4A);
+            let down_fill = Rgba::rgb(0xDC, 0x26, 0x26);
+            let stem_col = Rgba::rgb(0x33, 0x41, 0x55);
+
+            // Standard OOXML stockChart series order:
+            // 4+ series -> Open, High, Low, Close (OHLC candlestick)
+            // 3 series  -> High, Low, Close (HLC high-low-close bar)
+            let is_ohlc = model.series.len() >= 4;
+            for c in 0..n_cats {
+                let cx = px + (c as f64 + 0.5) * cat_w;
+                if let Some(cat) = model.series.first().and_then(|s| s.categories.get(c)) {
+                    let tw = measure_label(cat, base_fs, false, fonts);
+                    push_label(
+                        &mut cmds,
+                        cat.clone(),
+                        cx - tw * 0.5,
+                        py + ph + base_fs * 1.45,
+                        base_fs,
+                        text_black,
+                        false,
+                        fonts,
+                    );
+                }
+
+                let (open_opt, high, low, close) = if is_ohlc {
+                    let o = model.series[0].values.get(c).copied().unwrap_or(0.0);
+                    let h = model.series[1].values.get(c).copied().unwrap_or(o);
+                    let l = model.series[2].values.get(c).copied().unwrap_or(o);
+                    let cl = model.series[3].values.get(c).copied().unwrap_or(o);
+                    (
+                        Some(o),
+                        h.max(l).max(o).max(cl),
+                        l.min(h).min(o).min(cl),
+                        cl,
+                    )
+                } else if model.series.len() >= 3 {
+                    let h = model.series[0].values.get(c).copied().unwrap_or(0.0);
+                    let l = model.series[1].values.get(c).copied().unwrap_or(h);
+                    let cl = model.series[2].values.get(c).copied().unwrap_or(h);
+                    (None, h.max(l), l.min(h), cl)
+                } else {
+                    continue;
+                };
+
+                let y_hi = py + ph - prim_scale.norm(high) * ph;
+                let y_lo = py + ph - prim_scale.norm(low) * ph;
+                cmds.push(SceneCmd::StrokePath {
+                    ops: vec![PathOp::MoveTo(cx, y_hi), PathOp::LineTo(cx, y_lo)],
+                    stroke: StrokeStyle {
+                        color: stem_col,
+                        width_pt: 1.4,
+                        dash: Vec::new(),
+                        round_cap: true,
+                    },
+                    tag: Some("chart_stock_stem".to_string()),
+                });
+
+                if let Some(open) = open_opt {
+                    let y_open = py + ph - prim_scale.norm(open) * ph;
+                    let y_close = py + ph - prim_scale.norm(close) * ph;
+                    let top = y_open.min(y_close);
+                    let h_rect = (y_open - y_close).abs().max(2.0);
+                    let col = if close >= open { up_fill } else { down_fill };
+                    push_rect_fill(
+                        &mut cmds,
+                        cx - body_w * 0.5,
+                        top,
+                        body_w,
+                        h_rect,
+                        col,
+                        Some("chart_stock_body"),
+                    );
+                    cmds.push(SceneCmd::StrokePath {
+                        ops: rect_path_ops(cx - body_w * 0.5, top, body_w, h_rect),
+                        stroke: StrokeStyle {
+                            color: shade_rgba(col, 0.72),
+                            width_pt: 0.85,
+                            dash: Vec::new(),
+                            round_cap: false,
+                        },
+                        tag: Some("chart_stock_body".to_string()),
+                    });
+                } else {
+                    let y_close = py + ph - prim_scale.norm(close) * ph;
+                    cmds.push(SceneCmd::StrokePath {
+                        ops: vec![
+                            PathOp::MoveTo(cx, y_close),
+                            PathOp::LineTo(cx + body_w * 0.55, y_close),
+                        ],
+                        stroke: StrokeStyle {
+                            color: up_fill,
+                            width_pt: 2.0,
+                            dash: Vec::new(),
+                            round_cap: true,
+                        },
+                        tag: Some("chart_stock_tick".to_string()),
+                    });
+                }
+            }
+        }
+        ChartKind::Surface => {
+            // Elevation color ramp (5 hypsometric bands from deep navy -> teal -> emerald -> amber -> crimson)
+            let band_color = |t: f64| -> Rgba {
+                let t = t.clamp(0.0, 1.0);
+                const STOPS: [(f64, [u8; 3]); 5] = [
+                    (0.00, [0x1D, 0x4E, 0xD8]),
+                    (0.25, [0x0D, 0x94, 0x88]),
+                    (0.50, [0x16, 0xA3, 0x4A]),
+                    (0.75, [0xEA, 0xB3, 0x08]),
+                    (1.00, [0xDC, 0x26, 0x26]),
+                ];
+                for w in STOPS.windows(2) {
+                    let (t0, c0) = w[0];
+                    let (t1, c1) = w[1];
+                    if t <= t1 {
+                        let u = ((t - t0) / (t1 - t0).max(1e-9)).clamp(0.0, 1.0);
+                        let lerp = |a: u8, b: u8| -> u8 {
+                            (f64::from(a) + (f64::from(b) - f64::from(a)) * u)
+                                .round()
+                                .clamp(0.0, 255.0) as u8
+                        };
+                        return Rgba::rgb(
+                            lerp(c0[0], c1[0]),
+                            lerp(c0[1], c1[1]),
+                            lerp(c0[2], c1[2]),
+                        );
+                    }
+                }
+                Rgba::rgb(0xDC, 0x26, 0x26)
+            };
+
+            let n_rows = model.series.len();
+            let n_cols = n_cats;
+            if n_rows >= 2 && n_cols >= 2 {
+                let z_at = |r: usize, c: usize| -> f64 {
+                    model
+                        .series
+                        .get(r)
+                        .and_then(|s| s.values.get(c))
+                        .copied()
+                        .unwrap_or(0.0)
+                };
+
+                if model.is_3d {
+                    // Isometric 3D elevation mesh projected back-to-front
+                    let proj = |r: usize, c: usize, z: f64| -> (f64, f64) {
+                        let u = (c as f64) / ((n_cols - 1) as f64);
+                        let v = (r as f64) / ((n_rows - 1) as f64);
+                        let zn = prim_scale.norm(z);
+                        let sx = px + pw * (0.04 + u * 0.68 + v * 0.24);
+                        let sy = py + ph * (0.92 - v * 0.30 - zn * 0.54);
+                        (sx, sy)
+                    };
+                    // Back-wall Y-axis ticks
+                    for &tv in &prim_scale.ticks {
+                        let zn = prim_scale.norm(tv);
+                        let gy = py + ph * (0.92 - 0.30 - zn * 0.54);
+                        push_line(
+                            &mut cmds,
+                            px + pw * 0.28,
+                            gy,
+                            px + pw * 0.96,
+                            gy,
+                            grid_gray,
+                            grid_w,
+                        );
+                        let tick_str = format_chart_number(tv, prim_fmt);
+                        let tw = measure_label(&tick_str, base_fs, false, fonts);
+                        push_label(
+                            &mut cmds,
+                            tick_str,
+                            (px - tw - 6.0).max(bx + 2.0),
+                            gy + base_fs * 0.34,
+                            base_fs,
+                            text_black,
+                            false,
+                            fonts,
+                        );
+                    }
+                    // Render mesh quads from back (high row) to front (low row)
+                    for r in (0..n_rows - 1).rev() {
+                        for c in 0..n_cols - 1 {
+                            let z00 = z_at(r, c);
+                            let z10 = z_at(r, c + 1);
+                            let z11 = z_at(r + 1, c + 1);
+                            let z01 = z_at(r + 1, c);
+                            let avg_n = prim_scale.norm((z00 + z10 + z11 + z01) * 0.25);
+                            let quad = [
+                                proj(r, c, z00),
+                                proj(r, c + 1, z10),
+                                proj(r + 1, c + 1, z11),
+                                proj(r + 1, c, z01),
+                            ];
+                            let fill = band_color(avg_n);
+                            push_polygon_fill(&mut cmds, &quad, fill, Some("chart_surface_cell"));
+                            let edge_ops = vec![
+                                PathOp::MoveTo(quad[0].0, quad[0].1),
+                                PathOp::LineTo(quad[1].0, quad[1].1),
+                                PathOp::LineTo(quad[2].0, quad[2].1),
+                                PathOp::LineTo(quad[3].0, quad[3].1),
+                                PathOp::Close,
+                            ];
+                            cmds.push(SceneCmd::StrokePath {
+                                ops: edge_ops,
+                                stroke: StrokeStyle {
+                                    color: shade_rgba(fill, 0.55),
+                                    width_pt: 0.65,
+                                    dash: Vec::new(),
+                                    round_cap: false,
+                                },
+                                tag: Some("chart_surface_edge".to_string()),
+                            });
+                        }
+                    }
+                } else {
+                    // 2D top-down contour elevation heatmap
+                    let cell_w = pw / ((n_cols - 1) as f64);
+                    let cell_h = ph / ((n_rows - 1) as f64);
+                    for r in 0..n_rows - 1 {
+                        for c in 0..n_cols - 1 {
+                            let avg =
+                                (z_at(r, c) + z_at(r, c + 1) + z_at(r + 1, c + 1) + z_at(r + 1, c))
+                                    * 0.25;
+                            let fill = band_color(prim_scale.norm(avg));
+                            let cx = px + (c as f64) * cell_w;
+                            let cy = py + ph - ((r + 1) as f64) * cell_h;
+                            push_rect_fill(
+                                &mut cmds,
+                                cx,
+                                cy,
+                                cell_w,
+                                cell_h,
+                                fill,
+                                Some("chart_surface_cell"),
+                            );
+                        }
+                    }
+                }
+            }
+        }
         ChartKind::Bar | ChartKind::BarStacked | ChartKind::BarPercentStacked => {
             let pct_mode = model.primary_kind == ChartKind::BarPercentStacked;
             let stacked = is_stacked(model.primary_kind);
@@ -5350,6 +5629,72 @@ mod tests {
         assert!(
             (ratio_2_0 - 3.0).abs() < 0.05,
             "sqrt(90/10) = 3.0 area-proportional radius ratio, got {ratio_2_0}"
+        );
+    }
+
+    #[test]
+    fn test_stock_and_surface_charts_parse_and_render() {
+        let mut fonts = FontManager::new_empty();
+
+        // 1. OHLC Stock Chart (`stockChart` with 4 series: Open, High, Low, Close)
+        let stock_xml =
+            br#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+          <c:chart>
+            <c:plotArea>
+              <c:stockChart>
+                <c:ser><c:tx><c:v>Open</c:v></c:tx><c:cat><c:strLit><c:pt idx="0"><c:v>Mon</c:v></c:pt><c:pt idx="1"><c:v>Tue</c:v></c:pt></c:strLit></c:cat><c:val><c:numLit><c:pt idx="0"><c:v>100</c:v></c:pt><c:pt idx="1"><c:v>112</c:v></c:pt></c:numLit></c:val></c:ser>
+                <c:ser><c:tx><c:v>High</c:v></c:tx><c:val><c:numLit><c:pt idx="0"><c:v>118</c:v></c:pt><c:pt idx="1"><c:v>115</c:v></c:pt></c:numLit></c:val></c:ser>
+                <c:ser><c:tx><c:v>Low</c:v></c:tx><c:val><c:numLit><c:pt idx="0"><c:v>95</c:v></c:pt><c:pt idx="1"><c:v>102</c:v></c:pt></c:numLit></c:val></c:ser>
+                <c:ser><c:tx><c:v>Close</c:v></c:tx><c:val><c:numLit><c:pt idx="0"><c:v>112</c:v></c:pt><c:pt idx="1"><c:v>105</c:v></c:pt></c:numLit></c:val></c:ser>
+              </c:stockChart>
+            </c:plotArea>
+          </c:chart>
+        </c:chartSpace>"#;
+        let stock_model = parse_chart_xml(stock_xml).expect("parse stockChart");
+        assert_eq!(stock_model.primary_kind, ChartKind::Stock);
+        let stock_cmds = render_chart_to_scene(&stock_model, [0.0, 0.0, 360.0, 220.0], &mut fonts);
+        let stems = stock_cmds
+            .iter()
+            .filter(
+                |c| matches!(c, SceneCmd::StrokePath { tag: Some(t), .. } if t == "chart_stock_stem"),
+            )
+            .count();
+        let bodies = stock_cmds
+            .iter()
+            .filter(
+                |c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "chart_stock_body"),
+            )
+            .count();
+        assert_eq!(stems, 2, "must emit 2 High-Low stems");
+        assert_eq!(bodies, 2, "must emit 2 OHLC candlestick bodies");
+
+        // 2. 3D Surface Chart (`surface3DChart`)
+        let surface_xml =
+            br#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+          <c:chart>
+            <c:plotArea>
+              <c:surface3DChart>
+                <c:ser><c:tx><c:v>R1</c:v></c:tx><c:val><c:numLit><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>25</c:v></c:pt><c:pt idx="2"><c:v>15</c:v></c:pt></c:numLit></c:val></c:ser>
+                <c:ser><c:tx><c:v>R2</c:v></c:tx><c:val><c:numLit><c:pt idx="0"><c:v>20</c:v></c:pt><c:pt idx="1"><c:v>50</c:v></c:pt><c:pt idx="2"><c:v>30</c:v></c:pt></c:numLit></c:val></c:ser>
+                <c:ser><c:tx><c:v>R3</c:v></c:tx><c:val><c:numLit><c:pt idx="0"><c:v>12</c:v></c:pt><c:pt idx="1"><c:v>28</c:v></c:pt><c:pt idx="2"><c:v>18</c:v></c:pt></c:numLit></c:val></c:ser>
+              </c:surface3DChart>
+            </c:plotArea>
+          </c:chart>
+        </c:chartSpace>"#;
+        let surface_model = parse_chart_xml(surface_xml).expect("parse surface3DChart");
+        assert_eq!(surface_model.primary_kind, ChartKind::Surface);
+        assert!(surface_model.is_3d);
+        let surface_cmds =
+            render_chart_to_scene(&surface_model, [0.0, 0.0, 360.0, 240.0], &mut fonts);
+        let cells = surface_cmds
+            .iter()
+            .filter(
+                |c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "chart_surface_cell"),
+            )
+            .count();
+        assert_eq!(
+            cells, 4,
+            "3x3 elevation grid must emit 2x2=4 surface mesh quads"
         );
     }
 }

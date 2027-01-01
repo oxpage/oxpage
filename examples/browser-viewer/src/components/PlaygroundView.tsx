@@ -346,16 +346,18 @@ export function PlaygroundView({
                 className="h-8 gap-1.5 px-2.5 text-xs font-semibold"
               >
                 <Box className="size-3.5 text-primary" />
-                <span>{lang === "zh" ? "3D 图表" : "3D Charts"}</span>
+                <span>{lang === "zh" ? "3D / 气泡 / 股价图" : "3D & Bubble"}</span>
               </Button>
             </div>
 
             {/* Right Tools */}
             <div className="flex flex-wrap items-center gap-1.5 py-1.5">
               {timing && (
-                <Badge variant="success">
+                <Badge variant="success" title={lang === "zh" ? "本地 WASM 流式首屏与单页渲染耗时" : "Local WASM first-page & render latency"}>
                   {timing.openMs !== null
-                    ? c.speedBoth(timing.openMs, timing.renderMs)
+                    ? (lang === "zh"
+                        ? `首屏 ${timing.openMs} ms · 渲染 ${timing.renderMs} ms`
+                        : `1st-page ${timing.openMs} ms · Render ${timing.renderMs} ms`)
                     : c.speedRender(timing.renderMs)}
                 </Badge>
               )}

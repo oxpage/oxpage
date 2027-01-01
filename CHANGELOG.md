@@ -5,6 +5,13 @@ All notable changes to `oxpage` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2027-01-01
+
+### Added
+- **Interactive PDF 1.7 Hyperlink Annotations & Outline Bookmarks (`oxpage-model`, `oxpage-docx`, `oxpage-pagination`, `oxpage-pptx`, `oxpage-render`)**: Added `SceneCmd::LinkAnnotation` and `SceneCmd::OutlineBookmark`; DOCX `<w:hyperlink r:id="..."/>` external URIs (`http://`, `https://`, `mailto:`) export as clickable PDF `/Subtype /Link` `/URI` annotations (stripping unsafe schemes like `javascript:`), while DOCX headings (`outlineLvl` / Heading 1–6) and PPTX slide titles export as navigable PDF `/Outlines` bookmark trees.
+- **OHLC Stock & 3D/2D Surface Charts (`oxpage-chart`)**: Added `<c:stockChart>` (`ChartKind::Stock` supporting 3-series HLC and 4-series OHLC up/down candlesticks + wicks) and `<c:surfaceChart>` / `<c:surface3DChart>` (`ChartKind::Surface` 3D isometric hypsometric wireframe mesh + 2D contour band grid).
+- **Playground Showcase Slide 4 & First-Page Latency Badge (`oxpage.cc`)**: Added Slide 4 (`Bubble Chart` + `OHLC Stock Chart` + `3D Surface Chart`) to `oxpage-modern-showcase.pptx` and explicit first-page streaming latency telemetry in the browser Playground toolbar.
+
 ## [0.6.1] - 2027-01-01
 
 ### Fixed

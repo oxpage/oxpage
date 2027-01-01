@@ -699,6 +699,18 @@ pub enum SceneCmd {
         bbox_pt: [f64; 4],
     },
     PopEffectLayer,
+    /// Interactive hyperlink annotation rectangle (`bbox_pt = [x0, y0, x1, y1]` in top-left pt).
+    LinkAnnotation {
+        bbox_pt: [f64; 4],
+        uri: String,
+    },
+    /// Document outline / bookmark entry exported into PDF `/Outlines` bookmark tree
+    /// (`level` is 1-based, `y_pt` is top-down pt from top of page).
+    OutlineBookmark {
+        title: String,
+        level: u8,
+        y_pt: f64,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

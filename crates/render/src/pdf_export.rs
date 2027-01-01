@@ -24,10 +24,10 @@ use oxpage_model::{
     SceneText, SecurityLimits, StrokeStyle, rect_path_ops, validate_page_count,
 };
 use pdf_writer::types::{
-    CidFontType, FontFlags, FunctionShadingType, LineCapStyle, SystemInfo, TextRenderingMode,
-    UnicodeCmap,
+    ActionType, AnnotationType, CidFontType, FontFlags, FunctionShadingType, LineCapStyle,
+    SystemInfo, TextRenderingMode, UnicodeCmap,
 };
-use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str};
+use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str, TextStr};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
 use std::sync::Arc;
@@ -1308,6 +1308,7 @@ fn emit_scene_cmds_pdf(
                 }
             }
             SceneCmd::PopEffectLayer => {}
+            SceneCmd::LinkAnnotation { .. } | SceneCmd::OutlineBookmark { .. } => {}
             SceneCmd::FillPath {
                 ops, fill, bbox_pt, ..
             } => match fill {
@@ -1655,11 +1656,13 @@ pub fn render_scene_pages_pdf(
         xobjects: BTreeMap<String, Ref>,
         ext_gstates: BTreeMap<String, Ref>,
         shadings: BTreeMap<String, Ref>,
+        links: Vec<([f64; 4], String)>,
     }
 
     let mut built_pages = Vec::with_capacity(pages.len());
+    let mut bookmarks: Vec<(usize, u8, f64, String)> = Vec::new();
 
-    for page in pages {
+    for (page_idx, page) in pages.iter().enumerate() {
         if !page.width_pt.is_finite()
             || !page.height_pt.is_finite()
             || page.width_pt <= 0.0
@@ -1669,6 +1672,31 @@ pub fn render_scene_pages_pdf(
                 "invalid page dimensions ({}x{}) on page {}",
                 page.width_pt, page.height_pt, page.page_index
             ));
+        }
+
+        let mut page_links: Vec<([f64; 4], String)> = Vec::new();
+        for cmd in &page.cmds {
+            match cmd {
+                SceneCmd::LinkAnnotation { bbox_pt, uri } => {
+                    let trimmed = uri.trim();
+                    let lower = trimmed.to_ascii_lowercase();
+                    if (lower.starts_with("http://")
+                        || lower.starts_with("https://")
+                        || lower.starts_with("mailto:"))
+                        && bbox_pt[2] > bbox_pt[0]
+                        && bbox_pt[3] > bbox_pt[1]
+                    {
+                        page_links.push((*bbox_pt, trimmed.to_string()));
+                    }
+                }
+                SceneCmd::OutlineBookmark { title, level, y_pt } => {
+                    let t = title.trim();
+                    if !t.is_empty() {
+                        bookmarks.push((page_idx, (*level).clamp(1, 6), *y_pt, t.to_string()));
+                    }
+                }
+                _ => {}
+            }
         }
 
         let page_w = page.width_pt;
@@ -1712,11 +1740,31 @@ pub fn render_scene_pages_pdf(
             xobjects: page_xobjects,
             ext_gstates: page_gs,
             shadings: page_shadings,
+            links: page_links,
         });
     }
 
+    let mut alloc = state.alloc;
+    let outlines_ref = if bookmarks.is_empty() {
+        None
+    } else {
+        Some(alloc.alloc())
+    };
+    let bookmark_refs: Vec<Ref> = bookmarks.iter().map(|_| alloc.alloc()).collect();
+    let page_annot_refs: Vec<Vec<Ref>> = built_pages
+        .iter()
+        .map(|bp| bp.links.iter().map(|_| alloc.alloc()).collect())
+        .collect();
+
     let mut pdf = Pdf::new();
-    pdf.catalog(catalog_ref).pages(pages_ref);
+    {
+        let mut cat = pdf.catalog(catalog_ref);
+        cat.pages(pages_ref);
+        if let Some(oref) = outlines_ref {
+            cat.outlines(oref);
+        }
+        cat.finish();
+    }
     pdf.pages(pages_ref)
         .kids(page_refs.iter().copied())
         .count(page_refs.len() as i32);
@@ -1730,7 +1778,6 @@ pub fn render_scene_pages_pdf(
     }
 
     // Write Shading resources + functions
-    let mut alloc = state.alloc;
     for sh in &state.shadings {
         match &sh.spec {
             ShadingSpec::Axial { coords, stops } => {
@@ -1986,15 +2033,61 @@ pub fn render_scene_pages_pdf(
         t0.finish();
     }
 
-    // Write each page stream & page dictionary
+    // Write document outline bookmark tree (/Outlines) when headings/slides are present
+    if let Some(oref) = outlines_ref
+        && let (Some(&first_ref), Some(&last_ref)) = (bookmark_refs.first(), bookmark_refs.last())
+    {
+        pdf.outline(oref)
+            .first(first_ref)
+            .last(last_ref)
+            .count(bookmarks.len() as i32);
+        for (bi, (pidx, _level, y_pt, title)) in bookmarks.iter().enumerate() {
+            let mut item = pdf.outline_item(bookmark_refs[bi]);
+            item.parent(oref);
+            item.title(TextStr(title));
+            if bi > 0 {
+                item.prev(bookmark_refs[bi - 1]);
+            }
+            if bi + 1 < bookmark_refs.len() {
+                item.next(bookmark_refs[bi + 1]);
+            }
+            let page_h = f64::from(built_pages[*pidx].height_pt);
+            let y_pdf = pdf_y((*y_pt).clamp(0.0, page_h), page_h);
+            item.dest().page(page_refs[*pidx]).xyz(0.0, y_pdf, None);
+            item.finish();
+        }
+    }
+
+    // Write each page stream, link annotations & page dictionary
     for (i, bp) in built_pages.iter().enumerate() {
         pdf.stream(content_refs[i], &bp.compressed_stream)
             .filter(Filter::FlateDecode);
+
+        let page_h = f64::from(bp.height_pt);
+        for (li, (bbox_pt, uri)) in bp.links.iter().enumerate() {
+            let mut annot = pdf.annotation(page_annot_refs[i][li]);
+            annot.subtype(AnnotationType::Link);
+            annot.rect(Rect::new(
+                bbox_pt[0] as f32,
+                pdf_y(bbox_pt[3], page_h),
+                bbox_pt[2] as f32,
+                pdf_y(bbox_pt[1], page_h),
+            ));
+            annot.border(0.0, 0.0, 0.0, None);
+            annot
+                .action()
+                .action_type(ActionType::Uri)
+                .uri(Str(uri.as_bytes()));
+            annot.finish();
+        }
 
         let mut page_w = pdf.page(page_refs[i]);
         page_w.parent(pages_ref);
         page_w.media_box(Rect::new(0.0, 0.0, bp.width_pt, bp.height_pt));
         page_w.contents(content_refs[i]);
+        if !page_annot_refs[i].is_empty() {
+            page_w.annotations(page_annot_refs[i].iter().copied());
+        }
         {
             let mut res = page_w.resources();
             if !bp.fonts.is_empty() {
@@ -2107,6 +2200,79 @@ mod tests {
             "expected subsetted PDF < 25 KB (original TTF is {} bytes), got {} bytes",
             ttf_bytes.len(),
             pdf.len()
+        );
+    }
+
+    #[test]
+    fn pdf_export_emits_clickable_hyperlink_annotations_and_outline_bookmarks() {
+        let page1 = ScenePage {
+            page_index: 0,
+            name: "Page 1".to_string(),
+            width_pt: 595.0,
+            height_pt: 842.0,
+            cmds: vec![
+                SceneCmd::OutlineBookmark {
+                    title: "Executive Summary".to_string(),
+                    level: 1,
+                    y_pt: 72.0,
+                },
+                SceneCmd::DrawText(SceneText {
+                    text: "Visit oxpage.cc".to_string(),
+                    font: "Helvetica".to_string(),
+                    size_pt: 12.0,
+                    color: Rgba::rgb(0x25, 0x63, 0xEB),
+                    bold: false,
+                    italic: false,
+                    x_pt: 72.0,
+                    y_baseline_pt: 110.0,
+                    width_pt: 96.0,
+                    transform: Affine2D::identity(),
+                }),
+                SceneCmd::LinkAnnotation {
+                    bbox_pt: [72.0, 96.0, 168.0, 114.0],
+                    uri: "https://oxpage.cc/".to_string(),
+                },
+                // Unsafe URI must be stripped silently
+                SceneCmd::LinkAnnotation {
+                    bbox_pt: [72.0, 120.0, 168.0, 134.0],
+                    uri: "javascript:alert(1)".to_string(),
+                },
+            ],
+        };
+        let page2 = ScenePage {
+            page_index: 1,
+            name: "Page 2".to_string(),
+            width_pt: 595.0,
+            height_pt: 842.0,
+            cmds: vec![SceneCmd::OutlineBookmark {
+                title: "Financial Appendix".to_string(),
+                level: 1,
+                y_pt: 72.0,
+            }],
+        };
+
+        let media = HashMap::new();
+        let mut fonts = FontManager::new_empty();
+        let pdf = render_scene_pages_pdf(&[page1, page2], &media, &mut fonts)
+            .expect("pdf with links and outlines");
+        assert!(pdf.starts_with(b"%PDF-1.7"));
+        let raw = String::from_utf8_lossy(&pdf);
+        assert!(raw.contains("/Subtype /Link"), "missing Link annotation");
+        assert!(
+            raw.contains("/URI (https://oxpage.cc/)"),
+            "missing safe external URI action"
+        );
+        assert!(
+            !raw.contains("javascript:alert"),
+            "unsafe javascript URI must be stripped"
+        );
+        assert!(
+            raw.contains("/Outlines"),
+            "missing PDF /Outlines catalog entry"
+        );
+        assert!(
+            raw.contains("Executive Summary") && raw.contains("Financial Appendix"),
+            "missing outline bookmark titles"
         );
     }
 }

@@ -180,9 +180,22 @@ pub fn layout_presentation_with_options(
 
         let scene_page_index = if !slide.hidden || include_hidden {
             let pidx = pages.len();
+            let fallback_title = format!("Slide {}", slide.index + 1);
+            let bookmark_title = ctx
+                .lines_meta
+                .iter()
+                .map(|l| l.text.trim())
+                .find(|t| !t.is_empty())
+                .map(|t| t.chars().take(80).collect::<String>())
+                .unwrap_or_else(|| fallback_title.clone());
+            ctx.cmds.push(SceneCmd::OutlineBookmark {
+                title: bookmark_title,
+                level: 1,
+                y_pt: 0.0,
+            });
             pages.push(ScenePage {
                 page_index: pidx,
-                name: format!("Slide {}", slide.index + 1),
+                name: fallback_title,
                 width_pt: slide_w_pt,
                 height_pt: slide_h_pt,
                 cmds: ctx.cmds,

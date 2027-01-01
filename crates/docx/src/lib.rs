@@ -107,6 +107,16 @@ pub fn parse_docx_bytes_with_limits(
     }
 
     for (rid, target) in &rels {
+        let trimmed_target = target.trim();
+        let lower_target = trimmed_target.to_ascii_lowercase();
+        if lower_target.starts_with("http://")
+            || lower_target.starts_with("https://")
+            || lower_target.starts_with("mailto:")
+        {
+            doc.hyperlinks
+                .insert(rid.clone(), trimmed_target.to_string());
+            continue;
+        }
         let norm = if target.starts_with("word/") {
             target.clone()
         } else {
@@ -1958,6 +1968,7 @@ fn parse_paragraph(r: &mut Reader<&[u8]>) -> (Paragraph, Option<SectionProps>) {
     let mut p = Paragraph::default();
     let mut sect: Option<SectionProps> = None;
     let mut field_stack: Vec<ActiveField> = Vec::new();
+    let mut active_hyperlink_rid: Option<String> = None;
     let mut buf = Vec::new();
     while let Ok(ev) = r.read_event_into(&mut buf) {
         match ev {
@@ -1971,8 +1982,18 @@ fn parse_paragraph(r: &mut Reader<&[u8]>) -> (Paragraph, Option<SectionProps>) {
                     }
                 }
                 b"r" => {
+                    let prev_len = p.items.len();
                     let tokens = parse_run_tokens(r);
                     push_run_tokens(tokens, &mut field_stack, &mut p.items);
+                    if let Some(ref hrid) = active_hyperlink_rid {
+                        for item in &mut p.items[prev_len..] {
+                            if let ParaItem::Run(run) = item
+                                && run.rpr.hyperlink_rid.is_none()
+                            {
+                                run.rpr.hyperlink_rid = Some(hrid.clone());
+                            }
+                        }
+                    }
                 }
                 b"fldSimple" => {
                     let instr = attr_str(e, b"instr").unwrap_or_default();
@@ -2034,7 +2055,10 @@ fn parse_paragraph(r: &mut Reader<&[u8]>) -> (Paragraph, Option<SectionProps>) {
                 b"ruby" => {
                     parse_ruby(r, &mut field_stack, &mut p);
                 }
-                b"hyperlink" | b"sdt" | b"sdtContent" | b"smartTag" => {
+                b"hyperlink" => {
+                    active_hyperlink_rid = attr_str(e, b"id");
+                }
+                b"sdt" | b"sdtContent" | b"smartTag" => {
                     // Traverse inline container children transparently into the paragraph.
                 }
                 b"sdtPr" | b"sdtEndPr" | b"smartTagPr" => {
@@ -2084,6 +2108,9 @@ fn parse_paragraph(r: &mut Reader<&[u8]>) -> (Paragraph, Option<SectionProps>) {
                 }
                 _ => {}
             },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"hyperlink" => {
+                active_hyperlink_rid = None;
+            }
             Event::End(ref e) if local_name(e.name().as_ref()) == b"p" => break,
             Event::Eof => break,
             _ => {}

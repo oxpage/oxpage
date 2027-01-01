@@ -1201,6 +1201,7 @@ fn run_single_pass_streaming(
                     }
 
                     // Place paragraph lines with keepLines & widowControl backtracking
+                    let lines_before_para = page.lines.len();
                     let first_placed_page = place_paragraph_with_constraints(
                         &lp,
                         Some(para),
@@ -1209,6 +1210,95 @@ fn run_single_pass_streaming(
                         tracker.as_deref_mut(),
                         fonts,
                     );
+
+                    // Emit PDF outline bookmark for headings & interactive link annotations for hyperlinks
+                    if page.build_scene {
+                        if let Some(lvl) = extract_heading_level(doc, para) {
+                            let title = extract_paragraph_plain_text(para, false);
+                            let trimmed = title.trim();
+                            if !trimmed.is_empty() {
+                                let y_pt = page
+                                    .lines
+                                    .get(lines_before_para)
+                                    .map(|l| l.y_top_pt)
+                                    .unwrap_or(page.eff_top_pt);
+                                let bm_cmd = SceneCmd::OutlineBookmark {
+                                    title: trimmed.chars().take(120).collect(),
+                                    level: lvl.clamp(1, 6),
+                                    y_pt,
+                                };
+                                let target_idx = first_placed_page.saturating_sub(1);
+                                if target_idx < env.finished_pages.len() {
+                                    if let Some(ref mut sp) = env.finished_pages[target_idx].scene {
+                                        sp.cmds.push(bm_cmd.clone());
+                                    }
+                                    if let Some(sp) = env.finished_scenes.get_mut(target_idx) {
+                                        sp.cmds.push(bm_cmd);
+                                    }
+                                } else {
+                                    page.scene_fg.push(bm_cmd);
+                                }
+                            }
+                        }
+
+                        if !doc.hyperlinks.is_empty() {
+                            let mut para_links: Vec<(String, String)> = Vec::new();
+                            for item in &para.items {
+                                if let ParaItem::Run(run) = item
+                                    && let Some(ref hrid) = run.rpr.hyperlink_rid
+                                    && let Some(uri) = doc.hyperlinks.get(hrid)
+                                    && let RunContent::Text(ref txt) = run.content
+                                {
+                                    let t = txt.trim();
+                                    if !t.is_empty() {
+                                        para_links.push((t.to_string(), uri.clone()));
+                                    }
+                                }
+                            }
+                            if !para_links.is_empty() && page.lines.len() > lines_before_para {
+                                for line in &page.lines[lines_before_para..] {
+                                    let mut matched_any = false;
+                                    for (needle, uri) in &para_links {
+                                        if let Some(byte_pos) = line.text.find(needle.as_str()) {
+                                            let char_start = line.text[..byte_pos].chars().count();
+                                            let char_len = needle.chars().count();
+                                            let char_end =
+                                                (char_start + char_len).min(line.chars.len());
+                                            if char_start < char_end {
+                                                let x0 = line.chars[char_start].x_pt;
+                                                let last_c = &line.chars[char_end - 1];
+                                                let x1 = last_c.x_pt + last_c.adv_pt.max(2.0);
+                                                page.scene_fg.push(SceneCmd::LinkAnnotation {
+                                                    bbox_pt: [
+                                                        x0,
+                                                        line.y_top_pt,
+                                                        x1.max(x0 + 4.0),
+                                                        line.y_top_pt + line.box_height_pt.max(8.0),
+                                                    ],
+                                                    uri: uri.clone(),
+                                                });
+                                                matched_any = true;
+                                            }
+                                        }
+                                    }
+                                    if !matched_any
+                                        && para_links.len() == 1
+                                        && line.x_end_pt > line.x_start_pt + 1.0
+                                    {
+                                        page.scene_fg.push(SceneCmd::LinkAnnotation {
+                                            bbox_pt: [
+                                                line.x_start_pt,
+                                                line.y_top_pt,
+                                                line.x_end_pt,
+                                                line.y_top_pt + line.box_height_pt.max(8.0),
+                                            ],
+                                            uri: para_links[0].1.clone(),
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     // Record Pass-1 page locations for headings, bookmarks, STYLEREF, and body PAGE fields
                     if let Some(tr) = tracker.as_deref_mut()

@@ -57,6 +57,9 @@ pub struct Document {
     /// Embedded SmartArt (`word/diagrams/drawing*.xml` cached shapes or `data*.xml` fallback nodes) keyed by `r:dm` `rId`.
     #[serde(default)]
     pub smartart_drawings: HashMap<String, Vec<SmartArtShape>>,
+    /// External hyperlink URIs (`http://`, `https://`, `mailto:`) from `word/_rels/document.xml.rels`, keyed by `rId`.
+    #[serde(default)]
+    pub hyperlinks: HashMap<String, String>,
 }
 
 /// Flattened vector shape extracted from DOCX SmartArt (`word/diagrams/drawing*.xml` or `data*.xml`).
@@ -618,6 +621,9 @@ pub struct RunProps {
     pub highlight: Option<String>,
     #[serde(default)]
     pub shading_fill: Option<String>,
+    /// Optional relationship ID from enclosing `<w:hyperlink r:id="..."/>`.
+    #[serde(default)]
+    pub hyperlink_rid: Option<String>,
 }
 
 impl RunProps {
@@ -652,6 +658,7 @@ impl RunProps {
         ov!(dstrike);
         ov!(highlight);
         ov!(shading_fill);
+        ov!(hyperlink_rid);
     }
 }
 
@@ -834,6 +841,9 @@ pub struct Table {
     pub borders: TableBorders,
     #[serde(default)]
     pub shading_fill: Option<String>,
+    /// Optional relationship ID from enclosing `<w:hyperlink r:id="..."/>`.
+    #[serde(default)]
+    pub hyperlink_rid: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
