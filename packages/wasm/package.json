@@ -1,6 +1,6 @@
 {
   "name": "oxpage",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Pure-Rust, zero-AGPL Office document layout & rendering engine for WebAssembly (DOCX, PPTX, XLSX, CSV, legacy Office -> SVG/PNG/PDF)",
   "license": "MIT OR Apache-2.0",
   "homepage": "https://oxpage.cc/",

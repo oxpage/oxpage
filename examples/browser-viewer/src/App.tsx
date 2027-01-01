@@ -310,7 +310,7 @@ export function App() {
         { url: assetUrl("oxpage-assets/fonts/LiberationMono-Regular.ttf"), cssFamily: "Liberation Mono", cssWeight: "400" },
         { url: assetUrl("oxpage-assets/fonts/STIXTwoMath-Regular.ttf"), cssFamily: "STIX Two Math", cssWeight: "400" },
         { url: assetUrl("oxpage-assets/fonts/DejaVuSans.ttf"), cssFamily: "OxPage Sans", cssWeight: "400" },
-        { url: assetUrl("oxpage-assets/fonts/DroidSansFallbackFull.ttf"), cssFamily: "OxPage CJK", cssWeight: "400" },
+        { url: assetUrl("oxpage-assets/fonts/DroidSansCJK-Common.ttf"), cssFamily: "OxPage CJK", cssWeight: "400" },
       ]);
       const prev = lastOpenedRef.current;
       if (prev && prev.fontCount < total) {
@@ -348,6 +348,7 @@ export function App() {
     const job = (async () => {
       await ensureCoreFontsLoaded();
       const total = await loadFontSpecsIntoEngine([
+        { url: assetUrl("oxpage-assets/fonts/DroidSansFallbackFull.ttf"), cssFamily: "OxPage CJK Full", cssWeight: "400" },
         { url: assetUrl("oxpage-assets/fonts/ipagp.ttf"), cssFamily: "IPAPGothic", cssWeight: "400" },
         { url: assetUrl("oxpage-assets/fonts/ipamp.ttf"), cssFamily: "IPAPMincho", cssWeight: "400" },
       ]);

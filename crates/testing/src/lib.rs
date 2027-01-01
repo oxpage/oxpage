@@ -1,5 +1,8 @@
-//! Automated Rust regression tests verifying Office/CJK layout rules.
+//! Automated Rust regression tests verifying Office/CJK layout rules and SSIM visual baselines.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
+#[cfg(test)]
+mod ssim;
 
 #[cfg(test)]
 mod tests {
@@ -193,5 +196,115 @@ mod tests {
         let png = render_scene_png(&res.scene.pages[0], &res.scene.media, 150.0, &mut fm)
             .expect("render xlsx png");
         assert!(png.starts_with(b"\x89PNG"));
+    }
+
+    /// Public SSIM Visual Regression Suite:
+    /// Uses ONLY repository-bundled deterministic fonts (`Carlito`, `LiberationSans`, `DejaVuSans`,
+    /// `DroidSansCJK-Common`) so pixel SSIM baselines are 100% reproducible on any Linux/macOS/Windows
+    /// machine or headless CI runner. Run with `OXPAGE_UPDATE_GOLDEN=1` to update golden PNGs.
+    #[test]
+    fn public_ssim_visual_regression_corpus() {
+        let fonts_dir = Path::new("../../assets/fonts");
+        let samples_dir = Path::new("../../examples/samples");
+        let golden_dir = Path::new("golden");
+        let update_golden = std::env::var("OXPAGE_UPDATE_GOLDEN").as_deref() == Ok("1");
+
+        let bundled_fonts = [
+            "Carlito-Regular.ttf",
+            "Carlito-Bold.ttf",
+            "LiberationSans-Regular.ttf",
+            "LiberationSans-Bold.ttf",
+            "DejaVuSans.ttf",
+            "DroidSansCJK-Common.ttf",
+        ];
+
+        let mut engine = oxpage::Engine::new_empty();
+        for f in bundled_fonts {
+            let p = fonts_dir.join(f);
+            let bytes = std::fs::read(&p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()));
+            engine.load_font_bytes(bytes);
+        }
+
+        let cases: &[(&str, usize, &str, f64)] = &[
+            ("oxpage-whitepaper-en.docx", 0, "whitepaper_en_p0.png", 0.03),
+            ("oxpage-whitepaper-zh.docx", 0, "whitepaper_zh_p0.png", 0.03),
+            (
+                "oxpage-launch-deck-en.pptx",
+                0,
+                "launch_deck_en_s0.png",
+                0.05,
+            ),
+            (
+                "oxpage-modern-showcase.pptx",
+                0,
+                "modern_showcase_s0.png",
+                0.05,
+            ),
+            (
+                "oxpage-modern-showcase.pptx",
+                1,
+                "modern_showcase_s1.png",
+                0.05,
+            ),
+            ("oxpage-benchmark-en.xlsx", 0, "benchmark_en_p0.png", 0.04),
+            ("revenue-summary.csv", 0, "revenue_summary_p0.png", 0.008),
+        ];
+
+        if update_golden {
+            std::fs::create_dir_all(golden_dir).expect("create golden dir");
+        }
+
+        for &(sample, page_idx, golden_name, min_ink_ratio) in cases {
+            let sample_path = samples_dir.join(sample);
+            let mut doc = engine
+                .open(&sample_path)
+                .unwrap_or_else(|e| panic!("open {}: {e}", sample_path.display()));
+            let png_a = doc
+                .render_png(page_idx, 72.0)
+                .unwrap_or_else(|e| panic!("render {sample} p{page_idx}: {e}"));
+            let png_b = doc
+                .render_png(page_idx, 72.0)
+                .unwrap_or_else(|e| panic!("re-render {sample} p{page_idx}: {e}"));
+
+            // 1. Strict deterministic reproducibility check
+            let self_rep = crate::ssim::compute_png_ssim(&png_a, &png_b).expect("self ssim");
+            assert!(
+                self_rep.width >= 200 && self_rep.height >= 200,
+                "{sample} p{page_idx} unexpectedly tiny: {}x{}",
+                self_rep.width,
+                self_rep.height
+            );
+            assert!(
+                self_rep.ssim >= 0.9999 && self_rep.max_abs_diff == 0,
+                "{sample} p{page_idx} non-deterministic render: {self_rep:?}"
+            );
+            assert!(
+                self_rep.non_white_ratio >= min_ink_ratio,
+                "{sample} p{page_idx} looks unexpectedly blank: ink={:.4} < {min_ink_ratio}",
+                self_rep.non_white_ratio
+            );
+
+            // 2. Golden SSIM regression check
+            let golden_path = golden_dir.join(golden_name);
+            if update_golden {
+                std::fs::write(&golden_path, &png_a).expect("write golden png");
+            } else if golden_path.exists() {
+                let golden_bytes = std::fs::read(&golden_path).expect("read golden png");
+                let rep = crate::ssim::compute_png_ssim(&png_a, &golden_bytes)
+                    .unwrap_or_else(|e| panic!("ssim {golden_name}: {e}"));
+                assert!(
+                    rep.ssim >= 0.995,
+                    "visual regression detected on {sample} p{page_idx} ({golden_name}): SSIM={:.5} < 0.995 (mean_diff={:.2}, max_diff={})",
+                    rep.ssim,
+                    rep.mean_abs_diff,
+                    rep.max_abs_diff
+                );
+            } else {
+                panic!(
+                    "missing golden baseline {} — run `OXPAGE_UPDATE_GOLDEN=1 cargo test -p oxpage-testing public_ssim_visual_regression_corpus`",
+                    golden_path.display()
+                );
+            }
+        }
     }
 }

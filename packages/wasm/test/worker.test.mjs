@@ -3,13 +3,14 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { createOxPageWorker } from "../dist/index.js";
+import { createFontShardLoader, createOxPageWorker } from "../dist/index.js";
 import { attachOxPageWorker } from "../dist/worker-entry.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const wasmPath = path.resolve(__dirname, "../pkg/oxpage_wasm_bg.wasm");
 const samplesDir = path.resolve(__dirname, "../../../examples/samples");
 const fontPath = path.resolve(__dirname, "../../../assets/fonts/DejaVuSans.ttf");
+const cjkShardPath = path.resolve(__dirname, "../../../assets/fonts/DroidSansCJK-Common.ttf");
 
 test("OxPageWorker runs off-thread RPC for font loading, SVG/PNG rendering, and subsetted PDF export", async () => {
   const channel = new MessageChannel();
@@ -60,6 +61,47 @@ test("OxPageWorker runs off-thread RPC for font loading, SVG/PNG rendering, and 
     } finally {
       await csvDoc.dispose();
     }
+  } finally {
+    await worker.dispose();
+    detach();
+    channel.port2.close();
+  }
+});
+
+test("FontShardLoader lazily loads compact CJK font shard only when CJK text appears", async () => {
+  const channel = new MessageChannel();
+  const detach = attachOxPageWorker(channel.port2);
+  const wasmBytes = await readFile(wasmPath);
+  const latinBytes = await readFile(fontPath);
+  const cjkBytes = await readFile(cjkShardPath);
+
+  const worker = await createOxPageWorker({
+    worker: channel.port1,
+    wasm: wasmBytes,
+  });
+
+  try {
+    const loader = createFontShardLoader(worker, [
+      { id: "latin", source: latinBytes, stage: "core" },
+      {
+        id: "cjk-common",
+        source: cjkBytes,
+        stage: "cjk",
+        unicodeRanges: [[0x4e00, 0x9fff]],
+      },
+    ]);
+
+    await loader.ensureStage("core");
+    assert.deepEqual(loader.loadedShardIds, ["latin"]);
+
+    // ASCII text should NOT trigger CJK shard load
+    await loader.ensureForText("Hello oxpage 2027");
+    assert.equal(loader.isLoaded("cjk-common"), false);
+
+    // Chinese text triggers on-demand CJK shard load into the worker
+    const total = await loader.ensureForText("纯 Rust 文档排版引擎");
+    assert.equal(loader.isLoaded("cjk-common"), true);
+    assert.ok(total >= 2);
   } finally {
     await worker.dispose();
     detach();

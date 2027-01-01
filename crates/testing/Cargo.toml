@@ -10,16 +10,27 @@ description = "Automated regression harness for oxpage layout and rendering crat
 keywords.workspace = true
 categories.workspace = true
 
+[dependencies]
+oxpage-font.workspace = true
+ttf-parser.workspace = true
+subsetter.workspace = true
+encoding_rs.workspace = true
+read-fonts = "0.39"
+write-fonts = "0.48"
+
 [dev-dependencies]
+oxpage.workspace = true
 oxpage-model.workspace = true
 oxpage-docx.workspace = true
 oxpage-pptx.workspace = true
 oxpage-xlsx.workspace = true
+oxpage-legacy.workspace = true
 oxpage-font.workspace = true
 oxpage-drawing.workspace = true
 oxpage-layout.workspace = true
 oxpage-pagination.workspace = true
 oxpage-render.workspace = true
+image.workspace = true
 
 [lints]
 workspace = true

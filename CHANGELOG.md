@@ -5,6 +5,12 @@ All notable changes to `oxpage` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2027-01-01
+
+### Added
+- **Incremental CJK Font Sharding (`oxpage`, `oxpage.cc`)**: Added `createFontShardLoader()` / `FontShardLoader` in `oxpage` SDK for staged & Unicode-range on-demand font loading, plus pure-Rust GB2312 Level-1 CJK shard generator (`shard_cjk_font`) producing `DroidSansCJK-Common.ttf` (3,961 glyphs, **579 KB vs 4.03 MB — 85.6% smaller**, saving 3.45 MB on initial `oxpage.cc` visits).
+- **Public SSIM Visual Regression Suite (`oxpage-testing`)**: Added pure-Rust 8×8 windowed luminance SSIM engine (`crates/testing/src/ssim.rs`) and 7 deterministic bundled-font golden PNG baselines (`crates/testing/golden/*.png`) verified automatically in CI (`SSIM >= 0.995` and bit-identical reproducibility).
+
 ## [0.2.0] - 2027-01-01
 
 ### Added

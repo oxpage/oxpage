@@ -1,6 +1,8 @@
 # Roadmap
 
-## Completed (`v0.1.0` – `v0.2.0`)
+## Completed (`v0.1.0` – `v0.2.1`)
+- [x] **Incremental Font Sharding for WASM (`oxpage` / `oxpage.cc`)**: `createFontShardLoader()` staged & Unicode-range lazy loader + 579 KB GB2312 Level-1 CJK shard (`85.6%` smaller than full 4.03 MB CJK font)
+- [x] **Public SSIM Visual Regression Suite (`oxpage-testing`)**: Pure-Rust 8×8 windowed SSIM evaluator + 7 deterministic golden PNG baselines enforced in GitHub Actions CI (`SSIM >= 0.995`)
 - [x] **PDF TrueType Font Subsetting (`oxpage-render`)**: Automatically subsets embedded TrueType glyph tables (`FontFile2`) with compact glyph remapping + `/ToUnicode` preservation, shrinking exported PDFs by 10×–20×
 - [x] **Web Worker Adapter (`oxpage` / `oxpage/worker`)**: Off-main-thread `createOxPageWorker()` RPC client with zero-copy `Transferable` buffers so large multi-hundred-page documents keep browsers at 60fps
 - [x] **Pure-Rust WordprocessingML (`oxpage-docx`)**: Full style inheritance, `rustybuzz` shaping, CJK kinsoku & Chinese official/Founder (`方正`) font aliases, vertical table cells & textboxes (`tbRl`/`btLr`/`eaVert`), diagonal VML text & header/footer picture watermarks, cross-page tables, DrawingML/VML + `wpg:wgp` groups, OMML math, and dynamic fields
@@ -11,7 +13,6 @@
 - [x] **Legacy & Encrypted Containers (`oxpage-legacy`)**: CFBF/OLE2 decoders (`.doc`/`.xls`/`.ppt`), WPS container routing (`.wps`/`.et`/`.dps`), CSV/TSV UTF-8/GBK auto-detection, and MS-OFFCRYPTO Standard/Agile AES decryption
 - [x] **crates.io & npm Automated Releases**: All 16 publishable Rust crates (`oxpage`, `oxpage-cli`, and sub-crates) live on crates.io, `oxpage` WASM SDK live on npm, cross-platform CLI binaries on GitHub Releases, and zero-backend Playground at `https://oxpage.cc/`
 
-## Next Milestones (`v0.2.x`+)
-- [ ] **Incremental Font Sharding for WASM**: Built-in on-demand CJK/Latin open-source metric-compatible font subset loader
-- [ ] **Public Visual Regression Suite**: Open synthetic corpus with automated SSIM & layout-coordinate CI tracking
+## Next Milestones (`v0.3.x`)
 - [ ] **Additional Chart & Layout Polish**: 3D perspective charts, complex RTL/Indic script coverage, and extended SmartArt diagram variants
+- [ ] **Expanded Legacy Office Fidelity**: Embedded OLE charts/equations and encrypted binary `.doc`/`.xls` decryption

@@ -231,6 +231,14 @@ export async function createOxPage(options: CreateOxPageOptions = {}): Promise<O
 }
 
 export {
+  createFontShardLoader,
+  FontShardLoader,
+  type CreateFontShardLoaderOptions,
+  type FontLoadTarget,
+  type FontShard,
+} from "./font-shards.js";
+
+export {
   createOxPageWorker,
   OxPageWorker,
   OxPageWorkerHandle,
