@@ -308,6 +308,7 @@ struct GdiFont {
     height_logical: f64,
     bold: bool,
     italic: bool,
+    charset: u8,
 }
 
 impl Default for GdiFont {
@@ -317,6 +318,7 @@ impl Default for GdiFont {
             height_logical: 12.0,
             bold: false,
             italic: false,
+            charset: 1, // DEFAULT_CHARSET
         }
     }
 }
@@ -763,6 +765,7 @@ const EMR_FILLPATH: u32 = 62;
 const EMR_STROKEANDFILLPATH: u32 = 63;
 const EMR_STROKEPATH: u32 = 64;
 const EMR_EXTCREATEFONTINDIRECTW: u32 = 82;
+const EMR_EXTTEXTOUTA: u32 = 83;
 const EMR_EXTTEXTOUTW: u32 = 84;
 const EMR_POLYBEZIER16: u32 = 85;
 const EMR_POLYGON16: u32 = 86;
@@ -1007,6 +1010,7 @@ fn decode_emf(bytes: &[u8], bbox_pt: [f64; 4], transform: Affine2D) -> Option<Ve
                     (rec.u32_at(8), rec.i32_at(12), rec.i32_at(28), rec.u8_at(32))
                     && objects.len() < MAX_OBJECTS
                 {
+                    let charset = rec.u8_at(35).unwrap_or(1);
                     let mut utf16 = Vec::new();
                     for i in 0..32 {
                         let Some(cu) = rec.u16_at(40 + i * 2) else {
@@ -1029,6 +1033,7 @@ fn decode_emf(bytes: &[u8], bbox_pt: [f64; 4], transform: Affine2D) -> Option<Ve
                             height_logical: f64::from(if height == 0 { 12 } else { height.abs() }),
                             bold: weight >= 600,
                             italic: italic != 0,
+                            charset,
                         }),
                     );
                 }
@@ -1326,6 +1331,28 @@ fn decode_emf(bytes: &[u8], bbox_pt: [f64; 4], transform: Affine2D) -> Option<Ve
                 let ops = std::mem::take(&mut active_path);
                 emit_fill_and_stroke(&mut cmds, ops, &dc, &mapper, true, true);
             }
+            EMR_EXTTEXTOUTA => {
+                if let (Some(rx), Some(ry), Some(n_chars), Some(off_str)) = (
+                    rec.i32_at(36),
+                    rec.i32_at(40),
+                    rec.u32_at(44),
+                    rec.u32_at(48),
+                ) {
+                    let count = (n_chars as usize).min(MAX_POINTS_PER_RECORD);
+                    let off = off_str as usize;
+                    if let Some(raw_str) = rec.subslice(off, count) {
+                        let text = decode_gdi_ansi_text(raw_str, dc.font.charset);
+                        emit_metafile_text(
+                            &mut cmds,
+                            &dc,
+                            &mapper,
+                            f64::from(rx),
+                            f64::from(ry),
+                            text,
+                        );
+                    }
+                }
+            }
             EMR_EXTTEXTOUTW => {
                 if let (Some(rx), Some(ry), Some(n_chars), Some(off_str)) = (
                     rec.i32_at(36),
@@ -1405,6 +1432,103 @@ fn decode_latin1(raw: &[u8]) -> String {
         .take_while(|&&b| b != 0)
         .map(|&b| char::from(b))
         .collect()
+}
+
+/// Windows GDI `LogFont.lfCharSet` values used by WMF/EMF text records.
+const GDI_SYMBOL_CHARSET: u8 = 2;
+const GDI_SHIFTJIS_CHARSET: u8 = 128;
+const GDI_HANGEUL_CHARSET: u8 = 129;
+const GDI_GB2312_CHARSET: u8 = 134;
+const GDI_CHINESEBIG5_CHARSET: u8 = 136;
+
+/// Decode a Windows GDI ANSI/MBCS byte slice from WMF (`META_TEXTOUT` / `META_EXTTEXTOUT` /
+/// `META_CREATEFONTINDIRECT`) or EMF (`EMR_EXTTEXTOUTA`), honoring `lfCharSet` (including
+/// `GB2312_CHARSET = 134` for CP936/GBK) and falling back to strict valid-GBK detection with a
+/// safe Latin-1 fallback when `DEFAULT_CHARSET` / `ANSI_CHARSET` carries Chinese labels.
+fn decode_gdi_ansi_text(raw: &[u8], charset: u8) -> String {
+    let trimmed = match raw.iter().position(|&b| b == 0) {
+        Some(pos) => &raw[..pos],
+        None => raw,
+    };
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.is_ascii() {
+        return trimmed.iter().map(|&b| char::from(b)).collect();
+    }
+
+    match charset {
+        // Preserve raw 0x00..=0xFF code points for Symbol / MT Extra / Wingdings fonts.
+        GDI_SYMBOL_CHARSET => return trimmed.iter().map(|&b| char::from(b)).collect(),
+        GDI_GB2312_CHARSET => {
+            let (cow, _) = encoding_rs::GBK.decode_without_bom_handling(trimmed);
+            return cow.into_owned();
+        }
+        GDI_CHINESEBIG5_CHARSET => {
+            let (cow, _) = encoding_rs::BIG5.decode_without_bom_handling(trimmed);
+            return cow.into_owned();
+        }
+        GDI_SHIFTJIS_CHARSET => {
+            let (cow, _) = encoding_rs::SHIFT_JIS.decode_without_bom_handling(trimmed);
+            return cow.into_owned();
+        }
+        GDI_HANGEUL_CHARSET => {
+            let (cow, _) = encoding_rs::EUC_KR.decode_without_bom_handling(trimmed);
+            return cow.into_owned();
+        }
+        _ => {}
+    }
+
+    // For ANSI_CHARSET (0) / DEFAULT_CHARSET (1) / unspecified: detect valid GBK multi-byte
+    // Chinese/fullwidth/math-symbol text without misdecoding single-byte Latin-1 accents.
+    if looks_like_valid_gbk(trimmed)
+        && let Some(decoded) =
+            encoding_rs::GBK.decode_without_bom_handling_and_without_replacement(trimmed)
+    {
+        let has_expected_gbk_char = decoded.chars().filter(|c| !c.is_ascii()).all(|c| {
+            let u = c as u32;
+            matches!(
+                u,
+                0x00B0..=0x00F7 // ° ± × ÷ etc. encoded in GB2312
+                    | 0x0391..=0x03C9 // Greek letters (α β γ π Δ etc.) in GB2312
+                    | 0x2010..=0x26FF // CJK punctuation, arrows, math/geometry symbols (∠ ⊥ ∥ △)
+                    | 0x3000..=0x30FF // CJK symbols/punctuation & kana
+                    | 0x4E00..=0x9FFF // CJK Unified Ideographs
+                    | 0xFF00..=0xFFEF // Fullwidth ASCII & punctuation
+            )
+        });
+        if has_expected_gbk_char {
+            return decoded.into_owned();
+        }
+    }
+
+    decode_latin1(trimmed)
+}
+
+/// Returns `true` when `bytes` contains at least one valid 2-byte GBK sequence and every
+/// non-ASCII byte cleanly pairs as `[0x81..=0xFE][0x40..=0x7E | 0x80..=0xFE]`.
+fn looks_like_valid_gbk(bytes: &[u8]) -> bool {
+    let mut i = 0usize;
+    let mut pairs = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b < 0x80 {
+            i += 1;
+        } else if (0x81..=0xFE).contains(&b) {
+            let Some(&trail) = bytes.get(i + 1) else {
+                return false;
+            };
+            if (0x40..=0x7E).contains(&trail) || (0x80..=0xFE).contains(&trail) {
+                pairs += 1;
+                i += 2;
+            } else {
+                return false;
+            }
+        } else {
+            return false;
+        }
+    }
+    pairs > 0
 }
 
 fn decode_wmf(bytes: &[u8], bbox_pt: [f64; 4], transform: Affine2D) -> Option<Vec<SceneCmd>> {
@@ -1543,8 +1667,9 @@ fn decode_wmf(bytes: &[u8], bbox_pt: [f64; 4], transform: Affine2D) -> Option<Ve
                 if let (Some(height), Some(weight), Some(italic)) =
                     (rec.i16_at(6), rec.i16_at(14), rec.u8_at(16))
                 {
+                    let charset = rec.u8_at(19).unwrap_or(1);
                     let face_raw = rec.data.get(24..).unwrap_or(&[]);
-                    let family = decode_latin1(face_raw);
+                    let family = decode_gdi_ansi_text(face_raw, charset);
                     wmf_alloc_object(
                         &mut objects,
                         GdiObject::Font(GdiFont {
@@ -1556,6 +1681,7 @@ fn decode_wmf(bytes: &[u8], bbox_pt: [f64; 4], transform: Affine2D) -> Option<Ve
                             height_logical: f64::from(if height == 0 { 12 } else { height.abs() }),
                             bold: weight >= 600,
                             italic: italic != 0,
+                            charset,
                         }),
                     );
                 }
@@ -1731,7 +1857,7 @@ fn decode_wmf(bytes: &[u8], bbox_pt: [f64; 4], transform: Affine2D) -> Option<Ve
                         rec.i16_at(8 + padded),
                         rec.i16_at(10 + padded),
                     ) {
-                        let text = decode_latin1(raw_str);
+                        let text = decode_gdi_ansi_text(raw_str, dc.font.charset);
                         emit_metafile_text(
                             &mut cmds,
                             &dc,
@@ -1751,7 +1877,7 @@ fn decode_wmf(bytes: &[u8], bbox_pt: [f64; 4], transform: Affine2D) -> Option<Ve
                 {
                     let str_off = if (opts & 0x0006) != 0 { 22 } else { 14 };
                     if let Some(raw_str) = rec.subslice(str_off, len as usize) {
-                        let text = decode_latin1(raw_str);
+                        let text = decode_gdi_ansi_text(raw_str, dc.font.charset);
                         emit_metafile_text(
                             &mut cmds,
                             &dc,
@@ -1768,4 +1894,222 @@ fn decode_wmf(bytes: &[u8], bbox_pt: [f64; 4], transform: Affine2D) -> Option<Ve
     }
 
     Some(cmds)
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn push_wmf_rec(buf: &mut Vec<u8>, func: u16, payload: &[u8]) {
+        let mut padded = payload.to_vec();
+        if !padded.len().is_multiple_of(2) {
+            padded.push(0);
+        }
+        let words = (3 + padded.len() / 2) as u32;
+        buf.extend_from_slice(&words.to_le_bytes());
+        buf.extend_from_slice(&func.to_le_bytes());
+        buf.extend_from_slice(&padded);
+    }
+
+    fn build_wmf_font_payload(height: i16, charset: u8, face_bytes: &[u8]) -> Vec<u8> {
+        let mut p = Vec::new();
+        p.extend_from_slice(&height.to_le_bytes()); // 0..2 height
+        p.extend_from_slice(&0i16.to_le_bytes()); // 2..4 width
+        p.extend_from_slice(&0i16.to_le_bytes()); // 4..6 escapement
+        p.extend_from_slice(&0i16.to_le_bytes()); // 6..8 orientation
+        p.extend_from_slice(&400i16.to_le_bytes()); // 8..10 weight
+        p.push(0); // 10 italic
+        p.push(0); // 11 underline
+        p.push(0); // 12 strikeout
+        p.push(charset); // 13 charset (rec offset 19)
+        p.extend_from_slice(&[0, 0, 0, 0]); // 14..18 precision/quality/pitch
+        p.extend_from_slice(face_bytes);
+        p.push(0);
+        p
+    }
+
+    fn build_wmf_header(records_payload: &[u8]) -> Vec<u8> {
+        let mut buf = Vec::new();
+        // Aldus placeable header (22 bytes)
+        buf.extend_from_slice(&0x9AC6_CDD7u32.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes());
+        buf.extend_from_slice(&0i16.to_le_bytes());
+        buf.extend_from_slice(&0i16.to_le_bytes());
+        buf.extend_from_slice(&400i16.to_le_bytes());
+        buf.extend_from_slice(&200i16.to_le_bytes());
+        buf.extend_from_slice(&1440u16.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes());
+        // Standard WMF header (18 bytes)
+        let total_words = (9 + records_payload.len() / 2) as u32;
+        buf.extend_from_slice(&1u16.to_le_bytes()); // type = memory
+        buf.extend_from_slice(&9u16.to_le_bytes()); // header size in words
+        buf.extend_from_slice(&0x0300u16.to_le_bytes()); // version
+        buf.extend_from_slice(&total_words.to_le_bytes());
+        buf.extend_from_slice(&4u16.to_le_bytes()); // num objects
+        buf.extend_from_slice(&64u32.to_le_bytes()); // max record
+        buf.extend_from_slice(&0u16.to_le_bytes()); // no params
+        buf.extend_from_slice(records_payload);
+        buf
+    }
+
+    #[test]
+    fn wmf_gbk_text_and_font_name_decoding() {
+        let (gbk_font, _, _) = encoding_rs::GBK.encode("宋体");
+        let (gbk_text1, _, _) = encoding_rs::GBK.encode("三角形ABC");
+        let (gbk_text2, _, _) = encoding_rs::GBK.encode("物理公式：解");
+        let (gbk_default_text, _, _) = encoding_rs::GBK.encode("勾股定理");
+
+        let mut recs = Vec::new();
+        // Window org/ext (0,0)-(400,200)
+        push_wmf_rec(&mut recs, META_SETWINDOWORG, &[0, 0, 0, 0]);
+        let mut ext = Vec::new();
+        ext.extend_from_slice(&200i16.to_le_bytes());
+        ext.extend_from_slice(&400i16.to_le_bytes());
+        push_wmf_rec(&mut recs, META_SETWINDOWEXT, &ext);
+
+        // Slot 0: GB2312_CHARSET (134) font named "宋体"
+        let font0 = build_wmf_font_payload(-24, GDI_GB2312_CHARSET, &gbk_font);
+        push_wmf_rec(&mut recs, META_CREATEFONTINDIRECT, &font0);
+        push_wmf_rec(&mut recs, META_SELECTOBJECT, &0u16.to_le_bytes());
+
+        // META_TEXTOUT "三角形ABC"
+        let mut to = Vec::new();
+        to.extend_from_slice(&(gbk_text1.len() as i16).to_le_bytes());
+        to.extend_from_slice(&gbk_text1);
+        if gbk_text1.len() % 2 != 0 {
+            to.push(0);
+        }
+        to.extend_from_slice(&50i16.to_le_bytes()); // y
+        to.extend_from_slice(&20i16.to_le_bytes()); // x
+        push_wmf_rec(&mut recs, META_TEXTOUT, &to);
+
+        // META_EXTTEXTOUT "物理公式：解"
+        let mut eto = Vec::new();
+        eto.extend_from_slice(&100i16.to_le_bytes()); // y
+        eto.extend_from_slice(&20i16.to_le_bytes()); // x
+        eto.extend_from_slice(&(gbk_text2.len() as i16).to_le_bytes());
+        eto.extend_from_slice(&0u16.to_le_bytes()); // fw_opts = 0 (no rect)
+        eto.extend_from_slice(&gbk_text2);
+        push_wmf_rec(&mut recs, META_EXTTEXTOUT, &eto);
+
+        // Slot 1: DEFAULT_CHARSET (1) font carrying valid GBK "勾股定理"
+        let font1 = build_wmf_font_payload(-20, 1, b"SimHei");
+        push_wmf_rec(&mut recs, META_CREATEFONTINDIRECT, &font1);
+        push_wmf_rec(&mut recs, META_SELECTOBJECT, &1u16.to_le_bytes());
+        let mut to2 = Vec::new();
+        to2.extend_from_slice(&(gbk_default_text.len() as i16).to_le_bytes());
+        to2.extend_from_slice(&gbk_default_text);
+        if gbk_default_text.len() % 2 != 0 {
+            to2.push(0);
+        }
+        to2.extend_from_slice(&140i16.to_le_bytes());
+        to2.extend_from_slice(&20i16.to_le_bytes());
+        push_wmf_rec(&mut recs, META_TEXTOUT, &to2);
+
+        // Slot 2: ANSI_CHARSET (0) font with single-byte Latin-1 "caf\xE9 \xB1 5"
+        let font2 = build_wmf_font_payload(-18, 0, b"Arial");
+        push_wmf_rec(&mut recs, META_CREATEFONTINDIRECT, &font2);
+        push_wmf_rec(&mut recs, META_SELECTOBJECT, &2u16.to_le_bytes());
+        let latin1_bytes = b"caf\xE9 \xB1 5";
+        let mut to3 = Vec::new();
+        to3.extend_from_slice(&(latin1_bytes.len() as i16).to_le_bytes());
+        to3.extend_from_slice(latin1_bytes);
+        if !latin1_bytes.len().is_multiple_of(2) {
+            to3.push(0);
+        }
+        to3.extend_from_slice(&170i16.to_le_bytes());
+        to3.extend_from_slice(&20i16.to_le_bytes());
+        push_wmf_rec(&mut recs, META_TEXTOUT, &to3);
+
+        // Slot 3: SYMBOL_CHARSET (2) preserves raw bytes for MathType Symbol/MT Extra
+        let font3 = build_wmf_font_payload(-18, GDI_SYMBOL_CHARSET, b"Symbol");
+        push_wmf_rec(&mut recs, META_CREATEFONTINDIRECT, &font3);
+        push_wmf_rec(&mut recs, META_SELECTOBJECT, &3u16.to_le_bytes());
+        let sym_bytes = [0xD6u8, 0xD0u8]; // would look like GBK "中" if charset weren't respected
+        let mut to4 = Vec::new();
+        to4.extend_from_slice(&(sym_bytes.len() as i16).to_le_bytes());
+        to4.extend_from_slice(&sym_bytes);
+        to4.extend_from_slice(&190i16.to_le_bytes());
+        to4.extend_from_slice(&20i16.to_le_bytes());
+        push_wmf_rec(&mut recs, META_TEXTOUT, &to4);
+
+        push_wmf_rec(&mut recs, META_EOF, &[]);
+        let wmf = build_wmf_header(&recs);
+
+        let cmds = decode_metafile_to_scene(&wmf, [0.0, 0.0, 400.0, 200.0], Affine2D::identity())
+            .expect("decode gbk wmf");
+        let texts: Vec<(&str, &str)> = cmds
+            .iter()
+            .filter_map(|c| match c {
+                SceneCmd::DrawText(t) => Some((t.font.as_str(), t.text.as_str())),
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(texts.len(), 5);
+        assert_eq!(texts[0], ("宋体", "三角形ABC"));
+        assert_eq!(texts[1], ("宋体", "物理公式：解"));
+        assert_eq!(texts[2], ("SimHei", "勾股定理"));
+        assert_eq!(texts[3], ("Arial", "café ± 5"));
+        assert_eq!(texts[4], ("Symbol", "\u{00D6}\u{00D0}"));
+    }
+
+    #[test]
+    fn emf_exttextouta_gbk_decoding() {
+        fn push_emf_rec(buf: &mut Vec<u8>, rtype: u32, payload: &[u8]) {
+            let mut padded = payload.to_vec();
+            while !padded.len().is_multiple_of(4) {
+                padded.push(0);
+            }
+            let rsize = (8 + padded.len()) as u32;
+            buf.extend_from_slice(&rtype.to_le_bytes());
+            buf.extend_from_slice(&rsize.to_le_bytes());
+            buf.extend_from_slice(&padded);
+        }
+
+        let mut emf = Vec::new();
+        // EMR_HEADER (88 bytes)
+        let mut hdr = vec![0u8; 80];
+        // Bounds: (0, 0, 300, 100)
+        hdr[8..12].copy_from_slice(&300i32.to_le_bytes());
+        hdr[12..16].copy_from_slice(&100i32.to_le_bytes());
+        // Signature " EMF" at record offset 40 -> payload offset 32
+        hdr[32..36].copy_from_slice(&0x464D_4520u32.to_le_bytes());
+        push_emf_rec(&mut emf, EMR_HEADER, &hdr);
+
+        // EMR_EXTCREATEFONTINDIRECTW (ih=1, lfCharSet=134 at rec offset 35 -> payload offset 27)
+        let mut fpay = vec![0u8; 104];
+        fpay[0..4].copy_from_slice(&1u32.to_le_bytes()); // ihFont = 1
+        fpay[4..8].copy_from_slice(&(-24i32).to_le_bytes()); // lfHeight
+        fpay[20..24].copy_from_slice(&400i32.to_le_bytes()); // lfWeight
+        fpay[27] = GDI_GB2312_CHARSET; // lfCharSet
+        let face_u16: Vec<u16> = "SimSun".encode_utf16().collect();
+        for (i, cu) in face_u16.iter().enumerate() {
+            fpay[32 + i * 2..34 + i * 2].copy_from_slice(&cu.to_le_bytes());
+        }
+        push_emf_rec(&mut emf, EMR_EXTCREATEFONTINDIRECTW, &fpay);
+        push_emf_rec(&mut emf, EMR_SELECTOBJECT, &1u32.to_le_bytes());
+
+        // EMR_EXTTEXTOUTA with GBK "化学方程式"
+        let (gbk_bytes, _, _) = encoding_rs::GBK.encode("化学方程式");
+        let mut eto = vec![0u8; 68]; // record header 8 + 68 = 76 -> offString = 76
+        eto[28..32].copy_from_slice(&10i32.to_le_bytes()); // rx at rec offset 36
+        eto[32..36].copy_from_slice(&40i32.to_le_bytes()); // ry at rec offset 40
+        eto[36..40].copy_from_slice(&(gbk_bytes.len() as u32).to_le_bytes()); // nChars at rec offset 44
+        eto[40..44].copy_from_slice(&76u32.to_le_bytes()); // offString at rec offset 48
+        eto.extend_from_slice(&gbk_bytes);
+        push_emf_rec(&mut emf, EMR_EXTTEXTOUTA, &eto);
+
+        push_emf_rec(&mut emf, EMR_EOF, &[0u8; 12]);
+
+        let cmds = decode_metafile_to_scene(&emf, [0.0, 0.0, 300.0, 100.0], Affine2D::identity())
+            .expect("decode gbk emf");
+        assert!(
+            cmds.iter()
+                .any(|c| matches!(c, SceneCmd::DrawText(t) if t.text == "化学方程式" && t.font == "SimSun")),
+            "expected decoded GBK EMF text '化学方程式', got: {cmds:?}"
+        );
+    }
 }

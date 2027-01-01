@@ -934,6 +934,44 @@ pub enum OmmlNode {
         #[serde(default)]
         col_aligns: Vec<MathColAlign>,
     },
+    Acc {
+        chr: String,
+        base: Box<OmmlNode>,
+    },
+    Bar {
+        top: bool,
+        base: Box<OmmlNode>,
+    },
+    Func {
+        name: Box<OmmlNode>,
+        arg: Box<OmmlNode>,
+    },
+    Lim {
+        is_upper: bool,
+        base: Box<OmmlNode>,
+        lim: Box<OmmlNode>,
+    },
+    PreSubSup {
+        sub: Option<Box<OmmlNode>>,
+        sup: Option<Box<OmmlNode>>,
+        base: Box<OmmlNode>,
+    },
+    GroupChr {
+        chr: String,
+        pos_top: bool,
+        base: Box<OmmlNode>,
+    },
+    BorderBox {
+        base: Box<OmmlNode>,
+        #[serde(default)]
+        hide_top: bool,
+        #[serde(default)]
+        hide_bot: bool,
+        #[serde(default)]
+        hide_left: bool,
+        #[serde(default)]
+        hide_right: bool,
+    },
 }
 
 // ---------- Unified Page Layout Tree & Display List ----------

@@ -879,15 +879,41 @@ fn parse_tree_child(
             }
         }
         "AlternateContent" => {
-            // Prefer Choice, fall back to Fallback
-            if let Some(branch) = node.child("Choice").or_else(|| node.child("Fallback")) {
-                for c in &branch.children {
+            // Try matching mc:Choice branches only when their `Requires` prefixes are not
+            // known-unsupported (e.g. legacy VML `v`); always fall back to mc:Fallback whenever
+            // Choice yields zero supported elements.
+            let before = out.len();
+            for choice in node.children_by("Choice") {
+                if is_mc_choice_supported(choice.attr("Requires")) {
+                    for c in &choice.children {
+                        parse_tree_child(c, rels, files, out);
+                    }
+                    if out.len() > before {
+                        break;
+                    }
+                }
+            }
+            if out.len() == before
+                && let Some(fallback) = node.child("Fallback")
+            {
+                for c in &fallback.children {
                     parse_tree_child(c, rels, files, out);
                 }
             }
         }
         _ => {}
     }
+}
+
+/// Returns `false` when an `mc:Choice` `Requires` attribute explicitly depends on a namespace
+/// that cannot be rendered directly in the PPTX shape tree (such as VML `v`), forcing fallback
+/// to `mc:Fallback` when available.
+fn is_mc_choice_supported(requires: Option<&str>) -> bool {
+    let Some(req) = requires else {
+        return true;
+    };
+    !req.split_whitespace()
+        .any(|prefix| prefix.eq_ignore_ascii_case("v"))
 }
 
 fn parse_nv_common(nv: Option<&XmlNode>) -> (String, String, Option<PlaceholderRef>, bool) {
@@ -1228,6 +1254,87 @@ fn parse_graphic_frame(
         })));
     }
 
+    // 4. OLE Object (`p:oleObj`, optionally wrapped in `mc:AlternateContent`) -> extract
+    //    embedded `<p:pic>` fallback preview image (MathType, ChemDraw, embedded Excel, etc.)
+    //    and position it within the graphic frame's `xfrm` bounds.
+    if let Some(mut pic) = extract_ole_preview_picture(graphic_data, rels) {
+        if xfrm.has_ext && xfrm.ext_cx > 0 && xfrm.ext_cy > 0 {
+            pic.xfrm = xfrm;
+        }
+        if pic.id.is_empty() || pic.id == "0" {
+            pic.id = id;
+        }
+        if pic.name.is_empty() {
+            pic.name = name;
+        }
+        pic.hidden = hidden || pic.hidden;
+        return Some(SlideElement::Picture(Box::new(pic)));
+    }
+
+    None
+}
+
+/// Extract a `<p:pic>` preview image from an OLE graphicData subtree, handling both direct
+/// `<p:oleObj><p:pic>...</p:pic></p:oleObj>` and `<mc:AlternateContent>` wrappers where the
+/// preview `<p:pic>` typically lives inside `<mc:Fallback><p:oleObj><p:pic>` (or `<mc:Fallback><p:pic>`).
+fn extract_ole_preview_picture(
+    graphic_data: &XmlNode,
+    rels: &HashMap<String, RelEntry>,
+) -> Option<PictureNode> {
+    fn find_pic_in_ole_container(
+        node: &XmlNode,
+        rels: &HashMap<String, RelEntry>,
+    ) -> Option<PictureNode> {
+        match node.tag.as_str() {
+            "pic" => parse_picture_node(node, rels),
+            "oleObj" => {
+                for ch in &node.children {
+                    if let Some(pic) = find_pic_in_ole_container(ch, rels) {
+                        return Some(pic);
+                    }
+                }
+                None
+            }
+            "AlternateContent" => {
+                // Check supported Choice branches first, then always fall back to Fallback
+                // (standard PowerPoint/WPS MathType emits `<mc:Choice Requires="v">` with VML
+                // `spid` and puts the raster/EMF/WMF `<p:pic>` preview inside `<mc:Fallback>`).
+                for choice in node.children_by("Choice") {
+                    if is_mc_choice_supported(choice.attr("Requires")) {
+                        for ch in &choice.children {
+                            if let Some(pic) = find_pic_in_ole_container(ch, rels) {
+                                return Some(pic);
+                            }
+                        }
+                    }
+                }
+                if let Some(fallback) = node.child("Fallback") {
+                    for ch in &fallback.children {
+                        if let Some(pic) = find_pic_in_ole_container(ch, rels) {
+                            return Some(pic);
+                        }
+                    }
+                }
+                // Last resort: check any Choice branch regardless of Requires in case a
+                // non-standard producer placed `<p:pic>` inside Choice only.
+                for choice in node.children_by("Choice") {
+                    for ch in &choice.children {
+                        if let Some(pic) = find_pic_in_ole_container(ch, rels) {
+                            return Some(pic);
+                        }
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    for ch in &graphic_data.children {
+        if let Some(pic) = find_pic_in_ole_container(ch, rels) {
+            return Some(pic);
+        }
+    }
     None
 }
 
@@ -2282,8 +2389,16 @@ fn parse_omml_node(node: &XmlNode) -> Option<OmmlNode> {
                 .and_then(|c| c.attr("val"))
                 .unwrap_or(")")
                 .to_string();
+            // ECMA-376 §22.1.2.95: default `sepChr` when omitted is "|".
+            let sep = pr
+                .and_then(|p| p.child("sepChr"))
+                .and_then(|c| c.attr("val"))
+                .unwrap_or("|");
             let mut inner_items = Vec::new();
-            for e in node.children_by("e") {
+            for (idx, e) in node.children_by("e").enumerate() {
+                if idx > 0 && !sep.is_empty() {
+                    inner_items.push(OmmlNode::Run(sep.to_string()));
+                }
                 inner_items.push(parse_omml_children(e));
             }
             let inner = if inner_items.len() == 1 {
@@ -2297,6 +2412,135 @@ fn parse_omml_node(node: &XmlNode) -> Option<OmmlNode> {
                 inner: Box::new(inner),
             })
         }
+        "acc" => {
+            // ECMA-376 §22.1.2.1: default accent character is combining circumflex (U+0302).
+            let chr = node
+                .child("accPr")
+                .and_then(|p| p.child("chr"))
+                .and_then(|c| c.attr("val"))
+                .filter(|s| !s.is_empty())
+                .unwrap_or("\u{0302}")
+                .to_string();
+            let base = node
+                .child("e")
+                .map(parse_omml_children)
+                .unwrap_or_else(|| OmmlNode::Row(Vec::new()));
+            Some(OmmlNode::Acc {
+                chr,
+                base: Box::new(base),
+            })
+        }
+        "bar" => {
+            // ECMA-376 §22.1.2.7: default `barPr/pos` is `"top"`.
+            let pos = node
+                .child("barPr")
+                .and_then(|p| p.child("pos"))
+                .and_then(|c| c.attr("val"))
+                .unwrap_or("top");
+            let top = !pos.eq_ignore_ascii_case("bot");
+            let base = node
+                .child("e")
+                .map(parse_omml_children)
+                .unwrap_or_else(|| OmmlNode::Row(Vec::new()));
+            Some(OmmlNode::Bar {
+                top,
+                base: Box::new(base),
+            })
+        }
+        "func" => {
+            let name = node
+                .child("fName")
+                .map(parse_omml_children)
+                .unwrap_or_else(|| OmmlNode::Row(Vec::new()));
+            let arg = node
+                .child("e")
+                .map(parse_omml_children)
+                .unwrap_or_else(|| OmmlNode::Row(Vec::new()));
+            Some(OmmlNode::Func {
+                name: Box::new(name),
+                arg: Box::new(arg),
+            })
+        }
+        "limLow" | "limUpp" => {
+            let is_upper = node.tag == "limUpp";
+            let base = node
+                .child("e")
+                .map(parse_omml_children)
+                .unwrap_or_else(|| OmmlNode::Row(Vec::new()));
+            let lim = node
+                .child("lim")
+                .map(parse_omml_children)
+                .unwrap_or_else(|| OmmlNode::Row(Vec::new()));
+            Some(OmmlNode::Lim {
+                is_upper,
+                base: Box::new(base),
+                lim: Box::new(lim),
+            })
+        }
+        "sPre" => {
+            let sub = node
+                .child("sub")
+                .map(parse_omml_children)
+                .filter(|s| !matches!(s, OmmlNode::Row(v) if v.is_empty()))
+                .map(Box::new);
+            let sup = node
+                .child("sup")
+                .map(parse_omml_children)
+                .filter(|s| !matches!(s, OmmlNode::Row(v) if v.is_empty()))
+                .map(Box::new);
+            let base = node
+                .child("e")
+                .map(parse_omml_children)
+                .unwrap_or_else(|| OmmlNode::Row(Vec::new()));
+            Some(OmmlNode::PreSubSup {
+                sub,
+                sup,
+                base: Box::new(base),
+            })
+        }
+        "groupChr" => {
+            let pr = node.child("groupChrPr");
+            let pos_top = pr
+                .and_then(|p| p.child("pos"))
+                .and_then(|c| c.attr("val"))
+                .is_some_and(|v| v.eq_ignore_ascii_case("top"));
+            let default_chr = if pos_top { "\u{23DE}" } else { "\u{23DF}" };
+            let chr = pr
+                .and_then(|p| p.child("chr"))
+                .and_then(|c| c.attr("val"))
+                .filter(|s| !s.is_empty())
+                .unwrap_or(default_chr)
+                .to_string();
+            let base = node
+                .child("e")
+                .map(parse_omml_children)
+                .unwrap_or_else(|| OmmlNode::Row(Vec::new()));
+            Some(OmmlNode::GroupChr {
+                chr,
+                pos_top,
+                base: Box::new(base),
+            })
+        }
+        "borderBox" => {
+            let pr = node.child("borderBoxPr");
+            let parse_hide = |tag: &str| -> bool {
+                pr.and_then(|p| p.child(tag))
+                    .and_then(|c| c.attr_bool("val").or(Some(true)))
+                    .unwrap_or(false)
+            };
+            let base = node
+                .child("e")
+                .map(parse_omml_children)
+                .unwrap_or_else(|| OmmlNode::Row(Vec::new()));
+            Some(OmmlNode::BorderBox {
+                base: Box::new(base),
+                hide_top: parse_hide("hideTop"),
+                hide_bot: parse_hide("hideBot"),
+                hide_left: parse_hide("hideLeft"),
+                hide_right: parse_hide("hideRight"),
+            })
+        }
+        "box" | "phant" => node.child("e").map(parse_omml_children),
         "m" => {
             let mut col_aligns = Vec::new();
             if let Some(mcs) = node.child("mPr").and_then(|p| p.child("mcs")) {
@@ -2440,8 +2684,21 @@ fn parse_para_child_runs(ch: &XmlNode, runs: &mut Vec<TextRun>) {
             }
         }
         "AlternateContent" => {
-            if let Some(branch) = ch.child("Choice").or_else(|| ch.child("Fallback")) {
-                for bc in &branch.children {
+            let before = runs.len();
+            for choice in ch.children_by("Choice") {
+                if is_mc_choice_supported(choice.attr("Requires")) {
+                    for bc in &choice.children {
+                        parse_para_child_runs(bc, runs);
+                    }
+                    if runs.len() > before {
+                        break;
+                    }
+                }
+            }
+            if runs.len() == before
+                && let Some(fallback) = ch.child("Fallback")
+            {
+                for bc in &fallback.children {
                     parse_para_child_runs(bc, runs);
                 }
             }

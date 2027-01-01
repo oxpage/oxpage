@@ -2760,4 +2760,280 @@ mod tests {
         assert!((cx - 330.0).abs() < 1e-4, "expected cx=330, got {cx}");
         assert!((cy - 80.0).abs() < 1e-4, "expected cy=80, got {cy}");
     }
+
+    #[test]
+    fn test_ole_mathtype_preview_and_safe_alternate_content() {
+        let pres_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+  <p:sldSz cx="12192000" cy="6858000"/>
+</p:presentation>"#;
+
+        let pres_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+</Relationships>"#;
+
+        let slide_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+       xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+       xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+       xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+       xmlns:v="urn:schemas-microsoft-com:vml"
+       xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">
+  <p:cSld>
+    <p:spTree>
+      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+      <p:grpSpPr/>
+      <p:graphicFrame>
+        <p:nvGraphicFramePr><p:cNvPr id="10" name="MathTypeEq1"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+        <p:xfrm><a:off x="1270000" y="635000"/><a:ext cx="2540000" cy="635000"/></p:xfrm>
+        <a:graphic>
+          <a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">
+            <mc:AlternateContent>
+              <mc:Choice Requires="v">
+                <p:oleObj spid="_x0000_s1026" name="MathType 6.0 Equation" progId="Equation.DSMT4" r:id="rIdOle1">
+                  <p:embed/>
+                </p:oleObj>
+              </mc:Choice>
+              <mc:Fallback>
+                <p:oleObj name="MathType 6.0 Equation" progId="Equation.DSMT4" r:id="rIdOle1">
+                  <p:embed/>
+                  <p:pic>
+                    <p:nvPicPr><p:cNvPr id="0" name=""/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+                    <p:blipFill><a:blip r:embed="rIdImg1"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+                    <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></a:xfrm></p:spPr>
+                  </p:pic>
+                </p:oleObj>
+              </mc:Fallback>
+            </mc:AlternateContent>
+          </a:graphicData>
+        </a:graphic>
+      </p:graphicFrame>
+      <p:graphicFrame>
+        <p:nvGraphicFramePr><p:cNvPr id="11" name="ChemDrawObj"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+        <p:xfrm><a:off x="1270000" y="1905000"/><a:ext cx="1905000" cy="1270000"/></p:xfrm>
+        <a:graphic>
+          <a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">
+            <p:oleObj progId="ChemDraw.Document.6.0" r:id="rIdOle2">
+              <p:embed/>
+              <p:pic>
+                <p:nvPicPr><p:cNvPr id="0" name=""/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+                <p:blipFill><a:blip r:embed="rIdImg1"/></p:blipFill>
+                <p:spPr/>
+              </p:pic>
+            </p:oleObj>
+          </a:graphicData>
+        </a:graphic>
+      </p:graphicFrame>
+      <mc:AlternateContent>
+        <mc:Choice Requires="p14">
+          <p14:unsupportedWidget id="99"/>
+        </mc:Choice>
+        <mc:Fallback>
+          <p:sp>
+            <p:nvSpPr><p:cNvPr id="12" name="FallbackText"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+            <p:spPr><a:xfrm><a:off x="635000" y="3810000"/><a:ext cx="3810000" cy="635000"/></a:xfrm></p:spPr>
+            <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>FallbackVisible</a:t></a:r></a:p></p:txBody>
+          </p:sp>
+        </mc:Fallback>
+      </mc:AlternateContent>
+    </p:spTree>
+  </p:cSld>
+</p:sld>"#;
+
+        let slide_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/mathtype_preview.png"/>
+  <Relationship Id="rIdOle1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="../embeddings/oleObject1.bin"/>
+  <Relationship Id="rIdOle2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="../embeddings/oleObject2.bin"/>
+</Relationships>"#;
+
+        // Minimal 1x1 PNG header bytes (sufficient for media map + DrawImage emission)
+        let dummy_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+
+        let bytes = make_zip(&[
+            ("ppt/presentation.xml", pres_xml),
+            ("ppt/_rels/presentation.xml.rels", pres_rels),
+            ("ppt/slides/slide1.xml", slide_xml),
+            ("ppt/slides/_rels/slide1.xml.rels", slide_rels),
+            ("ppt/media/mathtype_preview.png", dummy_png),
+        ]);
+
+        let doc = parse_pptx_bytes(&bytes).expect("parse pptx");
+        assert_eq!(doc.slides.len(), 1);
+        let els = &doc.slides[0].elements;
+        assert_eq!(
+            els.len(),
+            3,
+            "expected 2 OLE preview pictures + 1 mc:Fallback shape"
+        );
+
+        // 1. MathType OLE inside mc:AlternateContent/mc:Fallback adopts graphicFrame xfrm
+        match &els[0] {
+            SlideElement::Picture(pic) => {
+                assert_eq!(pic.id, "10");
+                assert_eq!(pic.name, "MathTypeEq1");
+                assert_eq!(pic.media_key, "ppt/media/mathtype_preview.png");
+                assert_eq!(pic.xfrm.off_x, 1_270_000);
+                assert_eq!(pic.xfrm.off_y, 635_000);
+                assert_eq!(pic.xfrm.ext_cx, 2_540_000);
+                assert_eq!(pic.xfrm.ext_cy, 635_000);
+            }
+            other => panic!("expected Picture from MathType oleObj, got {other:?}"),
+        }
+
+        // 2. Direct ChemDraw p:oleObj adopts graphicFrame xfrm
+        match &els[1] {
+            SlideElement::Picture(pic) => {
+                assert_eq!(pic.name, "ChemDrawObj");
+                assert_eq!(pic.xfrm.ext_cx, 1_905_000);
+                assert_eq!(pic.xfrm.ext_cy, 1_270_000);
+            }
+            other => panic!("expected Picture from ChemDraw oleObj, got {other:?}"),
+        }
+
+        // 3. Layout emits DrawImage cmds at exact frame bounds and renders mc:Fallback text
+        let mut fonts = FontManager::new_empty();
+        let res = layout_presentation(&doc, &mut fonts);
+        let draw_imgs: Vec<[f64; 4]> = res.scene.pages[0]
+            .cmds
+            .iter()
+            .filter_map(|c| match c {
+                oxpage_model::SceneCmd::DrawImage {
+                    bbox_pt, media_key, ..
+                } if media_key == "ppt/media/mathtype_preview.png" => Some(*bbox_pt),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(draw_imgs.len(), 2);
+        // 1,270,000 EMU = 100pt, 635,000 EMU = 50pt, width 200pt, height 50pt
+        assert!((draw_imgs[0][0] - 100.0).abs() < 0.1);
+        assert!((draw_imgs[0][1] - 50.0).abs() < 0.1);
+        assert!((draw_imgs[0][2] - 300.0).abs() < 0.1);
+        assert!((draw_imgs[0][3] - 100.0).abs() < 0.1);
+
+        let fallback_rendered = res.scene.pages[0].cmds.iter().any(|c| {
+            matches!(c, oxpage_model::SceneCmd::DrawText(t) if t.text.contains("FallbackVisible"))
+        });
+        assert!(
+            fallback_rendered,
+            "mc:Fallback shape must render when mc:Choice yields no supported elements"
+        );
+    }
+
+    #[test]
+    fn test_k12_stem_omml_pptx_parsing_and_layout() {
+        let pres_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+  <p:sldSz cx="12192000" cy="6858000"/>
+</p:presentation>"#;
+
+        let pres_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+</Relationships>"#;
+
+        let slide_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+       xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+       xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"
+       xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+  <p:cSld>
+    <p:spTree>
+      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+      <p:grpSpPr/>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="2" name="StemMath"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="635000" y="635000"/><a:ext cx="10160000" cy="5080000"/></a:xfrm></p:spPr>
+        <p:txBody>
+          <a:bodyPr/>
+          <a:lstStyle/>
+          <a:p>
+            <a14:m>
+              <m:oMath>
+                <m:acc><m:accPr><m:chr m:val="&#x20D7;"/></m:accPr><m:e><m:r><m:t>AB</m:t></m:r></m:e></m:acc>
+                <m:bar><m:barPr><m:pos m:val="top"/></m:barPr><m:e><m:r><m:t>CD</m:t></m:r></m:e></m:bar>
+                <m:func>
+                  <m:fName><m:limLow><m:e><m:r><m:t>lim</m:t></m:r></m:e><m:lim><m:r><m:t>x&#x2192;0</m:t></m:r></m:lim></m:limLow></m:fName>
+                  <m:e><m:func><m:fName><m:r><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func></m:e>
+                </m:func>
+                <m:sPre><m:sub><m:r><m:t>6</m:t></m:r></m:sub><m:sup><m:r><m:t>14</m:t></m:r></m:sup><m:e><m:r><m:t>C</m:t></m:r></m:e></m:sPre>
+                <m:groupChr><m:groupChrPr><m:chr m:val="&#x23DF;"/><m:pos m:val="bot"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+                <m:borderBox><m:e><m:r><m:t>E=mc</m:t></m:r></m:e></m:borderBox>
+                <m:d><m:dPr><m:begChr m:val="("/><m:sepChr m:val=","/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>u</m:t></m:r></m:e><m:e><m:r><m:t>v</m:t></m:r></m:e></m:d>
+              </m:oMath>
+            </a14:m>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+    </p:spTree>
+  </p:cSld>
+</p:sld>"#;
+
+        let bytes = make_zip(&[
+            ("ppt/presentation.xml", pres_xml),
+            ("ppt/_rels/presentation.xml.rels", pres_rels),
+            ("ppt/slides/slide1.xml", slide_xml),
+        ]);
+
+        let doc = parse_pptx_bytes(&bytes).expect("parse stem pptx");
+        let SlideElement::Shape(sp) = &doc.slides[0].elements[0] else {
+            panic!("expected shape");
+        };
+        let omml = sp.text_body.as_ref().expect("txBody").paragraphs[0].runs[0]
+            .math
+            .as_ref()
+            .expect("omml math");
+
+        let oxpage_model::OmmlNode::Row(items) = omml else {
+            panic!("expected OmmlNode::Row, got {omml:?}");
+        };
+        assert_eq!(items.len(), 7, "all 7 K-12 STEM OMML constructs must parse");
+        assert!(matches!(items[0], oxpage_model::OmmlNode::Acc { .. }));
+        assert!(matches!(
+            items[1],
+            oxpage_model::OmmlNode::Bar { top: true, .. }
+        ));
+        assert!(matches!(items[2], oxpage_model::OmmlNode::Func { .. }));
+        assert!(matches!(items[3], oxpage_model::OmmlNode::PreSubSup { .. }));
+        assert!(matches!(
+            items[4],
+            oxpage_model::OmmlNode::GroupChr { pos_top: false, .. }
+        ));
+        assert!(matches!(items[5], oxpage_model::OmmlNode::BorderBox { .. }));
+        assert!(matches!(items[6], oxpage_model::OmmlNode::Delim { .. }));
+
+        let mut fonts = FontManager::new_empty();
+        let res = layout_presentation(&doc, &mut fonts);
+        let all_text: String = res.scene.pages[0]
+            .cmds
+            .iter()
+            .filter_map(|c| match c {
+                oxpage_model::SceneCmd::DrawText(t) => Some(t.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        for expected in [
+            "AB", "CD", "lim", "sin", "14", "6", "C", "a+b", "E=mc", "u,v",
+        ] {
+            assert!(
+                all_text.contains(expected),
+                "expected '{expected}' in laid-out OMML text, got: {all_text}"
+            );
+        }
+        let stroke_count = res.scene.pages[0]
+            .cmds
+            .iter()
+            .filter(|c| matches!(c, oxpage_model::SceneCmd::StrokePath { .. }))
+            .count();
+        // Vector arrow (3) + overbar (1) + underbrace (6) + borderBox (4) = >= 14 strokes
+        assert!(
+            stroke_count >= 14,
+            "expected >= 14 vector math strokes (arrow, bar, brace, box), got {stroke_count}"
+        );
+    }
 }

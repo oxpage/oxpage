@@ -609,6 +609,157 @@ fn build_vector_delimiter_strokes(
     r
 }
 
+/// Compute tight visual ascent & descent for an OMML box so accents, overbars, limits, and
+/// group braces sit closely against single-line text without floating above `winAscent`.
+fn tight_box_vertical_extents(b: &MathBox, sz: f64, font: &LoadedFont) -> (f64, f64) {
+    let vm = font.vertical_metrics(sz);
+    let asc = if b.rules.is_empty() && b.ascent_pt <= vm.ascent_pt + 0.5 {
+        let mut min_top = 0.0_f64;
+        let mut any = false;
+        for c in &b.chars {
+            if let Some((g_top, _)) = font.glyph_vertical_bounds_pt(c.glyph_id, c.size_pt) {
+                min_top = min_top.min(c.y_baseline_pt + g_top);
+                any = true;
+            }
+        }
+        if any {
+            (-min_top).clamp(sz * 0.48, b.ascent_pt.max(sz * 0.48))
+        } else {
+            (sz * 0.74).min(b.ascent_pt.max(sz * 0.55))
+        }
+    } else {
+        b.ascent_pt
+    };
+    let desc = if b.rules.is_empty() && b.descent_pt <= vm.descent_pt + 0.5 {
+        let mut max_bot = 0.0_f64;
+        let mut any = false;
+        for c in &b.chars {
+            if let Some((_, g_bot)) = font.glyph_vertical_bounds_pt(c.glyph_id, c.size_pt) {
+                max_bot = max_bot.max(c.y_baseline_pt + g_bot);
+                any = true;
+            }
+        }
+        if any {
+            max_bot.max(0.0)
+        } else {
+            b.descent_pt.min(sz * 0.22)
+        }
+    } else {
+        b.descent_pt
+    };
+    (asc, desc)
+}
+
+/// Build crisp horizontal vector strokes for `m:groupChr` (overbrace, underbrace, brackets, arrows).
+fn build_horizontal_group_strokes(
+    ch: char,
+    pos_top: bool,
+    x0: f64,
+    x1: f64,
+    y_edge: f64,
+    band_h: f64,
+    lw: f64,
+) -> Vec<LayoutGraphicLine> {
+    let w = (x1 - x0).max(2.0);
+    let mid_x = (x0 + x1) * 0.5;
+    let mut r = Vec::new();
+    let mut seg = |ax: f64, ay: f64, bx: f64, by: f64| {
+        r.push(LayoutGraphicLine {
+            x0: ax,
+            y0: ay,
+            x1: bx,
+            y1: by,
+            linewidth: lw,
+        });
+    };
+
+    match ch {
+        '\u{23DE}' | '{' => {
+            // Overbrace: tips point down toward base (y_near), cusp points up (y_far).
+            let y_near = y_edge;
+            let y_mid = y_edge - band_h * 0.50;
+            let y_far = y_edge - band_h;
+            let notch = (band_h * 0.65).min(w * 0.16);
+            seg(x0, y_near, x0 + notch, y_mid);
+            seg(x0 + notch, y_mid, mid_x - notch, y_mid);
+            seg(mid_x - notch, y_mid, mid_x, y_far);
+            seg(mid_x, y_far, mid_x + notch, y_mid);
+            seg(mid_x + notch, y_mid, x1 - notch, y_mid);
+            seg(x1 - notch, y_mid, x1, y_near);
+        }
+        '\u{23DF}' | '}' => {
+            // Underbrace: tips point up toward base (y_near), cusp points down (y_far).
+            let y_near = y_edge;
+            let y_mid = y_edge + band_h * 0.50;
+            let y_far = y_edge + band_h;
+            let notch = (band_h * 0.65).min(w * 0.16);
+            seg(x0, y_near, x0 + notch, y_mid);
+            seg(x0 + notch, y_mid, mid_x - notch, y_mid);
+            seg(mid_x - notch, y_mid, mid_x, y_far);
+            seg(mid_x, y_far, mid_x + notch, y_mid);
+            seg(mid_x + notch, y_mid, x1 - notch, y_mid);
+            seg(x1 - notch, y_mid, x1, y_near);
+        }
+        '→' | '⇀' | '\u{20D7}' => {
+            let y = if pos_top {
+                y_edge - band_h * 0.5
+            } else {
+                y_edge + band_h * 0.5
+            };
+            let head = (band_h * 0.65).min(w * 0.30).max(1.5);
+            let barb = (band_h * 0.45).max(1.2);
+            seg(x0, y, x1, y);
+            seg(x1 - head, y - barb, x1, y);
+            seg(x1 - head, y + barb, x1, y);
+        }
+        '←' | '↽' | '\u{20D6}' => {
+            let y = if pos_top {
+                y_edge - band_h * 0.5
+            } else {
+                y_edge + band_h * 0.5
+            };
+            let head = (band_h * 0.65).min(w * 0.30).max(1.5);
+            let barb = (band_h * 0.45).max(1.2);
+            seg(x0, y, x1, y);
+            seg(x0 + head, y - barb, x0, y);
+            seg(x0 + head, y + barb, x0, y);
+        }
+        '↔' | '\u{20E1}' => {
+            let y = if pos_top {
+                y_edge - band_h * 0.5
+            } else {
+                y_edge + band_h * 0.5
+            };
+            let head = (band_h * 0.65).min(w * 0.25).max(1.5);
+            let barb = (band_h * 0.45).max(1.2);
+            seg(x0, y, x1, y);
+            seg(x0 + head, y - barb, x0, y);
+            seg(x0 + head, y + barb, x0, y);
+            seg(x1 - head, y - barb, x1, y);
+            seg(x1 - head, y + barb, x1, y);
+        }
+        '[' | ']' | '\u{23B4}' | '\u{23B5}' => {
+            let y_far = if pos_top {
+                y_edge - band_h * 0.75
+            } else {
+                y_edge + band_h * 0.75
+            };
+            seg(x0, y_edge, x0, y_far);
+            seg(x0, y_far, x1, y_far);
+            seg(x1, y_far, x1, y_edge);
+        }
+        _ => {
+            let y = if pos_top {
+                y_edge - band_h * 0.5
+            } else {
+                y_edge + band_h * 0.5
+            };
+            seg(x0, y, x1, y);
+        }
+    }
+    r
+}
+
 /// TeX / OOXML math atom classification for automatic operator spacing (mu spacing).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MathAtomClass {
@@ -1404,6 +1555,539 @@ pub fn layout_omml(
                 rules,
             }
         }
+        OmmlNode::Acc { chr, base } => {
+            let b = layout_omml(base, base_size_pt, level, fonts);
+            let (vis_asc, _) = tight_box_vertical_extents(&b, sz, &font);
+            let gap = (sz * 0.12).clamp(1.0, 2.5);
+            let lw = (0.05 * base_size_pt).clamp(0.45, 1.4);
+            let w = b.width_pt.max(sz * 0.45);
+            let base_dx = (w - b.width_pt) * 0.5;
+            let mut chars = b.chars;
+            for c in &mut chars {
+                c.x_pt += base_dx;
+            }
+            let mut rules = b.rules;
+            for r in &mut rules {
+                r.x0 += base_dx;
+                r.x1 += base_dx;
+            }
+
+            let acc_ch = chr.chars().next().unwrap_or('\u{0302}');
+            let acc_h = (sz * 0.24).clamp(2.0, 5.0);
+            let y_bot = -(vis_asc + gap);
+            let y_top = y_bot - acc_h;
+            let y_mid = (y_top + y_bot) * 0.5;
+            let pad_x = (w * 0.04).min(1.0);
+            let x0 = pad_x;
+            let x1 = (w - pad_x).max(x0 + 2.0);
+            let cx = (x0 + x1) * 0.5;
+
+            let mut final_asc = b.ascent_pt.max(-y_top + lw);
+            match acc_ch {
+                '\u{20D7}' | '→' | '⇀' => {
+                    let head = (acc_h * 0.95).min((x1 - x0) * 0.40).max(1.6);
+                    let barb = (acc_h * 0.55).max(1.2);
+                    rules.push(LayoutGraphicLine {
+                        x0,
+                        y0: y_mid,
+                        x1,
+                        y1: y_mid,
+                        linewidth: lw,
+                    });
+                    rules.push(LayoutGraphicLine {
+                        x0: x1 - head,
+                        y0: y_mid - barb,
+                        x1,
+                        y1: y_mid,
+                        linewidth: lw,
+                    });
+                    rules.push(LayoutGraphicLine {
+                        x0: x1 - head,
+                        y0: y_mid + barb,
+                        x1,
+                        y1: y_mid,
+                        linewidth: lw,
+                    });
+                    final_asc = final_asc.max(-(y_mid - barb) + lw);
+                }
+                '\u{20D6}' | '←' | '↽' => {
+                    let head = (acc_h * 0.95).min((x1 - x0) * 0.40).max(1.6);
+                    let barb = (acc_h * 0.55).max(1.2);
+                    rules.push(LayoutGraphicLine {
+                        x0,
+                        y0: y_mid,
+                        x1,
+                        y1: y_mid,
+                        linewidth: lw,
+                    });
+                    rules.push(LayoutGraphicLine {
+                        x0: x0 + head,
+                        y0: y_mid - barb,
+                        x1: x0,
+                        y1: y_mid,
+                        linewidth: lw,
+                    });
+                    rules.push(LayoutGraphicLine {
+                        x0: x0 + head,
+                        y0: y_mid + barb,
+                        x1: x0,
+                        y1: y_mid,
+                        linewidth: lw,
+                    });
+                    final_asc = final_asc.max(-(y_mid - barb) + lw);
+                }
+                '\u{20E1}' | '↔' => {
+                    let head = (acc_h * 0.90).min((x1 - x0) * 0.30).max(1.4);
+                    let barb = (acc_h * 0.55).max(1.2);
+                    rules.push(LayoutGraphicLine {
+                        x0,
+                        y0: y_mid,
+                        x1,
+                        y1: y_mid,
+                        linewidth: lw,
+                    });
+                    rules.push(LayoutGraphicLine {
+                        x0: x0 + head,
+                        y0: y_mid - barb,
+                        x1: x0,
+                        y1: y_mid,
+                        linewidth: lw,
+                    });
+                    rules.push(LayoutGraphicLine {
+                        x0: x0 + head,
+                        y0: y_mid + barb,
+                        x1: x0,
+                        y1: y_mid,
+                        linewidth: lw,
+                    });
+                    rules.push(LayoutGraphicLine {
+                        x0: x1 - head,
+                        y0: y_mid - barb,
+                        x1,
+                        y1: y_mid,
+                        linewidth: lw,
+                    });
+                    rules.push(LayoutGraphicLine {
+                        x0: x1 - head,
+                        y0: y_mid + barb,
+                        x1,
+                        y1: y_mid,
+                        linewidth: lw,
+                    });
+                    final_asc = final_asc.max(-(y_mid - barb) + lw);
+                }
+                '\u{0304}' | '\u{0305}' | '¯' | '‾' => {
+                    rules.push(LayoutGraphicLine {
+                        x0,
+                        y0: y_bot,
+                        x1,
+                        y1: y_bot,
+                        linewidth: lw,
+                    });
+                    final_asc = b.ascent_pt.max(-y_bot + lw);
+                }
+                '\u{0302}' | '^' => {
+                    rules.push(LayoutGraphicLine {
+                        x0,
+                        y0: y_bot,
+                        x1: cx,
+                        y1: y_top,
+                        linewidth: lw,
+                    });
+                    rules.push(LayoutGraphicLine {
+                        x0: cx,
+                        y0: y_top,
+                        x1,
+                        y1: y_bot,
+                        linewidth: lw,
+                    });
+                }
+                '\u{030C}' | 'ˇ' => {
+                    rules.push(LayoutGraphicLine {
+                        x0,
+                        y0: y_top,
+                        x1: cx,
+                        y1: y_bot,
+                        linewidth: lw,
+                    });
+                    rules.push(LayoutGraphicLine {
+                        x0: cx,
+                        y0: y_bot,
+                        x1,
+                        y1: y_top,
+                        linewidth: lw,
+                    });
+                }
+                '\u{0303}' | '~' => {
+                    let span = x1 - x0;
+                    let p1x = x0 + span * 0.33;
+                    let p2x = x0 + span * 0.67;
+                    rules.push(LayoutGraphicLine {
+                        x0,
+                        y0: y_bot,
+                        x1: p1x,
+                        y1: y_top,
+                        linewidth: lw,
+                    });
+                    rules.push(LayoutGraphicLine {
+                        x0: p1x,
+                        y0: y_top,
+                        x1: p2x,
+                        y1: y_bot,
+                        linewidth: lw,
+                    });
+                    rules.push(LayoutGraphicLine {
+                        x0: p2x,
+                        y0: y_bot,
+                        x1,
+                        y1: y_top,
+                        linewidth: lw,
+                    });
+                }
+                other => {
+                    let display_ch = match other {
+                        '\u{0307}' => '˙',
+                        '\u{0308}' => '¨',
+                        '\u{0301}' => '´',
+                        '\u{0300}' => '`',
+                        '\u{030A}' => '˚',
+                        c => c,
+                    };
+                    let (gid, adv) = font.glyph_advance_pt(display_ch, sz * 0.85);
+                    chars.push(LayoutChar {
+                        text: display_ch.to_string(),
+                        font: font.family.clone(),
+                        size_pt: sz * 0.85,
+                        x_pt: (w - adv) * 0.5,
+                        y_baseline_pt: y_bot,
+                        adv_pt: adv,
+                        glyph_id: gid,
+                        scale_x: 1.0,
+                        bold: false,
+                        italic: false,
+                    });
+                    final_asc = b.ascent_pt.max(-y_bot + sz * 0.35);
+                }
+            }
+
+            MathBox {
+                width_pt: w,
+                ascent_pt: final_asc,
+                descent_pt: b.descent_pt,
+                chars,
+                rules,
+            }
+        }
+        OmmlNode::Bar { top, base } => {
+            let b = layout_omml(base, base_size_pt, level, fonts);
+            let (vis_asc, vis_desc) = tight_box_vertical_extents(&b, sz, &font);
+            let gap = (sz * 0.14).clamp(1.2, 2.8);
+            let lw = (0.055 * base_size_pt).clamp(0.5, 1.5);
+            let w = b.width_pt.max(sz * 0.3);
+            let mut rules = b.rules;
+            let (asc, desc) = if *top {
+                let y = -(vis_asc + gap);
+                rules.push(LayoutGraphicLine {
+                    x0: 0.0,
+                    y0: y,
+                    x1: w,
+                    y1: y,
+                    linewidth: lw,
+                });
+                (b.ascent_pt.max(-y + lw), b.descent_pt)
+            } else {
+                let y = vis_desc + gap;
+                rules.push(LayoutGraphicLine {
+                    x0: 0.0,
+                    y0: y,
+                    x1: w,
+                    y1: y,
+                    linewidth: lw,
+                });
+                (b.ascent_pt, b.descent_pt.max(y + lw))
+            };
+            MathBox {
+                width_pt: w,
+                ascent_pt: asc,
+                descent_pt: desc,
+                chars: b.chars,
+                rules,
+            }
+        }
+        OmmlNode::Func { name, arg } => {
+            let nb = layout_omml(name, base_size_pt, level, fonts);
+            let ab = layout_omml(arg, base_size_pt, level, fonts);
+            let thin_gap = if nb.width_pt > 0.0 && ab.width_pt > 0.0 {
+                if matches!(level, MathStyleLevel::Script | MathStyleLevel::ScriptScript) {
+                    0.0
+                } else {
+                    (sz / 6.0).max(1.2) // 3mu thin operator space
+                }
+            } else {
+                0.0
+            };
+            let arg_x = nb.width_pt + thin_gap;
+            let mut chars = nb.chars;
+            let mut rules = nb.rules;
+            for mut c in ab.chars {
+                c.x_pt += arg_x;
+                chars.push(c);
+            }
+            for mut r in ab.rules {
+                r.x0 += arg_x;
+                r.x1 += arg_x;
+                rules.push(r);
+            }
+            MathBox {
+                width_pt: arg_x + ab.width_pt,
+                ascent_pt: nb.ascent_pt.max(ab.ascent_pt),
+                descent_pt: nb.descent_pt.max(ab.descent_pt),
+                chars,
+                rules,
+            }
+        }
+        OmmlNode::Lim {
+            is_upper,
+            base,
+            lim,
+        } => {
+            let bb = layout_omml(base, base_size_pt, level, fonts);
+            let lb = layout_omml(lim, base_size_pt, MathStyleLevel::Script, fonts);
+            let lim_sz = base_size_pt * s1;
+            let (base_asc, base_desc) = tight_box_vertical_extents(&bb, sz, &font);
+            let (lim_asc, lim_desc) = tight_box_vertical_extents(&lb, lim_sz, &font);
+            let gap = (sz * 0.14).clamp(1.2, 2.8);
+            let w = bb.width_pt.max(lb.width_pt);
+            let base_dx = (w - bb.width_pt) * 0.5;
+            let lim_dx = (w - lb.width_pt) * 0.5;
+
+            let mut chars = Vec::with_capacity(bb.chars.len() + lb.chars.len());
+            let mut rules = Vec::with_capacity(bb.rules.len() + lb.rules.len());
+            for mut c in bb.chars {
+                c.x_pt += base_dx;
+                chars.push(c);
+            }
+            for mut r in bb.rules {
+                r.x0 += base_dx;
+                r.x1 += base_dx;
+                rules.push(r);
+            }
+
+            let (dy, asc, desc) = if *is_upper {
+                let dy = -(base_asc + gap + lim_desc);
+                (dy, bb.ascent_pt.max(-dy + lim_asc), bb.descent_pt)
+            } else {
+                let dy = base_desc + gap + lim_asc;
+                (dy, bb.ascent_pt, bb.descent_pt.max(dy + lim_desc))
+            };
+            for mut c in lb.chars {
+                c.x_pt += lim_dx;
+                c.y_baseline_pt += dy;
+                chars.push(c);
+            }
+            for mut r in lb.rules {
+                r.x0 += lim_dx;
+                r.x1 += lim_dx;
+                r.y0 += dy;
+                r.y1 += dy;
+                rules.push(r);
+            }
+            MathBox {
+                width_pt: w,
+                ascent_pt: asc,
+                descent_pt: desc,
+                chars,
+                rules,
+            }
+        }
+        OmmlNode::PreSubSup { sub, sup, base } => {
+            let bb = layout_omml(base, base_size_pt, level, fonts);
+            let sub_b = sub
+                .as_ref()
+                .map(|s| layout_omml(s, base_size_pt, MathStyleLevel::Script, fonts));
+            let sup_b = sup
+                .as_ref()
+                .map(|s| layout_omml(s, base_size_pt, MathStyleLevel::Script, fonts));
+
+            let sub_w = sub_b.as_ref().map_or(0.0, |b| b.width_pt);
+            let sup_w = sup_b.as_ref().map_or(0.0, |b| b.width_pt);
+            let script_w = sub_w.max(sup_w);
+            let gap = if script_w > 0.0 {
+                (sz * 0.04).clamp(0.4, 1.2)
+            } else {
+                0.0
+            };
+
+            let mut chars = Vec::new();
+            let mut rules = Vec::new();
+            let mut asc = bb.ascent_pt;
+            let mut desc = bb.descent_pt;
+
+            if let Some(sb) = sup_b {
+                let dx = script_w - sb.width_pt; // Right-aligned flush against base (e.g. ^{14}_{6}C)
+                let dy = -0.38 * sz;
+                for mut c in sb.chars {
+                    c.x_pt += dx;
+                    c.y_baseline_pt += dy;
+                    chars.push(c);
+                }
+                for mut r in sb.rules {
+                    r.x0 += dx;
+                    r.x1 += dx;
+                    r.y0 += dy;
+                    r.y1 += dy;
+                    rules.push(r);
+                }
+                asc = asc.max(-dy + sb.ascent_pt);
+            }
+            if let Some(sb) = sub_b {
+                let dx = script_w - sb.width_pt;
+                let dy = 0.22 * sz;
+                for mut c in sb.chars {
+                    c.x_pt += dx;
+                    c.y_baseline_pt += dy;
+                    chars.push(c);
+                }
+                for mut r in sb.rules {
+                    r.x0 += dx;
+                    r.x1 += dx;
+                    r.y0 += dy;
+                    r.y1 += dy;
+                    rules.push(r);
+                }
+                desc = desc.max(dy + sb.descent_pt);
+            }
+
+            let base_x = script_w + gap;
+            for mut c in bb.chars {
+                c.x_pt += base_x;
+                chars.push(c);
+            }
+            for mut r in bb.rules {
+                r.x0 += base_x;
+                r.x1 += base_x;
+                rules.push(r);
+            }
+
+            MathBox {
+                width_pt: base_x + bb.width_pt,
+                ascent_pt: asc,
+                descent_pt: desc,
+                chars,
+                rules,
+            }
+        }
+        OmmlNode::GroupChr { chr, pos_top, base } => {
+            let b = layout_omml(base, base_size_pt, level, fonts);
+            let (vis_asc, vis_desc) = tight_box_vertical_extents(&b, sz, &font);
+            let gap = (sz * 0.12).clamp(1.0, 2.5);
+            let band_h = (sz * 0.34).clamp(3.0, 8.0);
+            let lw = (0.05 * base_size_pt).clamp(0.45, 1.4);
+            let w = b.width_pt.max(sz * 0.8);
+            let base_dx = (w - b.width_pt) * 0.5;
+            let mut chars = b.chars;
+            for c in &mut chars {
+                c.x_pt += base_dx;
+            }
+            let mut rules = b.rules;
+            for r in &mut rules {
+                r.x0 += base_dx;
+                r.x1 += base_dx;
+            }
+
+            let default_ch = if *pos_top { '\u{23DE}' } else { '\u{23DF}' };
+            let ch = chr.chars().next().unwrap_or(default_ch);
+            let y_edge = if *pos_top {
+                -(vis_asc + gap)
+            } else {
+                vis_desc + gap
+            };
+            rules.extend(build_horizontal_group_strokes(
+                ch, *pos_top, 0.0, w, y_edge, band_h, lw,
+            ));
+
+            let (asc, desc) = if *pos_top {
+                (b.ascent_pt.max(-y_edge + band_h + lw), b.descent_pt)
+            } else {
+                (b.ascent_pt, b.descent_pt.max(y_edge + band_h + lw))
+            };
+            MathBox {
+                width_pt: w,
+                ascent_pt: asc,
+                descent_pt: desc,
+                chars,
+                rules,
+            }
+        }
+        OmmlNode::BorderBox {
+            base,
+            hide_top,
+            hide_bot,
+            hide_left,
+            hide_right,
+        } => {
+            let b = layout_omml(base, base_size_pt, level, fonts);
+            let (vis_asc, vis_desc) = tight_box_vertical_extents(&b, sz, &font);
+            let pad_x = (sz * 0.18).clamp(1.5, 4.0);
+            let pad_y = (sz * 0.16).clamp(1.5, 4.0);
+            let lw = (0.055 * base_size_pt).clamp(0.5, 1.5);
+            let total_w = b.width_pt + 2.0 * pad_x;
+            let y_top = -(vis_asc.max(b.ascent_pt) + pad_y);
+            let y_bot = vis_desc.max(b.descent_pt) + pad_y;
+
+            let mut chars = b.chars;
+            for c in &mut chars {
+                c.x_pt += pad_x;
+            }
+            let mut rules = b.rules;
+            for r in &mut rules {
+                r.x0 += pad_x;
+                r.x1 += pad_x;
+            }
+            if !*hide_top {
+                rules.push(LayoutGraphicLine {
+                    x0: 0.0,
+                    y0: y_top,
+                    x1: total_w,
+                    y1: y_top,
+                    linewidth: lw,
+                });
+            }
+            if !*hide_bot {
+                rules.push(LayoutGraphicLine {
+                    x0: 0.0,
+                    y0: y_bot,
+                    x1: total_w,
+                    y1: y_bot,
+                    linewidth: lw,
+                });
+            }
+            if !*hide_left {
+                rules.push(LayoutGraphicLine {
+                    x0: 0.0,
+                    y0: y_top,
+                    x1: 0.0,
+                    y1: y_bot,
+                    linewidth: lw,
+                });
+            }
+            if !*hide_right {
+                rules.push(LayoutGraphicLine {
+                    x0: total_w,
+                    y0: y_top,
+                    x1: total_w,
+                    y1: y_bot,
+                    linewidth: lw,
+                });
+            }
+            MathBox {
+                width_pt: total_w,
+                ascent_pt: -y_top + lw * 0.5,
+                descent_pt: y_bot + lw * 0.5,
+                chars,
+                rules,
+            }
+        }
     }
 }
 
@@ -1666,5 +2350,150 @@ mod tests {
             row2_y - den_y >= 10.0,
             "row 2 baseline ({row2_y}) should sit cleanly below row 1 denominator ({den_y})"
         );
+    }
+
+    #[test]
+    fn k12_stem_omml_nodes_layout_vectors_bars_limits_isotopes_braces_and_borderbox() {
+        let mut fonts = FontManager::new_empty();
+
+        // 1. m:acc vector arrow emits 3 strokes above base
+        let vec_a = OmmlNode::Acc {
+            chr: "\u{20D7}".to_string(),
+            base: Box::new(OmmlNode::Run("AB".into())),
+        };
+        let vb = layout_omml(&vec_a, 18.0, MathStyleLevel::Display, &mut fonts);
+        assert_eq!(
+            vb.rules.len(),
+            3,
+            "vector arrow should emit shaft + 2 barbs"
+        );
+        assert!(vb.rules.iter().all(|r| r.y0 < 0.0 && r.y1 < 0.0));
+
+        // 2. m:bar top vs bottom
+        let over_ab = layout_omml(
+            &OmmlNode::Bar {
+                top: true,
+                base: Box::new(OmmlNode::Run("AB".into())),
+            },
+            18.0,
+            MathStyleLevel::Display,
+            &mut fonts,
+        );
+        assert_eq!(over_ab.rules.len(), 1);
+        assert!(over_ab.rules[0].y0 < 0.0);
+        let under_ab = layout_omml(
+            &OmmlNode::Bar {
+                top: false,
+                base: Box::new(OmmlNode::Run("AB".into())),
+            },
+            18.0,
+            MathStyleLevel::Display,
+            &mut fonts,
+        );
+        assert_eq!(under_ab.rules.len(), 1);
+        assert!(under_ab.rules[0].y0 > 0.0);
+
+        // 3. m:func + m:limLow / m:limUpp
+        let lim_func = OmmlNode::Func {
+            name: Box::new(OmmlNode::Lim {
+                is_upper: false,
+                base: Box::new(OmmlNode::Run("lim".into())),
+                lim: Box::new(OmmlNode::Run("x→0".into())),
+            }),
+            arg: Box::new(OmmlNode::Run("x".into())),
+        };
+        let lf = layout_omml(&lim_func, 18.0, MathStyleLevel::Display, &mut fonts);
+        let lim_l = lf.chars.iter().find(|c| c.text == "l").expect("l");
+        let arrow = lf.chars.iter().find(|c| c.text == "→").expect("arrow");
+        let arg_x = lf.chars.last().expect("arg x");
+        assert!(arrow.y_baseline_pt > lim_l.y_baseline_pt + 4.0);
+        assert!(arg_x.x_pt > lim_l.x_pt + 10.0);
+
+        let lim_upp = layout_omml(
+            &OmmlNode::Lim {
+                is_upper: true,
+                base: Box::new(OmmlNode::Run("=".into())),
+                lim: Box::new(OmmlNode::Run("def".into())),
+            },
+            18.0,
+            MathStyleLevel::Display,
+            &mut fonts,
+        );
+        let eq_c = lim_upp.chars.iter().find(|c| c.text == "=").expect("=");
+        let d_c = lim_upp.chars.iter().find(|c| c.text == "d").expect("d");
+        assert!(d_c.y_baseline_pt < eq_c.y_baseline_pt - 4.0);
+
+        // 4. m:sPre chemistry isotope ^{14}_{6}C: scripts sit left of C, sup above, sub below
+        let iso = layout_omml(
+            &OmmlNode::PreSubSup {
+                sub: Some(Box::new(OmmlNode::Run("6".into()))),
+                sup: Some(Box::new(OmmlNode::Run("14".into()))),
+                base: Box::new(OmmlNode::Run("C".into())),
+            },
+            18.0,
+            MathStyleLevel::Display,
+            &mut fonts,
+        );
+        let c_char = iso.chars.iter().find(|c| c.text == "C").expect("C");
+        let sup_1 = iso.chars.iter().find(|c| c.text == "1").expect("1");
+        let sub_6 = iso.chars.iter().find(|c| c.text == "6").expect("6");
+        assert!(sup_1.x_pt < c_char.x_pt && sub_6.x_pt < c_char.x_pt);
+        assert!(sup_1.y_baseline_pt < 0.0 && sub_6.y_baseline_pt > 0.0);
+
+        // 5. m:groupChr overbrace & underbrace each emit 6 brace segments
+        let ob = layout_omml(
+            &OmmlNode::GroupChr {
+                chr: "\u{23DE}".to_string(),
+                pos_top: true,
+                base: Box::new(OmmlNode::Run("x+y".into())),
+            },
+            18.0,
+            MathStyleLevel::Display,
+            &mut fonts,
+        );
+        assert_eq!(ob.rules.len(), 6);
+        assert!(ob.rules.iter().all(|r| r.y0 < 0.0 && r.y1 < 0.0));
+
+        let ub = layout_omml(
+            &OmmlNode::GroupChr {
+                chr: "\u{23DF}".to_string(),
+                pos_top: false,
+                base: Box::new(OmmlNode::Run("a+b+c".into())),
+            },
+            18.0,
+            MathStyleLevel::Display,
+            &mut fonts,
+        );
+        assert_eq!(ub.rules.len(), 6);
+        assert!(ub.rules.iter().all(|r| r.y0 > 0.0 && r.y1 > 0.0));
+
+        // 6. m:borderBox emits 4 sides by default and respects hide flags
+        let full_box = layout_omml(
+            &OmmlNode::BorderBox {
+                base: Box::new(OmmlNode::Run("F=ma".into())),
+                hide_top: false,
+                hide_bot: false,
+                hide_left: false,
+                hide_right: false,
+            },
+            18.0,
+            MathStyleLevel::Display,
+            &mut fonts,
+        );
+        assert_eq!(full_box.rules.len(), 4);
+
+        let partial_box = layout_omml(
+            &OmmlNode::BorderBox {
+                base: Box::new(OmmlNode::Run("F=ma".into())),
+                hide_top: true,
+                hide_bot: false,
+                hide_left: false,
+                hide_right: true,
+            },
+            18.0,
+            MathStyleLevel::Display,
+            &mut fonts,
+        );
+        assert_eq!(partial_box.rules.len(), 2);
     }
 }

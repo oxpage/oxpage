@@ -2463,10 +2463,19 @@ fn parse_omml_children(r: &mut Reader<&[u8]>, end_tag: &[u8]) -> OmmlNode {
                 b"rad" => nodes.push(parse_omml_rad(r)),
                 b"sSup" => nodes.push(parse_omml_sup(r)),
                 b"sSub" => nodes.push(parse_omml_sub(r)),
+                b"sSubSup" => nodes.push(parse_omml_sub_sup(r)),
                 b"nary" => nodes.push(parse_omml_nary(r)),
                 b"d" => nodes.push(parse_omml_delim(r)),
                 b"m" => nodes.push(parse_omml_matrix(r)),
                 b"eqArr" => nodes.push(parse_omml_eq_arr(r)),
+                b"acc" => nodes.push(parse_omml_acc(r)),
+                b"bar" => nodes.push(parse_omml_bar(r)),
+                b"func" => nodes.push(parse_omml_func(r)),
+                b"limLow" => nodes.push(parse_omml_lim(r, b"limLow", false)),
+                b"limUpp" => nodes.push(parse_omml_lim(r, b"limUpp", true)),
+                b"sPre" => nodes.push(parse_omml_pre(r)),
+                b"groupChr" => nodes.push(parse_omml_group_chr(r)),
+                b"borderBox" => nodes.push(parse_omml_border_box(r)),
                 _ => {}
             },
             Event::Text(ref t) if in_mt => {
@@ -2629,17 +2638,29 @@ fn parse_omml_nary(r: &mut Reader<&[u8]>) -> OmmlNode {
 fn parse_omml_delim(r: &mut Reader<&[u8]>) -> OmmlNode {
     let mut beg = "(".to_string();
     let mut end = ")".to_string();
-    let mut inner = OmmlNode::Row(Vec::new());
+    let mut sep = "|".to_string();
+    let mut items = Vec::new();
     let mut buf = Vec::new();
     while let Ok(ev) = r.read_event_into(&mut buf) {
         match ev {
-            Event::Empty(ref e) => match local_name(e.name().as_ref()) {
-                b"begChr" => beg = attr_str(e, b"val").unwrap_or_else(|| "(".to_string()),
-                b"endChr" => end = attr_str(e, b"val").unwrap_or_else(|| ")".to_string()),
-                _ => {}
-            },
+            Event::Empty(ref e) | Event::Start(ref e)
+                if matches!(
+                    local_name(e.name().as_ref()),
+                    b"begChr" | b"endChr" | b"sepChr"
+                ) =>
+            {
+                match local_name(e.name().as_ref()) {
+                    b"begChr" => beg = attr_str(e, b"val").unwrap_or_else(|| "(".to_string()),
+                    b"endChr" => end = attr_str(e, b"val").unwrap_or_else(|| ")".to_string()),
+                    b"sepChr" => sep = attr_str(e, b"val").unwrap_or_else(|| "|".to_string()),
+                    _ => {}
+                }
+            }
             Event::Start(ref e) if local_name(e.name().as_ref()) == b"e" => {
-                inner = parse_omml_children(r, b"e");
+                if !items.is_empty() && !sep.is_empty() {
+                    items.push(OmmlNode::Run(sep.clone()));
+                }
+                items.push(parse_omml_children(r, b"e"));
             }
             Event::End(ref e) if local_name(e.name().as_ref()) == b"d" => break,
             Event::Eof => break,
@@ -2647,10 +2668,278 @@ fn parse_omml_delim(r: &mut Reader<&[u8]>) -> OmmlNode {
         }
         buf.clear();
     }
+    let inner = if items.len() == 1 {
+        items.remove(0)
+    } else {
+        OmmlNode::Row(items)
+    };
     OmmlNode::Delim {
         beg,
         end,
         inner: Box::new(inner),
+    }
+}
+
+fn parse_omml_sub_sup(r: &mut Reader<&[u8]>) -> OmmlNode {
+    let mut base = OmmlNode::Row(Vec::new());
+    let mut sub = OmmlNode::Row(Vec::new());
+    let mut sup = OmmlNode::Row(Vec::new());
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"e" => base = parse_omml_children(r, b"e"),
+                b"sub" => sub = parse_omml_children(r, b"sub"),
+                b"sup" => sup = parse_omml_children(r, b"sup"),
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"sSubSup" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    OmmlNode::Sup {
+        base: Box::new(OmmlNode::Sub {
+            base: Box::new(base),
+            sub: Box::new(sub),
+        }),
+        sup: Box::new(sup),
+    }
+}
+
+fn parse_omml_acc(r: &mut Reader<&[u8]>) -> OmmlNode {
+    let mut chr = "\u{0302}".to_string();
+    let mut base = OmmlNode::Row(Vec::new());
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Empty(ref e) | Event::Start(ref e)
+                if local_name(e.name().as_ref()) == b"chr" =>
+            {
+                if let Some(v) = attr_str(e, b"val")
+                    && !v.is_empty()
+                {
+                    chr = v;
+                }
+            }
+            Event::Start(ref e) if local_name(e.name().as_ref()) == b"e" => {
+                base = parse_omml_children(r, b"e");
+            }
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"acc" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    OmmlNode::Acc {
+        chr,
+        base: Box::new(base),
+    }
+}
+
+fn parse_omml_bar(r: &mut Reader<&[u8]>) -> OmmlNode {
+    let mut top = true;
+    let mut base = OmmlNode::Row(Vec::new());
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Empty(ref e) | Event::Start(ref e)
+                if local_name(e.name().as_ref()) == b"pos" =>
+            {
+                if let Some(v) = attr_str(e, b"val") {
+                    top = !v.eq_ignore_ascii_case("bot");
+                }
+            }
+            Event::Start(ref e) if local_name(e.name().as_ref()) == b"e" => {
+                base = parse_omml_children(r, b"e");
+            }
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"bar" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    OmmlNode::Bar {
+        top,
+        base: Box::new(base),
+    }
+}
+
+fn parse_omml_func(r: &mut Reader<&[u8]>) -> OmmlNode {
+    let mut name = OmmlNode::Row(Vec::new());
+    let mut arg = OmmlNode::Row(Vec::new());
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"fName" => name = parse_omml_children(r, b"fName"),
+                b"e" => arg = parse_omml_children(r, b"e"),
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"func" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    OmmlNode::Func {
+        name: Box::new(name),
+        arg: Box::new(arg),
+    }
+}
+
+fn parse_omml_lim(r: &mut Reader<&[u8]>, end_tag: &[u8], is_upper: bool) -> OmmlNode {
+    let mut base = OmmlNode::Row(Vec::new());
+    let mut lim = OmmlNode::Row(Vec::new());
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"e" => base = parse_omml_children(r, b"e"),
+                b"lim" => lim = parse_omml_children(r, b"lim"),
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == end_tag => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    OmmlNode::Lim {
+        is_upper,
+        base: Box::new(base),
+        lim: Box::new(lim),
+    }
+}
+
+fn parse_omml_pre(r: &mut Reader<&[u8]>) -> OmmlNode {
+    let mut sub = None;
+    let mut sup = None;
+    let mut base = OmmlNode::Row(Vec::new());
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => match local_name(e.name().as_ref()) {
+                b"sub" => {
+                    let node = parse_omml_children(r, b"sub");
+                    if !matches!(node, OmmlNode::Row(ref v) if v.is_empty()) {
+                        sub = Some(Box::new(node));
+                    }
+                }
+                b"sup" => {
+                    let node = parse_omml_children(r, b"sup");
+                    if !matches!(node, OmmlNode::Row(ref v) if v.is_empty()) {
+                        sup = Some(Box::new(node));
+                    }
+                }
+                b"e" => base = parse_omml_children(r, b"e"),
+                _ => {}
+            },
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"sPre" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    OmmlNode::PreSubSup {
+        sub,
+        sup,
+        base: Box::new(base),
+    }
+}
+
+fn parse_omml_group_chr(r: &mut Reader<&[u8]>) -> OmmlNode {
+    let mut chr: Option<String> = None;
+    let mut pos_top = false;
+    let mut base = OmmlNode::Row(Vec::new());
+    let mut buf = Vec::new();
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Empty(ref e) | Event::Start(ref e)
+                if matches!(local_name(e.name().as_ref()), b"chr" | b"pos") =>
+            {
+                match local_name(e.name().as_ref()) {
+                    b"chr" => {
+                        if let Some(v) = attr_str(e, b"val")
+                            && !v.is_empty()
+                        {
+                            chr = Some(v);
+                        }
+                    }
+                    b"pos" => {
+                        if let Some(v) = attr_str(e, b"val") {
+                            pos_top = v.eq_ignore_ascii_case("top");
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Event::Start(ref e) if local_name(e.name().as_ref()) == b"e" => {
+                base = parse_omml_children(r, b"e");
+            }
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"groupChr" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    let resolved_chr = chr.unwrap_or_else(|| {
+        if pos_top {
+            "\u{23DE}".to_string()
+        } else {
+            "\u{23DF}".to_string()
+        }
+    });
+    OmmlNode::GroupChr {
+        chr: resolved_chr,
+        pos_top,
+        base: Box::new(base),
+    }
+}
+
+fn parse_omml_border_box(r: &mut Reader<&[u8]>) -> OmmlNode {
+    let mut hide_top = false;
+    let mut hide_bot = false;
+    let mut hide_left = false;
+    let mut hide_right = false;
+    let mut base = OmmlNode::Row(Vec::new());
+    let mut buf = Vec::new();
+    let is_truthy = |v: Option<String>| -> bool {
+        v.is_none_or(|s| !matches!(s.to_ascii_lowercase().as_str(), "0" | "false" | "off"))
+    };
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Empty(ref e) | Event::Start(ref e)
+                if matches!(
+                    local_name(e.name().as_ref()),
+                    b"hideTop" | b"hideBot" | b"hideLeft" | b"hideRight"
+                ) =>
+            {
+                let v = is_truthy(attr_str(e, b"val"));
+                match local_name(e.name().as_ref()) {
+                    b"hideTop" => hide_top = v,
+                    b"hideBot" => hide_bot = v,
+                    b"hideLeft" => hide_left = v,
+                    b"hideRight" => hide_right = v,
+                    _ => {}
+                }
+            }
+            Event::Start(ref e) if local_name(e.name().as_ref()) == b"e" => {
+                base = parse_omml_children(r, b"e");
+            }
+            Event::End(ref e) if local_name(e.name().as_ref()) == b"borderBox" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    OmmlNode::BorderBox {
+        base: Box::new(base),
+        hide_top,
+        hide_bot,
+        hide_left,
+        hide_right,
     }
 }
 
