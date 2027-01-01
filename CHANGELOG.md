@@ -5,6 +5,11 @@ All notable changes to `oxpage` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.16] - 2027-01-01
+
+### Fixed
+- **Headless CI Test Determinism (`oxpage-pagination`)**: Eliminated overlapping CJK glyph matching between body text and vertical table cell text in `renders_docx_header_vml_watermark_header_logo_and_vertical_table_and_textbox` on CJK-fontless Linux runners so all 16 crates publish cleanly to `crates.io`.
+
 ## [0.1.15] - 2027-01-01
 
 ### Fixed

@@ -4641,7 +4641,7 @@ mod tests {
             xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
             xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
   <w:body>
-    <w:p><w:r><w:t>正文内容</w:t></w:r></w:p>
+    <w:p><w:r><w:t>主体段落</w:t></w:r></w:p>
     <w:tbl>
       <w:tblGrid><w:gridCol w:w="1200"/><w:gridCol w:w="1200"/></w:tblGrid>
       <w:tr>
@@ -4703,7 +4703,7 @@ mod tests {
         });
         let body_pos = cmds
             .iter()
-            .position(|c| matches!(c, SceneCmd::DrawText(t) if t.text.contains('正')));
+            .position(|c| matches!(c, SceneCmd::DrawText(t) if t.text.contains('主')));
         assert!(
             wm_pos.is_some() && body_pos.is_some() && wm_pos < body_pos,
             "watermark must render translucent & rotated behind body text"
