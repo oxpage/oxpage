@@ -5,6 +5,12 @@ All notable changes to `oxpage` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2027-01-01
+
+### Added
+- **PDF 1.7 Internal `#bookmark` GoTo Links & Read-Only DOCX Form Controls (`oxpage-model`, `oxpage-docx`, `oxpage-pagination`, `oxpage-render`)**: Added `SceneCmd::NamedAnchor` from DOCX `<w:bookmarkStart/>` and internal `<w:hyperlink w:anchor="..."/>` GoTo PDF `/Dest [page /XYZ ...]` navigation, plus read-only rendering of Word SDT `<w14:checkbox>` and legacy `<w:ffData><w:checkBox>` form controls (`☑`/`☐`).
+- **Excel Multi-Sheet Dependency Graph, Incremental Recalc & Table Formula Autofill (`oxpage-xlsx`)**: Added `DependencyGraph`, `build_dependency_graph`, `recalculate_dirty` (O(affected) cross-sheet transitive recalculation leaving unrelated formulas untouched), and `autofill_table_calculated_columns` parsing `<calculatedColumnFormula>` from `xl/tables/table*.xml`.
+
 ## [0.7.0] - 2027-01-01
 
 ### Added

@@ -711,6 +711,12 @@ pub enum SceneCmd {
         level: u8,
         y_pt: f64,
     },
+    /// Named page destination anchor (e.g. DOCX `<w:bookmarkStart w:name="..."/>`) used as target
+    /// for internal `#anchor` GoTo links in exported PDF 1.7 documents.
+    NamedAnchor {
+        name: String,
+        y_pt: f64,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

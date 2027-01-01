@@ -1,6 +1,8 @@
 # Roadmap
 
-## Completed (`v0.1.0` – `v0.7.0`)
+## Completed (`v0.1.0` – `v0.8.0`)
+- [x] **PDF 1.7 Internal `#bookmark` GoTo Links & Read-Only Form Controls (`oxpage-render`, `oxpage-docx`)**: Named bookmark destinations (`/Dest [page /XYZ ...]`) for internal `<w:hyperlink w:anchor>` jumps + read-only SDT `<w14:checkbox>` and legacy `<w:ffData>` checkbox rendering
+- [x] **Multi-Sheet Excel Dependency Graph & Table Formula Autofill (`oxpage-xlsx`)**: `DependencyGraph` + `recalculate_dirty` O(affected) cross-sheet incremental recalculation and `<calculatedColumnFormula>` table column autofill
 - [x] **Interactive PDF 1.7 Hyperlink Annotations & Outline Bookmarks (`oxpage-render`, `oxpage-docx`, `oxpage-pptx`)**: Clickable external URI `/Annots` (`/Subtype /Link`) for DOCX hyperlinks + automatic `/Outlines` bookmark trees for DOCX headings and PPTX slides
 - [x] **Stock (OHLC/HLC) & Surface (3D/2D) Charts (`oxpage-chart`)**: Full `<c:stockChart>` candlestick/wick rendering and `<c:surfaceChart>` / `<c:surface3DChart>` hypsometric elevation mesh rendering
 - [x] **Streaming Progressive Pagination (`oxpage-pagination`, `oxpage`)**: Incremental page-by-page layout streaming (`paginate_document_streaming`, `paginate_document_first_n`, `Engine::stream_pages`) with `ControlFlow::Break` early stop for instant first-page preview on large documents
@@ -25,6 +27,6 @@
 - [x] **Legacy & Encrypted Containers (`oxpage-legacy`)**: CFBF/OLE2 decoders (`.doc`/`.xls`/`.ppt`), WPS container routing (`.wps`/`.et`/`.dps`), CSV/TSV UTF-8/GBK auto-detection, and MS-OFFCRYPTO Standard/Agile AES decryption
 - [x] **crates.io & npm Automated Releases**: All 16 publishable Rust crates (`oxpage`, `oxpage-cli`, and sub-crates) live on crates.io, `oxpage` WASM SDK live on npm, cross-platform CLI binaries on GitHub Releases, and zero-backend Playground at `https://oxpage.cc/`
 
-## Next Milestones (`v0.8.x`)
-- [ ] **PDF AcroForm & Internal Anchor Links**: Internal `#bookmark` GoTo PDF destinations and read-only form field rendering
-- [ ] **Multi-Sheet Live Calc Dependency Graph**: Incremental cell recalculation & structured table formula autofill in `oxpage-xlsx`
+## Next Milestones (`v0.9.x`)
+- [ ] **PDF AcroForm Interactive Widgets & Digital Signature Appearance**: Optional interactive PDF form widget dictionary emission and signature stamp appearance streams
+- [ ] **Streaming PPTX/XLSX Progressive Workers**: Per-slide / per-sheet streaming decode & progressive layout APIs in WASM Worker SDK

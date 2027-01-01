@@ -3,11 +3,11 @@
 //! References, Dynamic Array Spill (`#SPILL!`), and 180+ Built-in Spreadsheet Functions.
 
 use crate::model::{
-    CellCoord, CellRange, CellRawValue, CellRecord, FormulaKind, Workbook, col_to_letters,
-    format_cell_ref, letters_to_col, parse_cell_ref,
+    CellCoord, CellRange, CellRawValue, CellRecord, FormulaCell, FormulaKind, Workbook,
+    col_to_letters, format_cell_ref, letters_to_col, parse_cell_ref,
 };
 use crate::numfmt::{excel_serial_to_ymd, format_cell_value, format_number, ymd_to_excel_serial};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1346,7 +1346,52 @@ impl<'a> EvalContext<'a> {
             let Some(ws) = self.wb.sheets.get(si) else {
                 continue;
             };
-            // Scan cells for header matching `col_name` (case-insensitive)
+            // First check explicit `ws.tables` metadata (exact range, handles headerRowCount=0 & multi-table sheets)
+            for tbl in &ws.tables {
+                let matched = match table {
+                    None => si == sheet_idx && tbl.range.contains(origin),
+                    Some(tname) => {
+                        tbl.name.eq_ignore_ascii_case(tname)
+                            || tbl.display_name.eq_ignore_ascii_case(tname)
+                    }
+                };
+                if !matched {
+                    continue;
+                }
+                if let Some(ci) = tbl
+                    .columns
+                    .iter()
+                    .position(|c| c.trim().eq_ignore_ascii_case(&col_name))
+                {
+                    let col = tbl.range.start.col + (ci as u32);
+                    if headers_only {
+                        let c = CellCoord::new(tbl.range.start.row, col);
+                        return Ok((si, CellRange::new(c, c)));
+                    }
+                    if this_row {
+                        let c = CellCoord::new(origin.row, col);
+                        return Ok((si, CellRange::new(c, c)));
+                    }
+                    let start_r = if include_headers {
+                        tbl.range.start.row
+                    } else {
+                        tbl.range.start.row.saturating_add(tbl.header_row_count)
+                    };
+                    let end_r = if include_headers {
+                        tbl.range.end.row
+                    } else {
+                        tbl.range.end.row.saturating_sub(tbl.totals_row_count)
+                    };
+                    return Ok((
+                        si,
+                        CellRange::new(
+                            CellCoord::new(start_r, col),
+                            CellCoord::new(end_r.max(start_r), col),
+                        ),
+                    ));
+                }
+            }
+            // Fallback: scan cells for header matching `col_name` (case-insensitive)
             let mut found_header: Option<CellCoord> = None;
             for (coord, rec) in ws.cells.iter() {
                 let val = self.raw_to_formula_val(rec.effective_value());
@@ -9122,12 +9167,345 @@ pub fn eval_expression(
 
 /// Evaluate formulas across the entire workbook.
 ///
+/// Propagate `<calculatedColumnFormula>` from every structured Excel Table (`WorksheetTable`)
+/// into any data-body cell within the table column that does not already carry a cell formula.
+/// Returns the number of cells populated.
+pub fn autofill_table_calculated_columns(wb: &mut Workbook) -> usize {
+    let mut filled = 0usize;
+    for ws in &mut wb.sheets {
+        let tables = ws.tables.clone();
+        for tbl in &tables {
+            if tbl.calculated_column_formulas.is_empty() {
+                continue;
+            }
+            let data_start = tbl.range.start.row.saturating_add(tbl.header_row_count);
+            let data_end = tbl.range.end.row.saturating_sub(tbl.totals_row_count);
+            if data_start > data_end {
+                continue;
+            }
+            for (&col_off, expr) in &tbl.calculated_column_formulas {
+                let col = tbl.range.start.col.saturating_add(col_off as u32);
+                if col > tbl.range.end.col {
+                    continue;
+                }
+                for row in data_start..=data_end {
+                    let already_has_formula = ws
+                        .cells
+                        .get(row, col)
+                        .is_some_and(|rec| rec.formula.is_some());
+                    if already_has_formula {
+                        continue;
+                    }
+                    let style_id = ws.cells.get(row, col).map(|r| r.style_id).unwrap_or(0);
+                    let existing_raw = ws
+                        .cells
+                        .get(row, col)
+                        .map(|r| r.raw_value.clone())
+                        .unwrap_or(CellRawValue::Empty);
+                    ws.cells.insert(
+                        row,
+                        col,
+                        CellRecord {
+                            style_id,
+                            raw_value: existing_raw,
+                            formula: Some(FormulaCell {
+                                expr: expr.clone(),
+                                kind: FormulaKind::Normal,
+                                cached_value: None,
+                                evaluated_value: None,
+                            }),
+                            display_text: String::new(),
+                        },
+                    );
+                    filled += 1;
+                }
+            }
+        }
+    }
+    filled
+}
+
+/// Unique `(sheet_index, row, col)` coordinate key used by [`DependencyGraph`].
+pub type SheetCellKey = (usize, u32, u32);
+
+/// Multi-sheet formula dependency graph enabling O(affected) incremental cell recalculation.
+#[derive(Debug, Default, Clone)]
+pub struct DependencyGraph {
+    /// Direct precedent -> dependent formula cells (`A1` -> `[B1, Sheet2!C3]`).
+    dependents: HashMap<SheetCellKey, Vec<SheetCellKey>>,
+    /// Range precedents (`(sheet_idx, range, dependent_formula_cell)`).
+    range_dependents: Vec<(usize, CellRange, SheetCellKey)>,
+}
+
+impl DependencyGraph {
+    /// Collect all transitive dependent formula cells affected by a set of `dirty` input cells,
+    /// in breadth-first dependency order (cycle-safe).
+    pub fn affected_cells(&self, dirty: &[SheetCellKey]) -> Vec<SheetCellKey> {
+        let mut visited: HashSet<SheetCellKey> = dirty.iter().copied().collect();
+        let mut queue: VecDeque<SheetCellKey> = dirty.iter().copied().collect();
+        let mut ordered: Vec<SheetCellKey> = Vec::new();
+
+        while let Some(cur) = queue.pop_front() {
+            if let Some(deps) = self.dependents.get(&cur) {
+                for &d in deps {
+                    if visited.insert(d) {
+                        ordered.push(d);
+                        queue.push_back(d);
+                    }
+                }
+            }
+            let (cur_si, cur_r, cur_c) = cur;
+            let coord = CellCoord::new(cur_r, cur_c);
+            for &(rsi, range, dep) in &self.range_dependents {
+                if rsi == cur_si && range.contains(coord) && visited.insert(dep) {
+                    ordered.push(dep);
+                    queue.push_back(dep);
+                }
+            }
+        }
+        ordered
+    }
+}
+
+fn resolve_sheet_indices(spec: &SheetSpec, wb: &Workbook, current: usize) -> Vec<usize> {
+    let find_sheet = |name: &str| -> Option<usize> {
+        wb.sheets
+            .iter()
+            .position(|s| s.name.eq_ignore_ascii_case(name))
+    };
+    match spec {
+        SheetSpec::Current => vec![current],
+        SheetSpec::Single(name) => find_sheet(name).into_iter().collect(),
+        SheetSpec::Span(a, b) => match (find_sheet(a), find_sheet(b)) {
+            (Some(s0), Some(s1)) => {
+                let (lo, hi) = if s0 <= s1 { (s0, s1) } else { (s1, s0) };
+                (lo..=hi).collect()
+            }
+            _ => Vec::new(),
+        },
+    }
+}
+
+fn collect_ast_precedents(
+    ast: &Expr,
+    wb: &Workbook,
+    sheet_idx: usize,
+    origin: CellCoord,
+    out_cells: &mut Vec<SheetCellKey>,
+    out_ranges: &mut Vec<(usize, CellRange)>,
+) {
+    match ast {
+        Expr::CellRef { sheet, coord } => {
+            for si in resolve_sheet_indices(sheet, wb, sheet_idx) {
+                out_cells.push((si, coord.row, coord.col));
+            }
+        }
+        Expr::RangeRef { sheet, range } => {
+            for si in resolve_sheet_indices(sheet, wb, sheet_idx) {
+                out_ranges.push((si, *range));
+            }
+        }
+        Expr::WholeColRange { sheet, c1, c2 } => {
+            let (lo, hi) = if c1 <= c2 { (*c1, *c2) } else { (*c2, *c1) };
+            for si in resolve_sheet_indices(sheet, wb, sheet_idx) {
+                out_ranges.push((
+                    si,
+                    CellRange {
+                        start: CellCoord::new(0, lo),
+                        end: CellCoord::new(1_048_575, hi),
+                    },
+                ));
+            }
+        }
+        Expr::WholeRowRange { sheet, r1, r2 } => {
+            let (lo, hi) = if r1 <= r2 { (*r1, *r2) } else { (*r2, *r1) };
+            for si in resolve_sheet_indices(sheet, wb, sheet_idx) {
+                out_ranges.push((
+                    si,
+                    CellRange {
+                        start: CellCoord::new(lo, 0),
+                        end: CellCoord::new(hi, 16_383),
+                    },
+                ));
+            }
+        }
+        Expr::StructuredRef { table, spec } => {
+            let spec_trim = spec.trim();
+            let this_row = spec_trim.contains("#This Row")
+                || spec_trim.starts_with('@')
+                || spec_trim.starts_with("[@");
+            // Extract column name from `[@Qty]` or `[#This Row],[Qty]` or `[Qty]`
+            let col_name = spec_trim
+                .rsplit('[')
+                .next()
+                .unwrap_or(spec_trim)
+                .trim_matches(|c| c == '[' || c == ']' || c == '@' || c == ' ');
+            for (si, ws) in wb.sheets.iter().enumerate() {
+                for tbl in &ws.tables {
+                    let matched = match table.as_deref() {
+                        None => si == sheet_idx && tbl.range.contains(origin),
+                        Some(tname) => {
+                            tbl.name.eq_ignore_ascii_case(tname)
+                                || tbl.display_name.eq_ignore_ascii_case(tname)
+                        }
+                    };
+                    if !matched {
+                        continue;
+                    }
+                    if let Some(ci) = tbl
+                        .columns
+                        .iter()
+                        .position(|c| c.eq_ignore_ascii_case(col_name))
+                    {
+                        let col = tbl.range.start.col + (ci as u32);
+                        if this_row {
+                            out_cells.push((si, origin.row, col));
+                        } else {
+                            let r0 = tbl.range.start.row.saturating_add(tbl.header_row_count);
+                            let r1 = tbl.range.end.row.saturating_sub(tbl.totals_row_count);
+                            if r0 <= r1 {
+                                out_ranges.push((
+                                    si,
+                                    CellRange {
+                                        start: CellCoord::new(r0, col),
+                                        end: CellCoord::new(r1, col),
+                                    },
+                                ));
+                            }
+                        }
+                    } else {
+                        // Fallback: depend on the entire table body range
+                        out_ranges.push((si, tbl.range));
+                    }
+                }
+            }
+        }
+        Expr::Unary { expr, .. } | Expr::Percent(expr) => {
+            collect_ast_precedents(expr, wb, sheet_idx, origin, out_cells, out_ranges);
+        }
+        Expr::Binary { left, right, .. } | Expr::Intersect(left, right) => {
+            collect_ast_precedents(left, wb, sheet_idx, origin, out_cells, out_ranges);
+            collect_ast_precedents(right, wb, sheet_idx, origin, out_cells, out_ranges);
+        }
+        Expr::Call { args, .. } => {
+            for a in args {
+                collect_ast_precedents(a, wb, sheet_idx, origin, out_cells, out_ranges);
+            }
+        }
+        Expr::ArrayLiteral(rows) => {
+            for row in rows {
+                for item in row {
+                    collect_ast_precedents(item, wb, sheet_idx, origin, out_cells, out_ranges);
+                }
+            }
+        }
+        Expr::Literal(_) | Expr::Name(_) => {}
+    }
+}
+
+/// Build a cross-sheet [`DependencyGraph`] indexing every formula cell in `wb`.
+pub fn build_dependency_graph(wb: &Workbook) -> DependencyGraph {
+    let mut graph = DependencyGraph::default();
+    for (si, ws) in wb.sheets.iter().enumerate() {
+        for (coord, rec) in ws.cells.iter() {
+            let Some(ref f) = rec.formula else {
+                continue;
+            };
+            let trimmed = f.expr.trim().trim_start_matches('=');
+            let Ok(tokens) = tokenize(trimmed) else {
+                continue;
+            };
+            let mut parser = Parser::new(tokens);
+            let Ok(ast) = parser.parse_expr() else {
+                continue;
+            };
+            let dep_key = (si, coord.row, coord.col);
+            let mut cells = Vec::new();
+            let mut ranges = Vec::new();
+            collect_ast_precedents(&ast, wb, si, coord, &mut cells, &mut ranges);
+            for p in cells {
+                let entry = graph.dependents.entry(p).or_default();
+                if !entry.contains(&dep_key) {
+                    entry.push(dep_key);
+                }
+            }
+            for (rsi, r) in ranges {
+                graph.range_dependents.push((rsi, r, dep_key));
+            }
+        }
+    }
+    graph
+}
+
+/// Incrementally recalculate only the formula cells transitively dependent on `dirty_cells`.
+/// Unrelated formulas retain their existing cached/evaluated values untouched.
+/// Returns the number of dependent formula cells recalculated.
+pub fn recalculate_dirty(
+    wb: &mut Workbook,
+    graph: &DependencyGraph,
+    dirty_cells: &[SheetCellKey],
+) -> usize {
+    let affected = graph.affected_cells(dirty_cells);
+    if affected.is_empty() {
+        return 0;
+    }
+
+    // Clear stale evaluated/cached values on affected dependents so EvalContext recomputes them fresh.
+    for &(si, row, col) in &affected {
+        if let Some(ws) = wb.sheets.get_mut(si)
+            && let Some(rec) = ws.cells.get_mut(row, col)
+            && let Some(ref mut f) = rec.formula
+        {
+            f.evaluated_value = None;
+            f.cached_value = None;
+        }
+    }
+
+    let mut updates: Vec<(SheetCellKey, CellRawValue)> = Vec::with_capacity(affected.len());
+    {
+        let mut ctx = EvalContext::new(wb, false);
+        for &(si, row, col) in &affected {
+            let val = ctx.eval_cell(si, CellCoord::new(row, col));
+            updates.push(((si, row, col), val.to_cell_raw()));
+        }
+    }
+
+    let date1904 = wb.date1904;
+    let num_fmts = wb.styles.num_fmts.clone();
+    let cell_xfs = wb.styles.cell_xfs.clone();
+    let shared_strings = wb.shared_strings.clone();
+
+    let mut updated_count = 0usize;
+    for ((si, row, col), raw) in updates {
+        if let Some(ws) = wb.sheets.get_mut(si)
+            && let Some(rec) = ws.cells.get_mut(row, col)
+            && let Some(ref mut f) = rec.formula
+        {
+            f.evaluated_value = Some(raw.clone());
+            f.cached_value = Some(raw);
+            let num_fmt_id = cell_xfs
+                .get(rec.style_id as usize)
+                .map(|xf| xf.num_fmt_id)
+                .unwrap_or(0);
+            let eff = rec.effective_value();
+            rec.display_text = if matches!(eff, CellRawValue::Empty) {
+                String::new()
+            } else {
+                format_cell_value(eff, num_fmt_id, &num_fmts, &shared_strings, date1904).text
+            };
+            updated_count += 1;
+        }
+    }
+    updated_count
+}
+
 /// When `recalc_all == false`, formulas that already have a cached value retain it while
 /// formulas with `cached_value == None` are computed (never defaulted to `0.0`).
 /// When `recalc_all == true`, all formulas are re-evaluated from scratch.
-/// Supports dynamic array spill (`#SPILL!` when target cells are occupied by user content)
+/// Supports structured table calculated-column autofill, dynamic array spill (`#SPILL!`),
 /// and refreshes `CellRecord.display_text` via `numfmt`.
 pub fn evaluate_workbook(wb: &mut Workbook, recalc_all: bool) {
+    let _ = autofill_table_calculated_columns(wb);
     let mut targets: Vec<(usize, CellCoord)> = Vec::new();
     for (si, ws) in wb.sheets.iter().enumerate() {
         for (coord, rec) in ws.cells.iter() {
@@ -10294,5 +10672,114 @@ mod m3_tests {
         approx_eq(ev("=NORM.S.INV(0.975)"), 1.95996398, 1e-6);
         approx_eq(ev("=NORM.INV(0.908789, 40, 1.5)"), 42.0, 1e-3);
         approx_eq(ev("=CONFIDENCE.NORM(0.05, 2.5, 50)"), 0.69295191, 1e-5);
+    }
+
+    #[test]
+    fn test_dependency_graph_incremental_recalc_and_table_autofill() {
+        use crate::model::{CellRange, FormulaCell, Worksheet, WorksheetTable};
+
+        let mut s1 = Worksheet {
+            name: "Inputs".to_string(),
+            sheet_id: 1,
+            ..Worksheet::default()
+        };
+        // Structured table Sales in A1:C4 (row 0 = header, rows 1..=3 = Qty, Price, Total=[@Qty]*[@Price])
+        let mut calc_cols = HashMap::new();
+        calc_cols.insert(2, "Sales[@Qty]*Sales[@Price]".to_string());
+        s1.tables.push(WorksheetTable {
+            name: "Sales".to_string(),
+            display_name: "Sales".to_string(),
+            range: CellRange {
+                start: CellCoord::new(0, 0),
+                end: CellCoord::new(3, 2),
+            },
+            header_row_count: 1,
+            totals_row_count: 0,
+            columns: vec!["Qty".into(), "Price".into(), "Total".into()],
+            calculated_column_formulas: calc_cols,
+            style_info: None,
+        });
+        let put_num = |ws: &mut Worksheet, r: u32, c: u32, v: f64| {
+            ws.cells.insert(
+                r,
+                c,
+                CellRecord {
+                    style_id: 0,
+                    raw_value: CellRawValue::Number(v),
+                    formula: None,
+                    display_text: format!("{v}"),
+                },
+            );
+        };
+        put_num(&mut s1, 1, 0, 2.0);
+        put_num(&mut s1, 1, 1, 50.0);
+        put_num(&mut s1, 2, 0, 3.0);
+        put_num(&mut s1, 2, 1, 40.0);
+        put_num(&mut s1, 3, 0, 5.0);
+        put_num(&mut s1, 3, 1, 10.0);
+
+        let mut s2 = Worksheet {
+            name: "Summary".to_string(),
+            sheet_id: 2,
+            ..Worksheet::default()
+        };
+        // Cross-sheet formula referencing Inputs!C2:C4 (table Total column) + unrelated cell B1
+        s2.cells.insert(
+            0,
+            0,
+            CellRecord {
+                style_id: 0,
+                raw_value: CellRawValue::Empty,
+                formula: Some(FormulaCell {
+                    expr: "SUM(Inputs!C2:C4)".to_string(),
+                    kind: FormulaKind::Normal,
+                    cached_value: None,
+                    evaluated_value: None,
+                }),
+                display_text: String::new(),
+            },
+        );
+        s2.cells.insert(
+            0,
+            1,
+            CellRecord {
+                style_id: 0,
+                raw_value: CellRawValue::Empty,
+                formula: Some(FormulaCell {
+                    expr: "100+23".to_string(),
+                    kind: FormulaKind::Normal,
+                    cached_value: Some(CellRawValue::Number(999.0)),
+                    evaluated_value: Some(CellRawValue::Number(999.0)),
+                }),
+                display_text: "999".to_string(),
+            },
+        );
+
+        let mut wb = Workbook {
+            sheets: vec![s1, s2],
+            ..Workbook::default()
+        };
+
+        // 1. Autofill populates all 3 body rows of Total column & evaluate_workbook computes them
+        let filled = autofill_table_calculated_columns(&mut wb);
+        assert_eq!(filled, 3, "must autofill 3 calculated-column rows");
+        evaluate_workbook(&mut wb, false);
+        assert_eq!(wb.sheets[0].cells.get(1, 2).unwrap().display_text, "100");
+        assert_eq!(wb.sheets[0].cells.get(2, 2).unwrap().display_text, "120");
+        assert_eq!(wb.sheets[0].cells.get(3, 2).unwrap().display_text, "50");
+        assert_eq!(wb.sheets[1].cells.get(0, 0).unwrap().display_text, "270");
+
+        // 2. Build dependency graph, mutate Inputs!A2 (row 1, col 0) from 2 -> 10, and incrementally recalc
+        let graph = build_dependency_graph(&wb);
+        wb.sheets[0].cells.get_mut(1, 0).unwrap().raw_value = CellRawValue::Number(10.0);
+        let recalced = recalculate_dirty(&mut wb, &graph, &[(0, 1, 0)]);
+        assert_eq!(
+            recalced, 2,
+            "only Inputs!C2 and Summary!A1 should recalculate"
+        );
+        assert_eq!(wb.sheets[0].cells.get(1, 2).unwrap().display_text, "500");
+        assert_eq!(wb.sheets[1].cells.get(0, 0).unwrap().display_text, "670");
+        // Unrelated Summary!B1 keeps its cached 999 untouched!
+        assert_eq!(wb.sheets[1].cells.get(0, 1).unwrap().display_text, "999");
     }
 }

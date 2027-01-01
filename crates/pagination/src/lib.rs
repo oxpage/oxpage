@@ -1241,17 +1241,41 @@ fn run_single_pass_streaming(
                             }
                         }
 
-                        if !doc.hyperlinks.is_empty() {
+                        // Emit named PDF anchors for paragraph bookmarks (<w:bookmarkStart/>)
+                        if !para.bookmarks.is_empty() {
+                            let anchor_y = page
+                                .lines
+                                .get(lines_before_para)
+                                .map(|l| l.y_top_pt)
+                                .unwrap_or(page.eff_top_pt);
+                            for bm in &para.bookmarks {
+                                let name = bm.trim();
+                                if !name.is_empty() && !name.starts_with("_GoBack") {
+                                    page.scene_fg.push(SceneCmd::NamedAnchor {
+                                        name: name.to_string(),
+                                        y_pt: anchor_y,
+                                    });
+                                }
+                            }
+                        }
+
+                        {
                             let mut para_links: Vec<(String, String)> = Vec::new();
                             for item in &para.items {
                                 if let ParaItem::Run(run) = item
                                     && let Some(ref hrid) = run.rpr.hyperlink_rid
-                                    && let Some(uri) = doc.hyperlinks.get(hrid)
                                     && let RunContent::Text(ref txt) = run.content
                                 {
-                                    let t = txt.trim();
-                                    if !t.is_empty() {
-                                        para_links.push((t.to_string(), uri.clone()));
+                                    let resolved_uri = if hrid.starts_with('#') {
+                                        Some(hrid.clone())
+                                    } else {
+                                        doc.hyperlinks.get(hrid).cloned()
+                                    };
+                                    if let Some(uri) = resolved_uri {
+                                        let t = txt.trim();
+                                        if !t.is_empty() {
+                                            para_links.push((t.to_string(), uri));
+                                        }
                                     }
                                 }
                             }

@@ -2056,12 +2056,26 @@ fn parse_paragraph(r: &mut Reader<&[u8]>) -> (Paragraph, Option<SectionProps>) {
                     parse_ruby(r, &mut field_stack, &mut p);
                 }
                 b"hyperlink" => {
-                    active_hyperlink_rid = attr_str(e, b"id");
+                    active_hyperlink_rid = attr_str(e, b"id").or_else(|| {
+                        attr_str(e, b"anchor")
+                            .filter(|a| !a.trim().is_empty())
+                            .map(|a| format!("#{}", a.trim()))
+                    });
+                }
+                b"sdtPr" => {
+                    if let Some(checked) = parse_sdt_pr_checkbox(r) {
+                        p.items.push(ParaItem::Run(Run {
+                            rpr: RunProps::default(),
+                            content: RunContent::Text(
+                                if checked { "☑ " } else { "☐ " }.to_string(),
+                            ),
+                        }));
+                    }
                 }
                 b"sdt" | b"sdtContent" | b"smartTag" => {
                     // Traverse inline container children transparently into the paragraph.
                 }
-                b"sdtPr" | b"sdtEndPr" | b"smartTagPr" => {
+                b"sdtEndPr" | b"smartTagPr" => {
                     let tag = local_name(e.name().as_ref()).to_vec();
                     skip_element(r, &tag);
                 }
@@ -2120,6 +2134,92 @@ fn parse_paragraph(r: &mut Reader<&[u8]>) -> (Paragraph, Option<SectionProps>) {
     (p, sect)
 }
 
+fn parse_sdt_pr_checkbox(r: &mut Reader<&[u8]>) -> Option<bool> {
+    let mut buf = Vec::new();
+    let mut depth = 1usize;
+    let mut in_checkbox = false;
+    let mut checked: Option<bool> = None;
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => {
+                depth += 1;
+                if local_name(e.name().as_ref()) == b"checkbox" {
+                    in_checkbox = true;
+                    checked.get_or_insert(false);
+                } else if in_checkbox && local_name(e.name().as_ref()) == b"checked" {
+                    checked = Some(attr_bool_val(e));
+                }
+            }
+            Event::Empty(ref e) => {
+                if local_name(e.name().as_ref()) == b"checkbox" {
+                    checked.get_or_insert(false);
+                } else if in_checkbox && local_name(e.name().as_ref()) == b"checked" {
+                    checked = Some(attr_bool_val(e));
+                }
+            }
+            Event::End(ref e) => {
+                if local_name(e.name().as_ref()) == b"checkbox" {
+                    in_checkbox = false;
+                }
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    checked
+}
+
+fn parse_fld_char_ffdata_checkbox(r: &mut Reader<&[u8]>) -> Option<bool> {
+    let mut buf = Vec::new();
+    let mut depth = 1usize;
+    let mut in_checkbox = false;
+    let mut checked: Option<bool> = None;
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(ref e) => {
+                depth += 1;
+                match local_name(e.name().as_ref()) {
+                    b"checkBox" => {
+                        in_checkbox = true;
+                        checked.get_or_insert(false);
+                    }
+                    b"checked" | b"default" if in_checkbox && attr_bool_val(e) => {
+                        checked = Some(true);
+                    }
+                    _ => {}
+                }
+            }
+            Event::Empty(ref e) => match local_name(e.name().as_ref()) {
+                b"checkBox" => {
+                    checked.get_or_insert(false);
+                }
+                b"checked" | b"default" if in_checkbox && attr_bool_val(e) => {
+                    checked = Some(true);
+                }
+                _ => {}
+            },
+            Event::End(ref e) => {
+                if local_name(e.name().as_ref()) == b"checkBox" {
+                    in_checkbox = false;
+                }
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    checked
+}
+
 fn parse_run_tokens(r: &mut Reader<&[u8]>) -> Vec<RunToken> {
     let mut rpr = RunProps::default();
     let mut out = Vec::new();
@@ -2143,12 +2243,25 @@ fn parse_run_tokens(r: &mut Reader<&[u8]>) -> Vec<RunToken> {
                     in_instr = true;
                     text_acc.clear();
                 }
-                b"fldChar" => match attr_str(e, b"fldCharType").as_deref() {
-                    Some("begin") => out.push(RunToken::FldBegin(rpr.clone())),
-                    Some("separate") => out.push(RunToken::FldSeparate),
-                    Some("end") => out.push(RunToken::FldEnd),
-                    _ => {}
-                },
+                b"fldChar" => {
+                    let ftype = attr_str(e, b"fldCharType");
+                    match ftype.as_deref() {
+                        Some("begin") => {
+                            out.push(RunToken::FldBegin(rpr.clone()));
+                            if let Some(checked) = parse_fld_char_ffdata_checkbox(r) {
+                                out.push(RunToken::Run(Run {
+                                    rpr: rpr.clone(),
+                                    content: RunContent::Text(
+                                        if checked { "☑ " } else { "☐ " }.to_string(),
+                                    ),
+                                }));
+                            }
+                        }
+                        Some("separate") => out.push(RunToken::FldSeparate),
+                        Some("end") => out.push(RunToken::FldEnd),
+                        _ => {}
+                    }
+                }
                 b"AlternateContent" => {
                     alt_choice_produced = false;
                 }

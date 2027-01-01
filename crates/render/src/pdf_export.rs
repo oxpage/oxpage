@@ -1308,7 +1308,9 @@ fn emit_scene_cmds_pdf(
                 }
             }
             SceneCmd::PopEffectLayer => {}
-            SceneCmd::LinkAnnotation { .. } | SceneCmd::OutlineBookmark { .. } => {}
+            SceneCmd::LinkAnnotation { .. }
+            | SceneCmd::OutlineBookmark { .. }
+            | SceneCmd::NamedAnchor { .. } => {}
             SceneCmd::FillPath {
                 ops, fill, bbox_pt, ..
             } => match fill {
@@ -1648,6 +1650,12 @@ pub fn render_scene_pages_pdf(
 
     let mut state = PdfBuildState::new(alloc);
 
+    #[derive(Clone)]
+    enum PdfLinkTarget {
+        ExternalUri(String),
+        InternalAnchor(String),
+    }
+
     struct BuiltPage {
         width_pt: f32,
         height_pt: f32,
@@ -1656,11 +1664,12 @@ pub fn render_scene_pages_pdf(
         xobjects: BTreeMap<String, Ref>,
         ext_gstates: BTreeMap<String, Ref>,
         shadings: BTreeMap<String, Ref>,
-        links: Vec<([f64; 4], String)>,
+        links: Vec<([f64; 4], PdfLinkTarget)>,
     }
 
     let mut built_pages = Vec::with_capacity(pages.len());
     let mut bookmarks: Vec<(usize, u8, f64, String)> = Vec::new();
+    let mut anchors: HashMap<String, (usize, f64)> = HashMap::new();
 
     for (page_idx, page) in pages.iter().enumerate() {
         if !page.width_pt.is_finite()
@@ -1674,25 +1683,39 @@ pub fn render_scene_pages_pdf(
             ));
         }
 
-        let mut page_links: Vec<([f64; 4], String)> = Vec::new();
+        let mut page_links: Vec<([f64; 4], PdfLinkTarget)> = Vec::new();
         for cmd in &page.cmds {
             match cmd {
                 SceneCmd::LinkAnnotation { bbox_pt, uri } => {
                     let trimmed = uri.trim();
                     let lower = trimmed.to_ascii_lowercase();
-                    if (lower.starts_with("http://")
-                        || lower.starts_with("https://")
-                        || lower.starts_with("mailto:"))
-                        && bbox_pt[2] > bbox_pt[0]
-                        && bbox_pt[3] > bbox_pt[1]
-                    {
-                        page_links.push((*bbox_pt, trimmed.to_string()));
+                    if bbox_pt[2] > bbox_pt[0] && bbox_pt[3] > bbox_pt[1] {
+                        if let Some(anchor) = trimmed.strip_prefix('#')
+                            && !anchor.trim().is_empty()
+                        {
+                            page_links.push((
+                                *bbox_pt,
+                                PdfLinkTarget::InternalAnchor(anchor.trim().to_ascii_lowercase()),
+                            ));
+                        } else if lower.starts_with("http://")
+                            || lower.starts_with("https://")
+                            || lower.starts_with("mailto:")
+                        {
+                            page_links
+                                .push((*bbox_pt, PdfLinkTarget::ExternalUri(trimmed.to_string())));
+                        }
                     }
                 }
                 SceneCmd::OutlineBookmark { title, level, y_pt } => {
                     let t = title.trim();
                     if !t.is_empty() {
                         bookmarks.push((page_idx, (*level).clamp(1, 6), *y_pt, t.to_string()));
+                    }
+                }
+                SceneCmd::NamedAnchor { name, y_pt } => {
+                    let key = name.trim().to_ascii_lowercase();
+                    if !key.is_empty() {
+                        anchors.entry(key).or_insert((page_idx, *y_pt));
                     }
                 }
                 _ => {}
@@ -1741,6 +1764,14 @@ pub fn render_scene_pages_pdf(
             ext_gstates: page_gs,
             shadings: page_shadings,
             links: page_links,
+        });
+    }
+
+    // Resolve internal #anchor links against collected NamedAnchors, keeping only valid link annotations
+    for bp in &mut built_pages {
+        bp.links.retain(|(_, target)| match target {
+            PdfLinkTarget::ExternalUri(_) => true,
+            PdfLinkTarget::InternalAnchor(key) => anchors.contains_key(key),
         });
     }
 
@@ -2064,7 +2095,7 @@ pub fn render_scene_pages_pdf(
             .filter(Filter::FlateDecode);
 
         let page_h = f64::from(bp.height_pt);
-        for (li, (bbox_pt, uri)) in bp.links.iter().enumerate() {
+        for (li, (bbox_pt, target)) in bp.links.iter().enumerate() {
             let mut annot = pdf.annotation(page_annot_refs[i][li]);
             annot.subtype(AnnotationType::Link);
             annot.rect(Rect::new(
@@ -2074,10 +2105,26 @@ pub fn render_scene_pages_pdf(
                 pdf_y(bbox_pt[1], page_h),
             ));
             annot.border(0.0, 0.0, 0.0, None);
-            annot
-                .action()
-                .action_type(ActionType::Uri)
-                .uri(Str(uri.as_bytes()));
+            match target {
+                PdfLinkTarget::ExternalUri(uri) => {
+                    annot
+                        .action()
+                        .action_type(ActionType::Uri)
+                        .uri(Str(uri.as_bytes()));
+                }
+                PdfLinkTarget::InternalAnchor(key) => {
+                    if let Some(&(target_page, target_y)) = anchors.get(key) {
+                        let target_h = f64::from(built_pages[target_page].height_pt);
+                        let y_pdf = pdf_y(target_y.clamp(0.0, target_h), target_h);
+                        annot
+                            .action()
+                            .action_type(ActionType::GoTo)
+                            .destination()
+                            .page(page_refs[target_page])
+                            .xyz(0.0, y_pdf, None);
+                    }
+                }
+            }
             annot.finish();
         }
 
@@ -2273,6 +2320,40 @@ mod tests {
         assert!(
             raw.contains("Executive Summary") && raw.contains("Financial Appendix"),
             "missing outline bookmark titles"
+        );
+    }
+
+    #[test]
+    fn pdf_export_emits_internal_anchor_goto_links() {
+        let page1 = ScenePage {
+            page_index: 0,
+            name: "Page 1".to_string(),
+            width_pt: 595.0,
+            height_pt: 842.0,
+            cmds: vec![SceneCmd::LinkAnnotation {
+                bbox_pt: [72.0, 100.0, 190.0, 116.0],
+                uri: "#appendix_a".to_string(),
+            }],
+        };
+        let page2 = ScenePage {
+            page_index: 1,
+            name: "Page 2".to_string(),
+            width_pt: 595.0,
+            height_pt: 842.0,
+            cmds: vec![SceneCmd::NamedAnchor {
+                name: "Appendix_A".to_string(),
+                y_pt: 90.0,
+            }],
+        };
+        let media = HashMap::new();
+        let mut fonts = FontManager::new_empty();
+        let pdf = render_scene_pages_pdf(&[page1, page2], &media, &mut fonts)
+            .expect("pdf with internal goto link");
+        let raw = String::from_utf8_lossy(&pdf);
+        assert!(raw.contains("/Subtype /Link"));
+        assert!(
+            raw.contains("/S /GoTo") && raw.contains("/XYZ"),
+            "internal #anchor link must emit /S /GoTo /D [... /XYZ ...] destination"
         );
     }
 }

@@ -1610,6 +1610,9 @@ pub struct WorksheetTable {
     pub header_row_count: u32,
     pub totals_row_count: u32,
     pub columns: Vec<String>,
+    /// Optional `<calculatedColumnFormula>` expressions keyed by 0-based column offset within `columns`.
+    #[serde(default)]
+    pub calculated_column_formulas: HashMap<usize, String>,
     pub style_info: Option<TableStyleInfo>,
 }
 

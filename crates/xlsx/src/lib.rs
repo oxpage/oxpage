@@ -21,7 +21,11 @@ pub mod print;
 pub mod style;
 
 pub use fenwick::{DimensionIndex, MAX_EXCEL_COLS, MAX_EXCEL_ROWS};
-pub use formula::{FormulaValue, eval_expression, evaluate_workbook, shift_formula_refs};
+pub use formula::{
+    DependencyGraph, FormulaValue, SheetCellKey, autofill_table_calculated_columns,
+    build_dependency_graph, eval_expression, evaluate_workbook, recalculate_dirty,
+    shift_formula_refs,
+};
 pub use layout::{
     ColumnWidthConfig, INDENT_STEP_PT, LayoutMode, MAX_ROW_HEIGHT_PT, SheetGridLayout,
     border_stroke_spec, compute_autofit_row_height_pt, compute_default_row_height_pt,

@@ -3613,56 +3613,105 @@ fn parse_table_xml(bytes: &[u8], part_path: &str) -> Result<Option<WorksheetTabl
     reader.config_mut().trim_text(true);
     let mut buf = Vec::new();
     let mut tbl: Option<WorksheetTable> = None;
+    let mut cur_col_idx: Option<usize> = None;
+    let mut in_calc_formula = false;
+    let mut calc_buf = String::new();
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                match local_name_bytes(e.name().as_ref()) {
-                    b"table" => {
-                        if let Some(range) = attr_val(&e, "ref").and_then(|s| parse_range_ref(&s)) {
-                            let name = attr_val(&e, "name").unwrap_or_default();
-                            let display_name =
-                                attr_val(&e, "displayName").unwrap_or_else(|| name.clone());
-                            let header_row_count = attr_val(&e, "headerRowCount")
-                                .and_then(|v| v.parse::<u32>().ok())
-                                .unwrap_or(1);
-                            let totals_row_count = attr_val(&e, "totalsRowCount")
-                                .and_then(|v| v.parse::<u32>().ok())
-                                .unwrap_or(0);
-                            tbl = Some(WorksheetTable {
-                                name,
-                                display_name,
-                                range,
-                                header_row_count,
-                                totals_row_count,
-                                columns: Vec::new(),
-                                style_info: None,
-                            });
-                        }
+            Ok(Event::Start(e)) => match local_name_bytes(e.name().as_ref()) {
+                b"table" => {
+                    if let Some(range) = attr_val(&e, "ref").and_then(|s| parse_range_ref(&s)) {
+                        let name = attr_val(&e, "name").unwrap_or_default();
+                        let display_name =
+                            attr_val(&e, "displayName").unwrap_or_else(|| name.clone());
+                        let header_row_count = attr_val(&e, "headerRowCount")
+                            .and_then(|v| v.parse::<u32>().ok())
+                            .unwrap_or(1);
+                        let totals_row_count = attr_val(&e, "totalsRowCount")
+                            .and_then(|v| v.parse::<u32>().ok())
+                            .unwrap_or(0);
+                        tbl = Some(WorksheetTable {
+                            name,
+                            display_name,
+                            range,
+                            header_row_count,
+                            totals_row_count,
+                            columns: Vec::new(),
+                            calculated_column_formulas: HashMap::new(),
+                            style_info: None,
+                        });
                     }
-                    b"tableColumn" => {
-                        if let Some(ref mut t) = tbl
-                            && let Some(col_name) = attr_val(&e, "name")
-                        {
-                            t.columns.push(col_name);
-                        }
+                }
+                b"tableColumn" => {
+                    if let Some(ref mut t) = tbl
+                        && let Some(col_name) = attr_val(&e, "name")
+                    {
+                        cur_col_idx = Some(t.columns.len());
+                        t.columns.push(col_name);
                     }
-                    b"tableStyleInfo" => {
-                        if let Some(ref mut t) = tbl {
-                            t.style_info = Some(TableStyleInfo {
-                                name: attr_val(&e, "name").unwrap_or_default(),
-                                show_first_column: attr_bool(&e, "showFirstColumn")
-                                    .unwrap_or(false),
-                                show_last_column: attr_bool(&e, "showLastColumn").unwrap_or(false),
-                                show_row_stripes: attr_bool(&e, "showRowStripes").unwrap_or(false),
-                                show_column_stripes: attr_bool(&e, "showColumnStripes")
-                                    .unwrap_or(false),
-                            });
-                        }
+                }
+                b"calculatedColumnFormula" => {
+                    in_calc_formula = true;
+                    calc_buf.clear();
+                }
+                b"tableStyleInfo" => {
+                    if let Some(ref mut t) = tbl {
+                        t.style_info = Some(TableStyleInfo {
+                            name: attr_val(&e, "name").unwrap_or_default(),
+                            show_first_column: attr_bool(&e, "showFirstColumn").unwrap_or(false),
+                            show_last_column: attr_bool(&e, "showLastColumn").unwrap_or(false),
+                            show_row_stripes: attr_bool(&e, "showRowStripes").unwrap_or(false),
+                            show_column_stripes: attr_bool(&e, "showColumnStripes")
+                                .unwrap_or(false),
+                        });
                     }
-                    _ => {}
+                }
+                _ => {}
+            },
+            Ok(Event::Empty(e)) => match local_name_bytes(e.name().as_ref()) {
+                b"tableColumn" => {
+                    if let Some(ref mut t) = tbl
+                        && let Some(col_name) = attr_val(&e, "name")
+                    {
+                        t.columns.push(col_name);
+                    }
+                }
+                b"tableStyleInfo" => {
+                    if let Some(ref mut t) = tbl {
+                        t.style_info = Some(TableStyleInfo {
+                            name: attr_val(&e, "name").unwrap_or_default(),
+                            show_first_column: attr_bool(&e, "showFirstColumn").unwrap_or(false),
+                            show_last_column: attr_bool(&e, "showLastColumn").unwrap_or(false),
+                            show_row_stripes: attr_bool(&e, "showRowStripes").unwrap_or(false),
+                            show_column_stripes: attr_bool(&e, "showColumnStripes")
+                                .unwrap_or(false),
+                        });
+                    }
+                }
+                _ => {}
+            },
+            Ok(Event::Text(e)) if in_calc_formula => {
+                if let Ok(t) = e.decode() {
+                    calc_buf.push_str(&t);
                 }
             }
+            Ok(Event::End(e)) => match local_name_bytes(e.name().as_ref()) {
+                b"calculatedColumnFormula" => {
+                    in_calc_formula = false;
+                    let expr = calc_buf.trim();
+                    if !expr.is_empty()
+                        && let (Some(t), Some(ci)) = (&mut tbl, cur_col_idx)
+                    {
+                        t.calculated_column_formulas.insert(ci, expr.to_string());
+                    }
+                    calc_buf.clear();
+                }
+                b"tableColumn" => {
+                    cur_col_idx = None;
+                }
+                _ => {}
+            },
             Ok(Event::Eof) => break,
             Err(e) => {
                 return Err(XlsxError::Xml {

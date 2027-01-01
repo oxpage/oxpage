@@ -591,7 +591,9 @@ fn emit_svg_cmds(
                     svg.push_str("  </g>\n");
                 }
             }
-            SceneCmd::LinkAnnotation { .. } | SceneCmd::OutlineBookmark { .. } => {}
+            SceneCmd::LinkAnnotation { .. }
+            | SceneCmd::OutlineBookmark { .. }
+            | SceneCmd::NamedAnchor { .. } => {}
             SceneCmd::FillPath { ops, fill, .. } => {
                 let d = ops_to_svg_d(ops);
                 match fill {
@@ -1493,7 +1495,9 @@ fn render_cmds_to_pixmap(
                     );
                 }
             }
-            SceneCmd::LinkAnnotation { .. } | SceneCmd::OutlineBookmark { .. } => {}
+            SceneCmd::LinkAnnotation { .. }
+            | SceneCmd::OutlineBookmark { .. }
+            | SceneCmd::NamedAnchor { .. } => {}
             SceneCmd::FillPath {
                 ops, fill, bbox_pt, ..
             } => {
