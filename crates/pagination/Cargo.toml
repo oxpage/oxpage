@@ -16,6 +16,7 @@ oxpage-font.workspace = true
 oxpage-layout.workspace = true
 oxpage-table.workspace = true
 oxpage-drawing.workspace = true
+oxpage-chart.workspace = true
 chrono.workspace = true
 
 [lints]

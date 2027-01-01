@@ -10,6 +10,7 @@
     clippy::print_stderr
 )]
 
+mod smartart;
 mod vml;
 
 use oxpage_model::*;
@@ -123,6 +124,68 @@ pub fn parse_docx_bytes_with_limits(
             && let Some(raw) = read_optional_bytes(&mut zip, &norm)?
         {
             doc.media.insert(rid.clone(), raw);
+        } else if target.contains("charts/")
+            && target.ends_with(".xml")
+            && let Some(raw) = read_optional_bytes(&mut zip, &norm)?
+        {
+            doc.chart_xmls.insert(rid.clone(), raw);
+        } else if target.contains("diagrams/data")
+            && target.ends_with(".xml")
+            && let Some(data_xml) = read_optional_string(&mut zip, &norm)?
+        {
+            // Resolve cached `word/diagrams/drawing*.xml` via `<dsp:dataModelExt relId="..."/>`
+            // (checking both document rels and diagram-local rels) or fallback to any diagramDrawing rel.
+            let mut drawing_xml: Option<String> = None;
+            if let Some(drw_rid) = smartart::extract_diagram_drawing_rel_id(&data_xml) {
+                if let Some(drw_target) = rels.get(&drw_rid) {
+                    let drw_norm = if drw_target.starts_with("word/") {
+                        drw_target.clone()
+                    } else {
+                        format!("word/{}", drw_target.trim_start_matches('/'))
+                    };
+                    drawing_xml = read_optional_string(&mut zip, &drw_norm)?;
+                }
+                if drawing_xml.is_none() {
+                    let data_name = norm.rsplit('/').next().unwrap_or("");
+                    let local_rels_path = format!("word/diagrams/_rels/{data_name}.rels");
+                    if let Some(lr_xml) = read_optional_string(&mut zip, &local_rels_path)? {
+                        let lr_map = parse_rels(&lr_xml);
+                        if let Some(drw_target) = lr_map.get(&drw_rid) {
+                            let drw_norm = if drw_target.starts_with("word/") {
+                                drw_target.clone()
+                            } else if drw_target.starts_with("../") {
+                                format!("word/{}", drw_target.trim_start_matches("../"))
+                            } else {
+                                format!("word/diagrams/{}", drw_target.trim_start_matches('/'))
+                            };
+                            drawing_xml = read_optional_string(&mut zip, &drw_norm)?;
+                        }
+                    }
+                }
+            }
+            if drawing_xml.is_none() {
+                for other_target in rels.values() {
+                    if other_target.contains("diagrams/drawing") && other_target.ends_with(".xml") {
+                        let drw_norm = if other_target.starts_with("word/") {
+                            other_target.clone()
+                        } else {
+                            format!("word/{}", other_target.trim_start_matches('/'))
+                        };
+                        if let Some(s) = read_optional_string(&mut zip, &drw_norm)? {
+                            drawing_xml = Some(s);
+                            break;
+                        }
+                    }
+                }
+            }
+            let shapes = drawing_xml
+                .as_deref()
+                .map(smartart::parse_diagram_drawing_xml)
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| smartart::synthesize_shapes_from_diagram_data(&data_xml));
+            if !shapes.is_empty() {
+                doc.smartart_drawings.insert(rid.clone(), shapes);
+            }
         }
     }
 
@@ -3778,5 +3841,88 @@ mod tests {
         assert_eq!(s1.header_rid.as_deref(), Some("rIdHDef1"));
         assert_eq!(s1.header_even_rid.as_deref(), Some("rIdHEven1"));
         assert_eq!(s1.footer_rid.as_deref(), Some("rIdFDef1"));
+    }
+
+    #[test]
+    fn parses_embedded_charts_chartex_and_smartart_cached_or_fallback() {
+        let rels_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdC1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart1.xml"/>
+  <Relationship Id="rIdCx1" Type="http://schemas.microsoft.com/office/2014/relationships/chartEx" Target="charts/chartEx1.xml"/>
+  <Relationship Id="rIdD1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="diagrams/data1.xml"/>
+  <Relationship Id="rIdDrw1" Type="http://schemas.microsoft.com/office/2007/relationships/diagramDrawing" Target="diagrams/drawing1.xml"/>
+  <Relationship Id="rIdD2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="diagrams/data2.xml"/>
+</Relationships>"#;
+
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+            xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+            xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex"
+            xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"
+            xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p><w:r><w:drawing><wp:inline><wp:extent cx="4572000" cy="2286000"/>
+      <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">
+        <c:chart r:id="rIdC1"/>
+      </a:graphicData></a:graphic>
+    </wp:inline></w:drawing></w:r></w:p>
+    <w:p><w:r><mc:AlternateContent><mc:Choice Requires="cx1"><w:drawing><wp:inline><wp:extent cx="4572000" cy="2286000"/>
+      <a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2014/chartex">
+        <cx:chart r:id="rIdCx1"/>
+      </a:graphicData></a:graphic>
+    </wp:inline></w:drawing></mc:Choice><mc:Fallback><w:t>FallbackSkipped</w:t></mc:Fallback></mc:AlternateContent></w:r></w:p>
+    <w:p><w:r><w:drawing><wp:inline><wp:extent cx="4572000" cy="1828800"/>
+      <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram">
+        <dgm:relIds r:dm="rIdD1"/>
+      </a:graphicData></a:graphic>
+    </wp:inline></w:drawing></w:r></w:p>
+    <w:p><w:r><w:drawing><wp:inline><wp:extent cx="4572000" cy="1828800"/>
+      <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram">
+        <dgm:relIds r:dm="rIdD2"/>
+      </a:graphicData></a:graphic>
+    </wp:inline></w:drawing></w:r></w:p>
+  </w:body>
+</w:document>"#;
+
+        let chart1 =
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"/>"#;
+        let chartex1 = r#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex"/>"#;
+        let data1 = r#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram"><dgm:extLst><dgm:ext><dsp:dataModelExt relId="rIdDrw1"/></dgm:ext></dgm:extLst></dgm:dataModel>"#;
+        let drawing1 = r#"<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <dsp:spTree>
+            <dsp:sp>
+              <dsp:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm><a:prstGeom prst="roundRect"/><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></dsp:spPr>
+              <dsp:txBody><a:p><a:r><a:t>CachedStep</a:t></a:r></a:p></dsp:txBody>
+            </dsp:sp>
+          </dsp:spTree>
+        </dsp:drawing>"#;
+        let data2 = r#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <dgm:ptLst>
+            <dgm:pt modelId="1" type="node"><dgm:t><a:p><a:r><a:t>StepOne</a:t></a:r></a:p></dgm:t></dgm:pt>
+            <dgm:pt modelId="2" type="node"><dgm:t><a:p><a:r><a:t>StepTwo</a:t></a:r></a:p></dgm:t></dgm:pt>
+          </dgm:ptLst>
+        </dgm:dataModel>"#;
+
+        let bytes = build_docx_zip(&[
+            ("word/_rels/document.xml.rels", rels_xml.as_bytes()),
+            ("word/document.xml", doc_xml.as_bytes()),
+            ("word/charts/chart1.xml", chart1.as_bytes()),
+            ("word/charts/chartEx1.xml", chartex1.as_bytes()),
+            ("word/diagrams/data1.xml", data1.as_bytes()),
+            ("word/diagrams/drawing1.xml", drawing1.as_bytes()),
+            ("word/diagrams/data2.xml", data2.as_bytes()),
+        ]);
+
+        let doc = parse_docx_bytes(&bytes).expect("parse docx with charts & smartart");
+        assert!(doc.chart_xmls.contains_key("rIdC1"));
+        assert!(doc.chart_xmls.contains_key("rIdCx1"));
+        assert_eq!(doc.smartart_drawings["rIdD1"].len(), 1);
+        assert_eq!(doc.smartart_drawings["rIdD1"][0].text, "CachedStep");
+        assert_eq!(doc.smartart_drawings["rIdD1"][0].prst, "roundRect");
+        // data2 has no cached drawing -> falls back cleanly (either via rels or data2 synthesis)
+        assert!(!doc.smartart_drawings["rIdD2"].is_empty());
     }
 }

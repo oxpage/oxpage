@@ -418,6 +418,16 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
                 b"blip" => {
                     drw.rid = attr_str(e, b"embed").or_else(|| attr_str(e, b"link"));
                 }
+                b"chart" => {
+                    if let Some(id) = attr_str(e, b"id") {
+                        drw.rid = Some(id);
+                    }
+                }
+                b"relIds" => {
+                    if let Some(id) = attr_str(e, b"dm").or_else(|| attr_str(e, b"lo")) {
+                        drw.rid = Some(id);
+                    }
+                }
                 b"srcRect" => {
                     if let Some(l) = attr_i64(e, b"l") {
                         drw.crop_left = (l as f64) / 100000.0;
@@ -439,6 +449,16 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
                 }
                 b"blip" => {
                     drw.rid = attr_str(e, b"embed");
+                }
+                b"chart" => {
+                    if let Some(id) = attr_str(e, b"id") {
+                        drw.rid = Some(id);
+                    }
+                }
+                b"relIds" => {
+                    if let Some(id) = attr_str(e, b"dm").or_else(|| attr_str(e, b"lo")) {
+                        drw.rid = Some(id);
+                    }
                 }
                 b"srcRect" => {
                     if let Some(l) = attr_i64(e, b"l") {

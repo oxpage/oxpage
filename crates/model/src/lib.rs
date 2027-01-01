@@ -51,6 +51,29 @@ pub struct Document {
     /// Optional `wp:wrapPolygon` vertices in OOXML wrap units (`0..=21600`) keyed by drawing `rid`.
     #[serde(default)]
     pub wrap_polygons: HashMap<String, Vec<(i64, i64)>>,
+    /// Embedded DrawingML Chart (`c:chartSpace`) and Office 2016+ ChartEx (`cx:chartSpace`) XML bytes keyed by `rId`.
+    #[serde(default)]
+    pub chart_xmls: HashMap<String, Vec<u8>>,
+    /// Embedded SmartArt (`word/diagrams/drawing*.xml` cached shapes or `data*.xml` fallback nodes) keyed by `r:dm` `rId`.
+    #[serde(default)]
+    pub smartart_drawings: HashMap<String, Vec<SmartArtShape>>,
+}
+
+/// Flattened vector shape extracted from DOCX SmartArt (`word/diagrams/drawing*.xml` or `data*.xml`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SmartArtShape {
+    pub x_pt: f64,
+    pub y_pt: f64,
+    pub w_pt: f64,
+    pub h_pt: f64,
+    pub prst: String,
+    pub fill_hex: Option<String>,
+    pub stroke_hex: Option<String>,
+    pub stroke_width_pt: f64,
+    pub text: String,
+    pub text_color_hex: Option<String>,
+    pub font_size_pt: f64,
+    pub bold: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

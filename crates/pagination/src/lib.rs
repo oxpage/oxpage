@@ -160,13 +160,62 @@ impl PageBuilder {
         self.eff_bottom_pt - self.footnote_height_pt
     }
 
-    fn emit_image_scene(&mut self, im: &LayoutImage, crop_left: f64, rot_deg: f64) {
+    fn emit_image_scene(
+        &mut self,
+        doc: &Document,
+        im: &LayoutImage,
+        crop_left: f64,
+        rot_deg: f64,
+        fonts: &mut FontManager,
+    ) {
         if !self.build_scene {
             return;
         }
         let Some(ref rid) = im.rid else {
             return;
         };
+
+        // 1. Embedded DrawingML Chart (`c:chartSpace`) or Office 2016+ ChartEx (`cx:chartSpace`)
+        if let Some(chart_bytes) = doc.chart_xmls.get(rid)
+            && let Ok(chart_model) = oxpage_chart::parse_chart_xml(chart_bytes)
+        {
+            let bounds = [
+                im.bbox_pt[0],
+                im.bbox_pt[1],
+                (im.bbox_pt[2] - im.bbox_pt[0]).max(12.0),
+                (im.bbox_pt[3] - im.bbox_pt[1]).max(12.0),
+            ];
+            let opts = oxpage_chart::ChartRenderOptions {
+                draw_outer_border: false,
+                ..oxpage_chart::ChartRenderOptions::default()
+            };
+            let chart_cmds = oxpage_chart::render_chart_to_scene_with_options(
+                &chart_model,
+                bounds,
+                &opts,
+                fonts,
+            );
+            if im.behind_doc {
+                self.scene_behind.extend(chart_cmds);
+            } else {
+                self.scene_fg.extend(chart_cmds);
+            }
+            return;
+        }
+
+        // 2. Embedded SmartArt (`word/diagrams/drawing*.xml` cached shapes or `data*.xml` fallback)
+        if let Some(sa_shapes) = doc.smartart_drawings.get(rid)
+            && !sa_shapes.is_empty()
+        {
+            let sa_cmds = render_docx_smartart_to_scene(sa_shapes, im.bbox_pt, fonts);
+            if im.behind_doc {
+                self.scene_behind.extend(sa_cmds);
+            } else {
+                self.scene_fg.extend(sa_cmds);
+            }
+            return;
+        }
+
         let cx = 0.5 * (im.bbox_pt[0] + im.bbox_pt[2]);
         let cy = 0.5 * (im.bbox_pt[1] + im.bbox_pt[3]);
         let transform = if rot_deg.abs() > 1e-4 {
@@ -192,6 +241,7 @@ impl PageBuilder {
 
     fn push_paragraph_line(
         &mut self,
+        doc: &Document,
         pl: &ParagraphLine,
         x_shift: f64,
         y_top: f64,
@@ -237,7 +287,7 @@ impl PageBuilder {
                 im.bbox_pt[2] + x_shift,
                 im.bbox_pt[3] + y_base,
             ];
-            self.emit_image_scene(&copy, 0.0, 0.0);
+            self.emit_image_scene(doc, &copy, 0.0, 0.0, fonts);
             self.images.push(copy);
         }
         for &(cid, ax) in &pl.comment_anchors {
@@ -355,7 +405,7 @@ impl PageBuilder {
                             layout_opts,
                         );
                         for pl in &lp.lines {
-                            let _ = self.push_paragraph_line(pl, 0.0, fy, true, fonts);
+                            let _ = self.push_paragraph_line(doc, pl, 0.0, fy, true, fonts);
                             fy += pl.box_height_pt;
                         }
                     }
@@ -958,7 +1008,7 @@ fn run_single_pass(
                                 twips_to_pt(sec.props.margin_top),
                                 para_top,
                             );
-                            page.emit_image_scene(&img, drw.crop_left, drw.rot_deg);
+                            page.emit_image_scene(doc, &img, drw.crop_left, drw.rot_deg, fonts);
                             page.images.push(img);
                             if let Some(z) = zone {
                                 page.floats.push(z);
@@ -976,7 +1026,13 @@ fn run_single_pass(
                             if !placed.shape.textbox_blocks.is_empty() {
                                 deferred_textboxes.push((placed.shape.clone(), placed.bbox_pt));
                             } else {
-                                emit_non_textbox_shape(&mut page, &placed.shape, placed.bbox_pt);
+                                emit_non_textbox_shape(
+                                    doc,
+                                    &mut page,
+                                    &placed.shape,
+                                    placed.bbox_pt,
+                                    fonts,
+                                );
                             }
                             if let Some(z) = zone {
                                 page.floats.push(z);
@@ -1160,7 +1216,7 @@ fn run_single_pass(
                             // Repeat tblHeader rows on continuation page
                             if r_idx >= body_start {
                                 for hr in &headers {
-                                    emit_table_row(&mut page, hr, fonts);
+                                    emit_table_row(doc, &mut page, hr, fonts);
                                 }
                             }
                         }
@@ -1180,7 +1236,7 @@ fn run_single_pass(
                                 fonts,
                             );
                         } else {
-                            emit_table_row(&mut page, row, fonts);
+                            emit_table_row(doc, &mut page, row, fonts);
                         }
                         r_idx += 1;
                     }
@@ -1242,16 +1298,24 @@ fn run_single_pass(
     (layout_doc, scene_doc)
 }
 
-fn emit_non_textbox_shape(page: &mut PageBuilder, shape: &DocxShape, bbox_pt: [f64; 4]) {
+fn emit_non_textbox_shape(
+    doc: &Document,
+    page: &mut PageBuilder,
+    shape: &DocxShape,
+    bbox_pt: [f64; 4],
+    fonts: &mut FontManager,
+) {
     if let Some(ref rid) = shape.rid {
-        page.images.push(LayoutImage {
+        let img = LayoutImage {
             name: rid.clone(),
             bbox_pt,
             width_pt: (bbox_pt[2] - bbox_pt[0]).max(0.0),
             height_pt: (bbox_pt[3] - bbox_pt[1]).max(0.0),
             rid: Some(rid.clone()),
             behind_doc: shape.behind_doc,
-        });
+        };
+        page.emit_image_scene(doc, &img, 0.0, shape.rot_deg, fonts);
+        page.images.push(img);
     } else if shape.kind == ShapeKind::Line {
         let (x0, y0, x1, y1) =
             if let (Some((fx, fy)), Some((tx, ty))) = (shape.line_from, shape.line_to) {
@@ -1396,7 +1460,7 @@ fn place_textbox_with_splitting(
     }
 
     if tb_lines.is_empty() {
-        emit_non_textbox_shape(page, shape, bbox_pt);
+        emit_non_textbox_shape(env.doc, page, shape, bbox_pt, fonts);
         return;
     }
 
@@ -1425,11 +1489,11 @@ fn place_textbox_with_splitting(
         };
         let slice_bbox = [x0, cur_y0, x1, cur_y0 + frame_h];
 
-        emit_non_textbox_shape(page, shape, slice_bbox);
+        emit_non_textbox_shape(env.doc, page, shape, slice_bbox, fonts);
 
         let mut ty = cur_y0 + pad;
         for pl in &tb_lines[cur_idx..cur_idx + take] {
-            let _ = page.push_paragraph_line(pl, 0.0, ty, true, fonts);
+            let _ = page.push_paragraph_line(env.doc, pl, 0.0, ty, true, fonts);
             ty += pl.box_height_pt;
         }
 
@@ -1441,7 +1505,12 @@ fn place_textbox_with_splitting(
     }
 }
 
-fn emit_table_row(page: &mut PageBuilder, row: &LaidOutTableRow, fonts: &mut FontManager) {
+fn emit_table_row(
+    doc: &Document,
+    page: &mut PageBuilder,
+    row: &LaidOutTableRow,
+    fonts: &mut FontManager,
+) {
     let y0 = page.cursor_y;
 
     if page.build_scene {
@@ -1514,12 +1583,12 @@ fn emit_table_row(page: &mut PageBuilder, row: &LaidOutTableRow, fonts: &mut Fon
         let mut copy = im.clone();
         copy.bbox_pt[1] += y0;
         copy.bbox_pt[3] += y0;
-        page.emit_image_scene(&copy, 0.0, 0.0);
+        page.emit_image_scene(doc, &copy, 0.0, 0.0, fonts);
         page.images.push(copy);
     }
     for (sh, bb) in &row.shapes {
         let shifted = [bb[0], bb[1] + y0, bb[2], bb[3] + y0];
-        emit_non_textbox_shape(page, sh, shifted);
+        emit_non_textbox_shape(doc, page, sh, shifted, fonts);
     }
 
     page.cursor_y += row.height_pt;
@@ -1649,7 +1718,7 @@ fn emit_split_table_row(
         if slice_start_y < row.height_pt - 0.01 {
             env.advance_column_or_page(page, tracker.as_deref_mut(), fonts);
             for hr in headers {
-                emit_table_row(page, hr, fonts);
+                emit_table_row(env.doc, page, hr, fonts);
             }
         }
     }
@@ -1906,8 +1975,14 @@ fn place_paragraph_with_constraints(
                 slice_top_y = Some(cur_y);
             }
             let y_base = cur_y + pl.baseline_from_top_pt;
-            let placed_ll =
-                page.push_paragraph_line(pl, x_shift, cur_y, resolved_ppr.is_none(), fonts);
+            let placed_ll = page.push_paragraph_line(
+                env.doc,
+                pl,
+                x_shift,
+                cur_y,
+                resolved_ppr.is_none(),
+                fonts,
+            );
             char_offset_acc += placed_ll.chars.len();
             slice_placed_lines.push(placed_ll);
 
@@ -1929,7 +2004,7 @@ fn place_paragraph_with_constraints(
                         fonts,
                     );
                 } else {
-                    emit_non_textbox_shape(page, &ishp.shape, abs_bbox);
+                    emit_non_textbox_shape(env.doc, page, &ishp.shape, abs_bbox, fonts);
                 }
             }
 
@@ -2324,6 +2399,212 @@ fn layout_footer_for_rid(
         bg_cmds,
         fg_cmds,
         extent_pt: total_h,
+    }
+}
+
+/// Render flattened DOCX SmartArt shapes (`word/diagrams/drawing*.xml` or `data*.xml` fallback)
+/// uniformly scaled inside the drawing's target bounding box `[x0, y0, x1, y1]`.
+fn render_docx_smartart_to_scene(
+    shapes: &[SmartArtShape],
+    bbox_pt: [f64; 4],
+    fonts: &mut FontManager,
+) -> Vec<SceneCmd> {
+    let mut cmds = Vec::new();
+    let dst_w = (bbox_pt[2] - bbox_pt[0]).max(8.0);
+    let dst_h = (bbox_pt[3] - bbox_pt[1]).max(8.0);
+    if shapes.is_empty() {
+        return cmds;
+    }
+
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for sh in shapes {
+        min_x = min_x.min(sh.x_pt);
+        min_y = min_y.min(sh.y_pt);
+        max_x = max_x.max(sh.x_pt + sh.w_pt);
+        max_y = max_y.max(sh.y_pt + sh.h_pt);
+    }
+    let src_w = (max_x - min_x).max(1.0);
+    let src_h = (max_y - min_y).max(1.0);
+    let pad = 3.0;
+    let avail_w = (dst_w - pad * 2.0).max(4.0);
+    let avail_h = (dst_h - pad * 2.0).max(4.0);
+    let scale = (avail_w / src_w).min(avail_h / src_h);
+    let off_x = bbox_pt[0] + pad + (avail_w - src_w * scale) * 0.5;
+    let off_y = bbox_pt[1] + pad + (avail_h - src_h * scale) * 0.5;
+
+    for sh in shapes {
+        let x = off_x + (sh.x_pt - min_x) * scale;
+        let y = off_y + (sh.y_pt - min_y) * scale;
+        let w = (sh.w_pt * scale).max(1.0);
+        let h = (sh.h_pt * scale).max(1.0);
+
+        let ops = build_smartart_geom_ops(&sh.prst, x, y, w, h);
+        let bb = compute_path_bbox(&ops);
+        let fill_rgba = sh.fill_hex.as_deref().and_then(Rgba::from_hex);
+        if let Some(col) = fill_rgba {
+            cmds.push(SceneCmd::FillPath {
+                ops: ops.clone(),
+                fill: FillStyle::Solid(col),
+                bbox_pt: bb,
+                tag: Some("docx_smartart_shape".to_string()),
+            });
+        }
+        if let Some(scol) = sh.stroke_hex.as_deref().and_then(Rgba::from_hex)
+            && sh.stroke_width_pt > 0.0
+        {
+            cmds.push(SceneCmd::StrokePath {
+                ops,
+                stroke: StrokeStyle {
+                    color: scol,
+                    width_pt: (sh.stroke_width_pt * scale).clamp(0.4, 3.0),
+                    dash: Vec::new(),
+                    round_cap: false,
+                },
+                tag: Some("docx_smartart_stroke".to_string()),
+            });
+        }
+
+        if !sh.text.is_empty() && w > 8.0 && h > 8.0 {
+            let fs = (sh.font_size_pt * scale.clamp(0.55, 1.15)).clamp(7.0, 20.0);
+            let fg = sh
+                .text_color_hex
+                .as_deref()
+                .and_then(Rgba::from_hex)
+                .unwrap_or_else(|| {
+                    if let Some(bg) = fill_rgba {
+                        let lum = 0.2126 * (bg.r as f64)
+                            + 0.7152 * (bg.g as f64)
+                            + 0.0722 * (bg.b as f64);
+                        if lum < 145.0 {
+                            Rgba::WHITE
+                        } else {
+                            Rgba::rgb(0x1E, 0x29, 0x3B)
+                        }
+                    } else {
+                        Rgba::rgb(0x1E, 0x29, 0x3B)
+                    }
+                });
+            let lines: Vec<&str> = sh.text.lines().filter(|l| !l.trim().is_empty()).collect();
+            let line_h = fs * 1.25;
+            let total_th = (lines.len() as f64) * line_h;
+            let start_y = y + (h - total_th) * 0.5 + fs * 0.85;
+            let font_name = "Microsoft YaHei";
+            for (li, line) in lines.iter().enumerate() {
+                let lw: f64 = line
+                    .chars()
+                    .map(|ch| {
+                        let lf = fonts.resolve_for_char(font_name, sh.bold, false, ch);
+                        lf.glyph_advance_pt(ch, fs).1
+                    })
+                    .sum();
+                let lx = (x + (w - lw) * 0.5).max(x + 2.0);
+                let ly = start_y + (li as f64) * line_h;
+                cmds.push(SceneCmd::DrawText(SceneText {
+                    text: (*line).to_string(),
+                    font: font_name.to_string(),
+                    size_pt: fs,
+                    color: fg,
+                    bold: sh.bold,
+                    italic: false,
+                    x_pt: lx,
+                    y_baseline_pt: ly,
+                    width_pt: lw,
+                    transform: Affine2D::identity(),
+                }));
+            }
+        }
+    }
+
+    cmds
+}
+
+fn build_smartart_geom_ops(prst: &str, x: f64, y: f64, w: f64, h: f64) -> Vec<PathOp> {
+    match prst {
+        "roundRect" => {
+            let r = (w.min(h) * 0.16).min(10.0);
+            let k = r * 0.552_284_75;
+            vec![
+                PathOp::MoveTo(x + r, y),
+                PathOp::LineTo(x + w - r, y),
+                PathOp::CubicTo(x + w - r + k, y, x + w, y + r - k, x + w, y + r),
+                PathOp::LineTo(x + w, y + h - r),
+                PathOp::CubicTo(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h),
+                PathOp::LineTo(x + r, y + h),
+                PathOp::CubicTo(x + r - k, y + h, x, y + h - r + k, x, y + h - r),
+                PathOp::LineTo(x, y + r),
+                PathOp::CubicTo(x, y + r - k, x + r - k, y, x + r, y),
+                PathOp::Close,
+            ]
+        }
+        "ellipse" | "oval" => {
+            let cx = x + w * 0.5;
+            let cy = y + h * 0.5;
+            let rx = w * 0.5;
+            let ry = h * 0.5;
+            let kx = rx * 0.552_284_75;
+            let ky = ry * 0.552_284_75;
+            vec![
+                PathOp::MoveTo(cx, y),
+                PathOp::CubicTo(cx + kx, y, x + w, cy - ky, x + w, cy),
+                PathOp::CubicTo(x + w, cy + ky, cx + kx, y + h, cx, y + h),
+                PathOp::CubicTo(cx - kx, y + h, x, cy + ky, x, cy),
+                PathOp::CubicTo(x, cy - ky, cx - kx, y, cx, y),
+                PathOp::Close,
+            ]
+        }
+        "chevron" => {
+            let tip = (w * 0.22).min(h * 0.5);
+            vec![
+                PathOp::MoveTo(x, y),
+                PathOp::LineTo(x + w - tip, y),
+                PathOp::LineTo(x + w, y + h * 0.5),
+                PathOp::LineTo(x + w - tip, y + h),
+                PathOp::LineTo(x, y + h),
+                PathOp::LineTo(x + tip, y + h * 0.5),
+                PathOp::Close,
+            ]
+        }
+        "rightArrow" => {
+            let head = (w * 0.42).min(h * 0.8);
+            let shaft_t = y + h * 0.25;
+            let shaft_b = y + h * 0.75;
+            vec![
+                PathOp::MoveTo(x, shaft_t),
+                PathOp::LineTo(x + w - head, shaft_t),
+                PathOp::LineTo(x + w - head, y),
+                PathOp::LineTo(x + w, y + h * 0.5),
+                PathOp::LineTo(x + w - head, y + h),
+                PathOp::LineTo(x + w - head, shaft_b),
+                PathOp::LineTo(x, shaft_b),
+                PathOp::Close,
+            ]
+        }
+        "downArrow" => {
+            let head = (h * 0.42).min(w * 0.8);
+            let shaft_l = x + w * 0.25;
+            let shaft_r = x + w * 0.75;
+            vec![
+                PathOp::MoveTo(shaft_l, y),
+                PathOp::LineTo(shaft_r, y),
+                PathOp::LineTo(shaft_r, y + h - head),
+                PathOp::LineTo(x + w, y + h - head),
+                PathOp::LineTo(x + w * 0.5, y + h),
+                PathOp::LineTo(x, y + h - head),
+                PathOp::LineTo(shaft_l, y + h - head),
+                PathOp::Close,
+            ]
+        }
+        "diamond" => vec![
+            PathOp::MoveTo(x + w * 0.5, y),
+            PathOp::LineTo(x + w, y + h * 0.5),
+            PathOp::LineTo(x + w * 0.5, y + h),
+            PathOp::LineTo(x, y + h * 0.5),
+            PathOp::Close,
+        ],
+        _ => rect_path_ops(x, y, w, h),
     }
 }
 
@@ -3731,6 +4012,146 @@ mod tests {
         assert!(
             math_rules >= 1,
             "OMML fraction bar inside table cell must emit math-rule StrokePath in ScenePage"
+        );
+    }
+
+    #[test]
+    fn renders_docx_embedded_chart_chartex_and_smartart_to_vector_scene() {
+        let mut fonts = FontManager::new_empty();
+        let mut doc = Document::default();
+
+        // 1. Classic OOXML column chart
+        doc.chart_xmls.insert(
+            "rIdChart1".to_string(),
+            br#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+              <c:chart><c:plotArea><c:barChart><c:barDir val="col"/>
+                <c:ser><c:idx val="0"/><c:order val="0"/>
+                  <c:cat><c:strLit><c:ptCount val="2"/><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt></c:strLit></c:cat>
+                  <c:val><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>120</c:v></c:pt><c:pt idx="1"><c:v>260</c:v></c:pt></c:numLit></c:val>
+                </c:ser>
+              </c:barChart></c:plotArea></c:chart>
+            </c:chartSpace>"#
+                .to_vec(),
+        );
+
+        // 2. Office 2016+ ChartEx Waterfall
+        doc.chart_xmls.insert(
+            "rIdChartEx1".to_string(),
+            br#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex">
+              <cx:chartData><cx:data id="0">
+                <cx:strDim type="cat"><cx:lvl ptCount="3"><cx:pt idx="0">Base</cx:pt><cx:pt idx="1">Gain</cx:pt><cx:pt idx="2">Total</cx:pt></cx:lvl></cx:strDim>
+                <cx:numDim type="val"><cx:lvl ptCount="3"><cx:pt idx="0">100</cx:pt><cx:pt idx="1">40</cx:pt><cx:pt idx="2">140</cx:pt></cx:lvl></cx:numDim>
+              </cx:data></cx:chartData>
+              <cx:chart><cx:plotArea><cx:plotAreaRegion>
+                <cx:series layoutId="waterfall"><cx:dataId val="0"/><cx:layoutPr><cx:subtotals><cx:idx val="0"/><cx:idx val="2"/></cx:subtotals></cx:layoutPr></cx:series>
+              </cx:plotAreaRegion></cx:plotArea></cx:chart>
+            </cx:chartSpace>"#
+                .to_vec(),
+        );
+
+        // 3. SmartArt shapes
+        doc.smartart_drawings.insert(
+            "rIdSmartArt1".to_string(),
+            vec![
+                SmartArtShape {
+                    x_pt: 0.0,
+                    y_pt: 0.0,
+                    w_pt: 100.0,
+                    h_pt: 50.0,
+                    prst: "roundRect".to_string(),
+                    fill_hex: Some("4472C4".to_string()),
+                    stroke_hex: Some("FFFFFF".to_string()),
+                    stroke_width_pt: 1.0,
+                    text: "Design".to_string(),
+                    text_color_hex: Some("FFFFFF".to_string()),
+                    font_size_pt: 11.0,
+                    bold: true,
+                },
+                SmartArtShape {
+                    x_pt: 130.0,
+                    y_pt: 0.0,
+                    w_pt: 100.0,
+                    h_pt: 50.0,
+                    prst: "chevron".to_string(),
+                    fill_hex: Some("10B981".to_string()),
+                    stroke_hex: None,
+                    stroke_width_pt: 0.0,
+                    text: "Deploy".to_string(),
+                    text_color_hex: Some("FFFFFF".to_string()),
+                    font_size_pt: 11.0,
+                    bold: true,
+                },
+            ],
+        );
+
+        let make_drw_para = |rid: &str| {
+            Block::Paragraph(Paragraph {
+                items: vec![ParaItem::Run(Run {
+                    rpr: RunProps::default(),
+                    content: RunContent::Drawing(Drawing {
+                        inline: true,
+                        cx_emu: 4_572_000, // 360 pt
+                        cy_emu: 2_286_000, // 180 pt
+                        rot_deg: 0.0,
+                        crop_left: 0.0,
+                        rid: Some(rid.to_string()),
+                        pos_h_emu: 0,
+                        pos_v_emu: 0,
+                        rel_h: RelFrom::Column,
+                        rel_v: RelFrom::Paragraph,
+                        dist_t_emu: 0,
+                        dist_b_emu: 0,
+                        dist_l_emu: 0,
+                        dist_r_emu: 0,
+                        wrap: WrapMode::None,
+                        behind_doc: false,
+                    }),
+                })],
+                ..Paragraph::default()
+            })
+        };
+
+        doc.sections.push(Section {
+            props: SectionProps::default(),
+            blocks: vec![
+                make_drw_para("rIdChart1"),
+                make_drw_para("rIdChartEx1"),
+                make_drw_para("rIdSmartArt1"),
+            ],
+        });
+
+        let (_layout, scene) =
+            paginate_core(&doc, &mut fonts, DocxPaginationOptions::default(), true);
+        let scene = scene.expect("scene");
+        let cmds = &scene.pages[0].cmds;
+
+        let col_bars = cmds
+            .iter()
+            .filter(|c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "chart_col"))
+            .count();
+        let wf_bars = cmds
+            .iter()
+            .filter(|c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "chartex_waterfall_bar"))
+            .count();
+        let sa_shapes = cmds
+            .iter()
+            .filter(|c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "docx_smartart_shape"))
+            .count();
+        let sa_has_design = cmds
+            .iter()
+            .any(|c| matches!(c, SceneCmd::DrawText(t) if t.text == "Design"));
+        let raw_imgs = cmds
+            .iter()
+            .filter(|c| matches!(c, SceneCmd::DrawImage { .. }))
+            .count();
+
+        assert_eq!(col_bars, 2, "DOCX classic column chart bars must render");
+        assert_eq!(wf_bars, 3, "DOCX ChartEx waterfall bars must render");
+        assert_eq!(sa_shapes, 2, "DOCX SmartArt shapes must render");
+        assert!(sa_has_design, "DOCX SmartArt label text must render");
+        assert_eq!(
+            raw_imgs, 0,
+            "Charts & SmartArt must render as vector SceneCmds, not broken DrawImage"
         );
     }
 }
