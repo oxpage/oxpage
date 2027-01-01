@@ -239,16 +239,35 @@ export const SHOWCASE_CATALOG: ShowcaseItem[] = [
     file: "oxpage-modern-showcase.pptx",
     initialPage: 0,
     thumb: "./oxpage-assets/preview-modern-showcase.png",
-    pagesLabel: { en: "3 slides · 10 KB", zh: "3 页 · 10 KB" },
+    pagesLabel: { en: "4 slides · 13 KB", zh: "4 页 · 13 KB" },
     en: {
       catLabel: "PPTX · 3D & ChartEx",
       title: "3D Perspective Charts, ChartEx, WordArt & SmartArt",
-      desc: "3D extruded column & pie charts, Office 2016+ ChartEx waterfall & 2-level treemap, gradient WordArt, and uncached Timeline/OrgChart SmartArt.",
+      desc: "4-slide deck with 3D extruded column & pie, ChartEx waterfall & 2-level treemap, Bubble/OHLC Stock/3D Surface, gradient WordArt & uncached SmartArt.",
     },
     zh: {
       catLabel: "PPTX · 3D 与 ChartEx",
       title: "3D 透视图表、ChartEx 瀑布/树状图、渐变艺术字与 SmartArt",
-      desc: "展示 3D 挤出柱状图与 3D 饼图、Office 2016+ 瀑布图与多级树状图、渐变描边艺术字及无缓存时间轴/组织结构 SmartArt 自动布局。",
+      desc: "4 页综合演示：3D 挤出柱状/饼图、Office 2016+ 瀑布与多级树状图、气泡/股价/3D 曲面图、渐变描边艺术字及无缓存 SmartArt 自动布局。",
+    },
+  },
+  {
+    id: "oxpage-modern-charts",
+    kind: "pptx",
+    edition: "all",
+    file: "oxpage-modern-showcase.pptx",
+    initialPage: 3,
+    thumb: "./oxpage-assets/preview-modern-charts.png",
+    pagesLabel: { en: "Slide 4 · Charts", zh: "第 4 页 · 图表" },
+    en: {
+      catLabel: "PPTX · Bubble / Stock / Surface",
+      title: "Bubble, OHLC Candlestick Stock & 3D Surface Charts",
+      desc: "Slide 4 showcasing pure-Rust DrawingML bubble sizing, OHLC stock candlesticks, and 3D elevation surface mesh rendering.",
+    },
+    zh: {
+      catLabel: "PPTX · 气泡 / 股价 / 曲面",
+      title: "气泡图、OHLC 股价 K 线与 3D 曲面图",
+      desc: "直达第 4 页查看纯 Rust 图表引擎对气泡尺寸映射、OHLC 股价烛图与 3D 曲面网格的高保真渲染。",
     },
   },
   {
@@ -444,9 +463,9 @@ input.addEventListener("change", async () => {
     },
     {
       label: "Rust",
-      code: `// Cargo.toml: oxpage = "0.1"
+      code: `// Cargo.toml: oxpage = "0.8"
 fn main() -> Result<(), oxpage::OxPageError> {
-    // ${isZh ? "3 行代码完成解析、公式计算、分页与矢量 PDF / PNG 导出" : "Parse, evaluate formulas, paginate, and export in 3 lines"}
+    // ${isZh ? "3 行代码完成解析、公式计算、分页与矢量 PDF 1.7（含书签与内外链）/ PNG 导出" : "Parse, evaluate formulas, paginate, and export vector PDF 1.7 (outlines & links) / PNG in 3 lines"}
     let mut doc = oxpage::open("examples/samples/${filename}")?;
     doc.export_pdf("output.pdf")?;
     doc.export_pngs("./out", 150.0)?;

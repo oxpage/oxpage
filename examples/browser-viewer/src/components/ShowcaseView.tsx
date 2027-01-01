@@ -47,7 +47,7 @@ export function ShowcaseView({ lang, onOpenSample }: ShowcaseViewProps) {
           <h1 className="mt-3 text-[26px] leading-tight font-bold tracking-tight text-foreground sm:mt-4 sm:text-[36px]">{c.scTitle}</h1>
           <p className="mx-auto mt-2.5 max-w-[640px] text-[13.5px] leading-6 text-slate-500 sm:mt-3 sm:text-[14.5px] sm:leading-7">{c.scSub}</p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs">
-            {[".docx", ".pptx", ".xlsx / .xlsm", ".csv / .tsv", ".wps / .et / .dps", ".doc / .xls / .ppt"].map(
+            {[".docx", ".pptx", ".xlsx / .xlsm", ".csv / .tsv", ".wps / .et / .dps", ".doc / .xls / .ppt", ".rtf / .odt / .ods / .odp"].map(
               (f) => (
                 <Badge key={f} variant="outline" className="bg-white/90 font-mono text-[11px]">
                   {f}

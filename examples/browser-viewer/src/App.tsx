@@ -731,7 +731,7 @@ export function App() {
               isFullscreen={isFullscreen}
               onToggleFullscreen={handleToggleFullscreen}
               onSelectFormat={(kind: SampleKind) => void loadCatalogSample(getPrimarySampleIdForKind(kind, lang))}
-              onOpen3dShowcase={() => void loadCatalogSample("oxpage-modern-showcase", 2)}
+              onOpen3dShowcase={() => void loadCatalogSample("oxpage-modern-charts", 3)}
               passwordPrompt={passwordPrompt ? { filename: passwordPrompt.filename, invalidAttempt: passwordPrompt.invalidAttempt } : null}
               onSubmitPassword={(pwd) => {
                 if (!passwordPrompt) return;
@@ -787,7 +787,7 @@ export function App() {
         <footer className="mt-10 border-t border-border bg-[#fafbfd] py-6 text-[12.5px] text-slate-500 sm:mt-12">
           <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-3 px-4 sm:px-6">
             <div>
-              © 2026 <strong className="text-foreground">oxpage</strong> · {c.footerCopy}
+              © 2026–2027 <strong className="text-foreground">oxpage</strong> · v0.8.0 · {c.footerCopy}
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:gap-5">
               <button type="button" onClick={() => navigate("playground")} className="cursor-pointer hover:text-foreground">
@@ -802,6 +802,22 @@ export function App() {
               <button type="button" onClick={() => navigate("enterprise")} className="cursor-pointer hover:text-foreground">
                 {c.enterprise}
               </button>
+              <a
+                href="https://www.npmjs.com/package/oxpage"
+                target="_blank"
+                rel="noreferrer"
+                className="hover:text-foreground"
+              >
+                npm ↗
+              </a>
+              <a
+                href="https://crates.io/crates/oxpage"
+                target="_blank"
+                rel="noreferrer"
+                className="hover:text-foreground"
+              >
+                crates.io ↗
+              </a>
               <a
                 href="https://github.com/oxpage/oxpage"
                 target="_blank"

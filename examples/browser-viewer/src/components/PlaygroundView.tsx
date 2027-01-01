@@ -340,7 +340,11 @@ export function PlaygroundView({
                 </TabsList>
               </Tabs>
               <Button
-                variant={activeSampleId === "oxpage-modern-showcase" ? "secondary" : "outline"}
+                variant={
+                  activeSampleId === "oxpage-modern-showcase" || activeSampleId === "oxpage-modern-charts"
+                    ? "secondary"
+                    : "outline"
+                }
                 size="sm"
                 onClick={onOpen3dShowcase}
                 className="h-8 gap-1.5 px-2.5 text-xs font-semibold"

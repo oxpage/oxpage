@@ -26,10 +26,10 @@
 
 **oxpage** 是一个纯 Rust、内存安全、零 AGPL 依赖的跨平台 Office 文档排版与渲染引擎。无需安装 LibreOffice、无需无头浏览器，单二进制或浏览器 WebAssembly 即可将主流办公文档高保真渲染为 **SVG、PNG（`tiny-skia`）与纯 Rust 矢量 PDF 1.7**。**在线演示与文档：** [https://oxpage.cc/zh-CN/](https://oxpage.cc/zh-CN/)
 
-> **支持格式一览（输入 → 输出）**
-> - **OOXML 与数据输入**：`.docx` · `.pptx` · `.xlsx` · `.xlsm` · `.csv` · `.tsv`（自动识别 UTF-8 / GBK）· 密码加密 OOXML（Standard / Agile）
-> - **WPS 与旧版输入**：`.wps` · `.et` · `.dps`（自动识别 OOXML / OLE2 容器）· 二进制 Office 97–2003（`.doc` · `.xls` · `.ppt`）
-> - **统一输出后端**：**SVG**（内嵌图片矢量预览）· **PNG**（`tiny-skia`，36–300 DPI）· **矢量 PDF 1.7**（`pdf-writer`）· **XLSX 虚拟视口**
+> **支持格式一览（`v0.8.0` 输入 → 输出）**
+> - **OOXML 与数据输入**：`.docx` · `.pptx` · `.xlsx` · `.xlsm` · `.csv` · `.tsv`（自动识别 UTF-8 / GBK）· 密码加密 OOXML 与旧版 Office（AES / RC4）
+> - **WPS、旧版与开放格式**：`.wps` · `.et` · `.dps`（自动识别 OOXML / OLE2 容器）· 二进制 Office 97–2003（`.doc` · `.xls` · `.ppt`）· `.rtf` · `.odt` · `.ods` · `.odp`
+> - **统一输出后端**：**SVG**（内嵌图片矢量预览）· **PNG**（`tiny-skia`，36–300 DPI）· **矢量 PDF 1.7**（`pdf-writer`，含 `/Outlines` 书签目录树、可点击外链 URL 与内部 `#anchor` GoTo 跳转）· **流式首屏逐页渲染**与 **XLSX 虚拟视口**
 
 <p align="center">
   <a href="https://oxpage.cc/zh-CN/">
@@ -175,10 +175,10 @@ pnpm --dir examples/browser-viewer dev
 
 | 格式类别 | 扩展名 | 支持状态 | 核心能力 |
 | --- | --- | :---: | --- |
-| **Word 文档** | `.docx` | ✅ 生产可用 | 样式继承、中日韩禁则与方正公文字体映射、竖排表格与文本框、页眉斜排/图片水印、187 预设图形与编组、内嵌图表/ChartEx 与 SmartArt、OMML 公式与动态域 |
+| **Word 文档** | `.docx` | ✅ 生产可用 | 样式继承、中日韩禁则与方正公文字体映射、竖排表格与文本框、页眉斜排/图片水印、**流式首屏分页（`stream_pages`）**、**只读复选框表单控件（`<w14:checkbox>` SDT / 传统 `<w:ffData>`）**、187 预设图形与编组、内嵌图表/ChartEx 与 SmartArt、OMML 公式与动态域 |
 | **PPT 演示** | `.pptx` | ✅ 生产可用 | 母版/版式继承、187 种预设图形、渐变描边艺术字与单段文字特效、**12 大类无缓存 SmartArt 自动布局**（含辐射/维恩/时间轴/漏斗）、音视频封面标识、Linear-RGB 色彩、EMF/WMF/SVG |
-| **Excel 表格** | `.xlsx`, `.xlsm` | ✅ 生产可用 | 百万行 SoA 网格、140+ Excel 365 公式（`VSTACK`, `HSTACK`, `TAKE`, `DROP`, `XLOOKUP`, `FILTER`, `XNPV`, `XIRR` 等）与溢出、ChartEx 实时水合、多级透视表、打印页眉页脚码与虚拟视口 |
-| **原生图表** | `c:` & `cx:` | ✅ 三端共享 | 柱/条/折线/面积/饼/**3D 透视挤出（`bar3D`/`pie3D`/`area3D`/`line3D`）**/散点/雷达/双轴组合、ChartEx（瀑布/漏斗/树状/旭日/箱线/帕累托）、趋势线（公式与 `R²`）及 X/Y 误差线 |
+| **Excel 表格** | `.xlsx`, `.xlsm` | ✅ 生产可用 | 百万行 SoA 网格、**160+ Excel 365 与金融/统计公式**（`VSTACK`, `HSTACK`, `XLOOKUP`, `FILTER`, `XNPV`, `XIRR`, `MIRR`, `CUMIPMT`, `PEARSON`, `NORM.S.INV` 等）与溢出、**跨 Sheet 依赖图增量重算（`DependencyGraph`）**、**结构化表格计算列自动填充**、ChartEx 实时水合、多级透视表、打印页眉页脚码与虚拟视口 |
+| **原生图表** | `c:` & `cx:` | ✅ 三端共享 | 柱/条/折线/面积/饼/**3D 透视挤出（`bar3D`/`pie3D`/`area3D`/`line3D`）**/**气泡图、OHLC 股价图、3D/2D 曲面图**/散点/雷达/双轴组合、ChartEx（瀑布/漏斗/树状/旭日/箱线/帕累托）、趋势线（公式与 `R²`）及 X/Y 误差线 |
 | **文本数据** | `.csv`, `.tsv` | ✅ 生产可用 | `chardetng` 自动识别 UTF-8 / GBK 编码并流式装载进表格引擎 |
 | **加密文档** | OOXML + `.doc`/`.xls`/`.ppt` | ✅ 生产可用 | 纯 Rust MS-OFFCRYPTO Standard / Agile AES（OOXML）与 Standard MD5 RC4 / CryptoAPI SHA-1 RC4（`.doc`/`.xls`/`.ppt`）加密文档解密（`from_bytes_with_password`） |
 | **WPS 格式** | `.wps`, `.et`, `.dps` | ✅ 兼容支持 | 按魔数自动路由：新版 WPS OOXML 直走生产内核；旧版 OLE2 走纯 Rust 二进制解码器 |
@@ -191,7 +191,7 @@ pnpm --dir examples/browser-viewer dev
 | --- | :---: | --- |
 | **矢量 SVG** | ✅ 生产可用 | 单页/幻灯片独立矢量 SVG（自动内嵌图片）+ 表格虚拟滚动视口 SVG |
 | **高清 PNG** | ✅ 生产可用 | 纯 Rust `tiny-skia` 软件光栅化（支持 `36–300 DPI`） |
-| **矢量 PDF 1.7** | ✅ 生产可用 | 纯 Rust `pdf-writer` + **TrueType 字体子集化**（导出体积缩小 10×–20×），与 SVG/PNG 共享同一布局树 |
+| **矢量 PDF 1.7** | ✅ 生产可用 | 纯 Rust `pdf-writer` + **TrueType 字体子集化**（导出体积缩小 10×–20×）+ **`/Outlines` 书签目录树** + **可点击外部 URL 与文档内部 `#anchor` GoTo 跳转**，与 SVG/PNG 共享同一布局树 |
 | **不支持 / 非目标** | — | 不解析 PDF/OFD 作为输入；不执行 `.xlsm` 中的 VBA 宏（仅渲染表格与公式）；不含在线协同编辑 |
 
 ---

@@ -28,10 +28,10 @@
 
 No LibreOffice. No headless Chrome. No external daemon processes. **Live Browser Playground & Docs:** [https://oxpage.cc/](https://oxpage.cc/)
 
-> **Supported Inputs → Outputs at a Glance**
-> - **OOXML & Data Input**: `.docx` · `.pptx` · `.xlsx` · `.xlsm` · `.csv` · `.tsv` (UTF-8 / GBK auto-detect) · Encrypted OOXML (Standard / Agile password)
-> - **WPS & Legacy Input**: `.wps` · `.et` · `.dps` (OOXML & OLE2 auto-routing) · Binary Office 97–2003 (`.doc` · `.xls` · `.ppt`)
-> - **Unified Output**: **SVG** (embedded media) · **PNG** (`tiny-skia`, 36–300 DPI) · **Vector PDF 1.7** (`pdf-writer`) · **XLSX Virtual Viewport**
+> **Supported Inputs → Outputs at a Glance (`v0.8.0`)**
+> - **OOXML & Data Input**: `.docx` · `.pptx` · `.xlsx` · `.xlsm` · `.csv` · `.tsv` (UTF-8 / GBK auto-detect) · Encrypted OOXML & Legacy Office (AES / RC4)
+> - **WPS, Legacy & Open Formats**: `.wps` · `.et` · `.dps` (OOXML & OLE2 auto-routing) · Binary Office 97–2003 (`.doc` · `.xls` · `.ppt`) · `.rtf` · `.odt` · `.ods` · `.odp`
+> - **Unified Output**: **SVG** (embedded media) · **PNG** (`tiny-skia`, 36–300 DPI) · **Vector PDF 1.7** (`pdf-writer`, `/Outlines` bookmarks, clickable external URI & internal `#anchor` GoTo links) · **Streaming First-Page Pagination** & **XLSX Virtual Viewport**
 
 <p align="center">
   <a href="https://oxpage.cc/">
@@ -177,10 +177,10 @@ Measured on Linux x86_64 with `bash scripts/bench.sh` (`target/release/oxpage`, 
 
 | Format | Extensions | Status | Engine Capabilities |
 | --- | --- | :---: | --- |
-| **Word** | `.docx` | ✅ Production | Style inheritance, `rustybuzz` shaping, CJK kinsoku & Founder fonts, vertical cells/textboxes, header watermarks & logos, cross-page tables, 187 shapes & groups, Charts/ChartEx, SmartArt, OMML math, dynamic fields |
+| **Word** | `.docx` | ✅ Production | Style inheritance, `rustybuzz` shaping, CJK kinsoku & Founder fonts, vertical cells/textboxes, header watermarks & logos, cross-page tables, **streaming first-page pagination (`stream_pages`)**, **read-only checkboxes (`<w14:checkbox>` SDT & legacy `<w:ffData>`)**, 187 shapes & groups, Charts/ChartEx, SmartArt, OMML math, dynamic fields |
 | **Slides** | `.pptx` | ✅ Production | Master/Layout inheritance, 187 preset shapes, gradient WordArt + outlines + per-run effects, **12-family uncached SmartArt auto-layout** (incl. Radial, Venn, Timeline, Funnel), video/audio poster badges, linear-RGB colors, `tableStyles`, EMF/WMF/SVG |
-| **Sheets** | `.xlsx`, `.xlsm` | ✅ Production | 1M-row columnar SoA grid, 140+ Excel 365 formulas (`VSTACK`, `HSTACK`, `TAKE`, `DROP`, `XLOOKUP`, `FILTER`, `LET`, `XNPV`, `XIRR`) + spill, ChartEx live hydration, multi-level PivotTables, print header/footer codes, virtual viewport |
-| **Charts** | `c:` & `cx:` | ✅ Shared | Column, bar, line, area, pie, **3D extruded perspective (`bar3D`/`pie3D`/`area3D`/`line3D`)**, scatter, radar, dual-axis combo, ChartEx (Waterfall, Funnel, Treemap, Sunburst, Box & Whisker, Pareto), trendlines (Eq & `R²`), and X/Y error bars across DOCX/PPTX/XLSX |
+| **Sheets** | `.xlsx`, `.xlsm` | ✅ Production | 1M-row columnar SoA grid, **160+ Excel 365 & financial/statistical formulas** (`VSTACK`, `HSTACK`, `XLOOKUP`, `FILTER`, `LET`, `XNPV`, `XIRR`, `MIRR`, `CUMIPMT`, `PEARSON`, `NORM.S.INV`) + spill, **multi-sheet `DependencyGraph` incremental recalculation**, **structured table `<calculatedColumnFormula>` autofill**, ChartEx live hydration, multi-level PivotTables, print header/footer codes, virtual viewport |
+| **Charts** | `c:` & `cx:` | ✅ Shared | Column, bar, line, area, pie, **3D extruded perspective (`bar3D`/`pie3D`/`area3D`/`line3D`)**, **Bubble, OHLC/HLC Stock, 3D/2D Surface**, scatter, radar, dual-axis combo, ChartEx (Waterfall, Funnel, Treemap, Sunburst, Box & Whisker, Pareto), trendlines (Eq & `R²`), and X/Y error bars across DOCX/PPTX/XLSX |
 | **CSV / TSV** | `.csv`, `.tsv` | ✅ Production | Automatic UTF-8 / GBK detection via `chardetng` + streaming columnar loader |
 | **Encrypted** | OOXML + `.doc`/`.xls`/`.ppt` | ✅ Production | Pure-Rust MS-OFFCRYPTO Standard & Agile AES (OOXML) + Standard MD5 RC4 & CryptoAPI SHA-1 RC4 (`.doc`/`.xls`/`.ppt`) decryption (`from_bytes_with_password`) |
 | **WPS** | `.wps`, `.et`, `.dps` | ✅ Supported | Auto magic-byte routing: modern WPS OOXML runs on the full production engine; legacy OLE2 falls back to pure-Rust binary decoders |
@@ -193,7 +193,7 @@ Measured on Linux x86_64 with `bash scripts/bench.sh` (`target/release/oxpage`, 
 | --- | :---: | --- |
 | **Standalone SVG** | ✅ Production | Vector page/slide SVG with embedded base64 images + sub-ms spreadsheet virtual viewport |
 | **PNG Raster** | ✅ Production | Pure-Rust `tiny-skia` software rasterizer (configurable `36–300 DPI`) |
-| **Vector PDF 1.7** | ✅ Production | Pure-Rust `pdf-writer` with **TrueType font subsetting** (10×–20× smaller PDFs) sharing the exact same `ScenePage` layout tree |
+| **Vector PDF 1.7** | ✅ Production | Pure-Rust `pdf-writer` with **TrueType font subsetting** (10×–20× smaller PDFs), **`/Outlines` bookmark tree**, and **clickable external URI & internal `#anchor` GoTo links** sharing the exact same `ScenePage` layout tree |
 | **Not Supported / Out of Scope** | — | PDF/OFD input parsing, VBA macro execution (`.xlsm` renders sheets/formulas without executing macros), and real-time collaborative editing |
 
 ---
@@ -207,7 +207,7 @@ See [`docs/architecture.md`](./docs/architecture.md) for the full pipeline diagr
 | `oxpage` | Ergonomic top-level facade (`oxpage::open`, `Engine`, `Document`) |
 | `oxpage-docx` / `oxpage-layout` / `oxpage-pagination` / `oxpage-table` / `oxpage-math` | WordprocessingML parser, shaping, pagination, tables & OMML math |
 | `oxpage-pptx` / `oxpage-drawing` | PresentationML parser, 187 preset shapes & slide scene compiler |
-| `oxpage-xlsx` | SpreadsheetML parser, 140+ Excel 365 formulas, numFmt & 1M-row SoA grid |
+| `oxpage-xlsx` | SpreadsheetML parser, 160+ Excel 365 & financial/stat formulas, `DependencyGraph` incremental recalc, numFmt & 1M-row SoA grid |
 | `oxpage-chart` | Shared OOXML DrawingML chart vector layout engine |
 | `oxpage-legacy` | Pure-Rust OLE2/CFBF legacy formats, CSV/TSV & OOXML decryption |
 | `oxpage-font` / `oxpage-shaping` | `fontdb` + `ttf-parser` + `rustybuzz` + `unicode-bidi` + ODTTF loader |
