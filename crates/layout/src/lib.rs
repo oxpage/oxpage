@@ -21,16 +21,19 @@ use oxpage_shaping::{
 };
 
 const KINSOKU_NO_START: &[char] = &[
-    '，', '。', '！', '？', '；', '：', '、', '）', '】', '》', '」', '』', '”', '’', '…', '—',
-    '.', ',', '!', '?', ';', ':', ')', ']', '}',
+    '，', '。', '！', '？', '；', '：', '、', '）', '】', '》', '」', '』', '〕', '〉', '〗', '”',
+    '’', '…', '—', '·', '.', ',', '!', '?', ';', ':', ')', ']', '}',
 ];
 
-const KINSOKU_NO_END: &[char] = &['（', '【', '《', '「', '『', '“', '‘', '(', '[', '{'];
+const KINSOKU_NO_END: &[char] = &[
+    '（', '【', '《', '「', '『', '〔', '〈', '〖', '“', '‘', '(', '[', '{',
+];
 
 const OVERFLOW_HANG_PUNCT: &[char] = &['，', '。', '、', '；', '：', '！', '？'];
 
 const COMPRESSIBLE_CLOSING_PUNCT: &[char] = &[
-    '，', '。', '、', '；', '：', '！', '？', '）', '】', '》', '」', '』', '”', '’',
+    '，', '。', '、', '；', '：', '！', '？', '）', '】', '》', '」', '』', '〕', '〉', '〗', '”',
+    '’',
 ];
 
 /// Maximum inter-word ASCII space compression ratio allowed under `jc="both"` (WordprocessingML LineServices).
@@ -1490,5 +1493,55 @@ mod tests {
         // Each 12 pt CJK char centered in 21.0 pt slot -> padding 4.5 pt -> x = 94.5, 115.5
         assert!((laid.lines[0].chars[0].x_pt - 94.5).abs() < 1e-4);
         assert!((laid.lines[0].chars[1].x_pt - 115.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn kinsoku_protects_gb_t_9704_hexagonal_brackets() {
+        let mut fonts = FontManager::new_empty();
+        let doc = Document::default();
+        let sec = SectionProps::default();
+        let para = Paragraph {
+            ppr: ParaProps {
+                kinsoku: Some(true),
+                overflow_punct: Some(false),
+                jc: Some(Alignment::Left),
+                ..ParaProps::default()
+            },
+            items: vec![ParaItem::Run(Run {
+                rpr: RunProps {
+                    size_half_pt: Some(24), // 12 pt -> 10 CJK chars = 120 pt
+                    ..RunProps::default()
+                },
+                content: RunContent::Text("一二三四五六七八九〔发文〕。".to_string()),
+            })],
+            ..Paragraph::default()
+        };
+        let laid = layout_paragraph(&doc, &para, &sec, 90.0, 120.0, None, &[], 72.0, &mut fonts);
+        assert_eq!(laid.lines.len(), 2);
+        // Opening 〔 must NOT hang at EOL; it moves to line 2
+        assert_eq!(laid.lines[0].text, "一二三四五六七八九");
+        assert!(laid.lines[1].text.starts_with('〔'));
+
+        let para2 = Paragraph {
+            ppr: ParaProps {
+                kinsoku: Some(true),
+                overflow_punct: Some(false),
+                jc: Some(Alignment::Left),
+                ..ParaProps::default()
+            },
+            items: vec![ParaItem::Run(Run {
+                rpr: RunProps {
+                    size_half_pt: Some(24),
+                    ..RunProps::default()
+                },
+                content: RunContent::Text("一二三四五六七八九十〕。后续".to_string()),
+            })],
+            ..Paragraph::default()
+        };
+        let laid2 = layout_paragraph(&doc, &para2, &sec, 90.0, 120.0, None, &[], 72.0, &mut fonts);
+        assert_eq!(laid2.lines.len(), 2);
+        // Closing 〕 must NOT start line 2; previous char pulls onto line 2 with 〕。
+        assert!(!laid2.lines[1].text.starts_with('〕'));
+        assert!(laid2.lines[1].text.starts_with("十〕。"));
     }
 }

@@ -31,6 +31,9 @@ pub(crate) struct BookmarkTarget {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct FieldEvalContext {
     pub page_num: usize,
+    pub display_page_num: i32,
+    pub page_num_fmt: Option<String>,
+    pub page_display_labels: Vec<String>,
     pub num_pages: usize,
     pub headings: Vec<HeadingEntry>,
     pub bookmarks: HashMap<String, BookmarkTarget>,
@@ -45,6 +48,16 @@ pub(crate) struct FieldEvalContext {
 }
 
 impl FieldEvalContext {
+    pub(crate) fn display_label_for_physical_page(&self, physical_page_1based: usize) -> String {
+        let idx = physical_page_1based.saturating_sub(1);
+        if let Some(lbl) = self.page_display_labels.get(idx)
+            && !lbl.is_empty()
+        {
+            return lbl.clone();
+        }
+        physical_page_1based.max(1).to_string()
+    }
+
     pub(crate) fn lookup_styleref(
         &self,
         target_style: &str,
@@ -192,6 +205,7 @@ pub(crate) fn extract_paragraph_plain_text(para: &Paragraph, include_deleted: bo
 pub(crate) fn collect_initial_context(doc: &Document) -> FieldEvalContext {
     let mut ctx = FieldEvalContext {
         page_num: 1,
+        display_page_num: 1,
         num_pages: 1,
         core_props: doc.core_props.clone(),
         ..FieldEvalContext::default()
@@ -390,6 +404,74 @@ pub(crate) fn format_word_datetime(pattern: &str, now: chrono::DateTime<Local>) 
     out
 }
 
+/// Format a page number according to OOXML `<w:pgNumType w:fmt="..."/>` or `PAGE \* ...` switches.
+pub(crate) fn format_page_number(num: i32, fmt: Option<&str>) -> String {
+    let Some(f) = fmt else {
+        return num.to_string();
+    };
+    if num <= 0 {
+        return num.to_string();
+    }
+    match f {
+        "upperRoman" | "ROMAN" => to_roman(num as u32, true),
+        "lowerRoman" | "roman" => to_roman(num as u32, false),
+        "upperLetter" | "ALPHABETIC" => to_word_letter(num as u32, b'A'),
+        "lowerLetter" | "alphabetic" => to_word_letter(num as u32, b'a'),
+        _ => num.to_string(),
+    }
+}
+
+fn to_roman(mut n: u32, upper: bool) -> String {
+    if n == 0 || n > 3999 {
+        return n.to_string();
+    }
+    const TABLE: &[(u32, &str)] = &[
+        (1000, "M"),
+        (900, "CM"),
+        (500, "D"),
+        (400, "CD"),
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    ];
+    let mut out = String::new();
+    for &(val, sym) in TABLE {
+        while n >= val {
+            out.push_str(sym);
+            n -= val;
+        }
+    }
+    if upper { out } else { out.to_ascii_lowercase() }
+}
+
+fn to_word_letter(n: u32, base: u8) -> String {
+    let idx = (n - 1) % 26;
+    let rep = ((n - 1) / 26 + 1) as usize;
+    let ch = (base + idx as u8) as char;
+    std::iter::repeat_n(ch, rep).collect()
+}
+
+fn find_page_format_switch(tokens: &[String]) -> Option<&str> {
+    for i in 1..tokens.len() {
+        if tokens[i].eq_ignore_ascii_case("\\*")
+            && let Some(val) = tokens.get(i + 1)
+            && matches!(
+                val.as_str(),
+                "ROMAN" | "roman" | "ALPHABETIC" | "alphabetic" | "Arabic" | "ARABIC" | "arabic"
+            )
+        {
+            return Some(val.as_str());
+        }
+    }
+    None
+}
+
 /// Evaluate a single scalar Word field instruction into its display string.
 pub(crate) fn evaluate_scalar_field(
     instruction: &str,
@@ -400,16 +482,23 @@ pub(crate) fn evaluate_scalar_field(
     let (code, tokens) = tokenize_field_instr(instruction);
     match code.as_str() {
         "PAGE" => {
+            let sw_fmt = find_page_format_switch(&tokens);
             if is_header_or_footer {
-                ctx.page_num.max(1).to_string()
+                let fmt = sw_fmt.or(ctx.page_num_fmt.as_deref());
+                format_page_number(ctx.display_page_num, fmt)
             } else {
                 let occ = ctx.body_page_field_cursor;
                 ctx.body_page_field_cursor += 1;
-                ctx.body_page_field_pages
+                let phys = ctx
+                    .body_page_field_pages
                     .get(&occ)
                     .copied()
-                    .unwrap_or(ctx.page_num.max(1))
-                    .to_string()
+                    .unwrap_or(ctx.page_num.max(1));
+                if let Some(f) = sw_fmt {
+                    format_page_number(phys as i32, Some(f))
+                } else {
+                    ctx.display_label_for_physical_page(phys)
+                }
             }
         }
         "NUMPAGES" => ctx.num_pages.max(1).to_string(),
@@ -417,7 +506,7 @@ pub(crate) fn evaluate_scalar_field(
             if let Some(bm) = first_positional_arg(&tokens)
                 && let Some(target) = ctx.bookmarks.get(&bm.to_ascii_lowercase())
             {
-                return target.page_num.max(1).to_string();
+                return ctx.display_label_for_physical_page(target.page_num);
             }
             if !cached_text.is_empty() {
                 cached_text.to_string()
@@ -533,7 +622,7 @@ fn build_toc_paragraphs(
         }
         let indent_twips = i32::from(h.level.saturating_sub(1)) * 240; // 12pt per level
         let indent_pt = twips_to_pt(indent_twips);
-        let page_str = h.page_num.max(1).to_string();
+        let page_str = ctx.display_label_for_physical_page(h.page_num);
         let title_w = loaded.measure_text_pt(&h.text, sz_pt);
         let num_w = loaded.measure_text_pt(&page_str, sz_pt);
         let avail_dots = (col_width_pt - indent_pt - title_w - num_w - 8.0).max(dot_w * 3.0);

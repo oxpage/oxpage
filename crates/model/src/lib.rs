@@ -77,6 +77,8 @@ pub struct DocSettings {
     pub default_tab_stop_twips: i32,
     pub compat_mode: i32,
     pub do_not_expand_shift_return: bool,
+    #[serde(default)]
+    pub even_and_odd_headers: bool,
 }
 
 impl Default for DocSettings {
@@ -85,6 +87,7 @@ impl Default for DocSettings {
             default_tab_stop_twips: 420,
             compat_mode: 15,
             do_not_expand_shift_return: false,
+            even_and_odd_headers: false,
         }
     }
 }
@@ -178,6 +181,14 @@ pub struct SectionProps {
     #[serde(default)]
     pub footer_first_rid: Option<String>,
     #[serde(default)]
+    pub header_even_rid: Option<String>,
+    #[serde(default)]
+    pub footer_even_rid: Option<String>,
+    #[serde(default)]
+    pub pg_num_fmt: Option<String>,
+    #[serde(default)]
+    pub pg_num_start: Option<i32>,
+    #[serde(default)]
     pub page_borders: Option<PageBorders>,
 }
 
@@ -203,6 +214,10 @@ impl Default for SectionProps {
             title_pg: false,
             header_first_rid: None,
             footer_first_rid: None,
+            header_even_rid: None,
+            footer_even_rid: None,
+            pg_num_fmt: None,
+            pg_num_start: None,
             page_borders: None,
         }
     }

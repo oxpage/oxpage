@@ -16,7 +16,7 @@ mod scene_emit;
 
 use fields::{
     FieldEvalContext, blocks_have_fields, collect_initial_context, doc_has_fields,
-    extract_heading_level, extract_paragraph_plain_text, paragraph_style_keys,
+    extract_heading_level, extract_paragraph_plain_text, format_page_number, paragraph_style_keys,
     resolve_blocks_fields,
 };
 use oxpage_docx::resolve_paragraph_props;
@@ -530,15 +530,20 @@ struct PaginationEnv<'a> {
     finished_pages: Vec<LayoutPage>,
     finished_scenes: Vec<ScenePage>,
     section_start_page_idx: usize,
+    section_first_display_page_num: i32,
     endnote_ids: Vec<i32>,
     hdr_dynamic: bool,
     ftr_dynamic: bool,
     first_hdr_dynamic: bool,
     first_ftr_dynamic: bool,
+    even_hdr_dynamic: bool,
+    even_ftr_dynamic: bool,
     static_hdr: HeaderFooterResult,
     static_ftr: HeaderFooterResult,
     static_first_hdr: HeaderFooterResult,
     static_first_ftr: HeaderFooterResult,
+    static_even_hdr: HeaderFooterResult,
+    static_even_ftr: HeaderFooterResult,
 }
 
 impl<'a> PaginationEnv<'a> {
@@ -553,10 +558,20 @@ impl<'a> PaginationEnv<'a> {
         self.finished_pages.len() + 1
     }
 
+    fn current_display_page_num(&self) -> i32 {
+        self.section_first_display_page_num
+            + (self
+                .finished_pages
+                .len()
+                .saturating_sub(self.section_start_page_idx) as i32)
+    }
+
     fn new_page(&self, tracker: Option<&mut PassTracker>, fonts: &mut FontManager) -> PageBuilder {
         let p_num = self.current_page_num_1based();
+        let disp_num = self.current_display_page_num();
         let is_first_in_sec = self.finished_pages.len() == self.section_start_page_idx;
         let use_first = self.sec.title_pg && is_first_in_sec;
+        let use_even = !use_first && self.doc.settings.even_and_odd_headers && disp_num % 2 == 0;
         let (h_dyn, f_dyn, h_rid, f_rid, s_hdr, s_ftr) = if use_first {
             (
                 self.first_hdr_dynamic,
@@ -565,6 +580,15 @@ impl<'a> PaginationEnv<'a> {
                 self.sec.footer_first_rid.as_deref(),
                 &self.static_first_hdr,
                 &self.static_first_ftr,
+            )
+        } else if use_even {
+            (
+                self.even_hdr_dynamic,
+                self.even_ftr_dynamic,
+                self.sec.header_even_rid.as_deref(),
+                self.sec.footer_even_rid.as_deref(),
+                &self.static_even_hdr,
+                &self.static_even_ftr,
             )
         } else {
             (
@@ -576,40 +600,47 @@ impl<'a> PaginationEnv<'a> {
                 &self.static_ftr,
             )
         };
-        if (h_dyn || f_dyn)
-            && let Some(tr) = tracker
-        {
-            tr.ctx.page_num = p_num;
-            let hdr = if h_dyn {
-                layout_header_for_rid(
-                    self.doc,
-                    self.sec,
-                    h_rid,
-                    self.layout_opts(),
-                    self.build_scene,
-                    Some(&mut tr.ctx),
-                    fonts,
-                )
-            } else {
-                clone_hf(s_hdr)
-            };
-            let ftr = if f_dyn {
-                layout_footer_for_rid(
-                    self.doc,
-                    self.sec,
-                    f_rid,
-                    self.layout_opts(),
-                    self.build_scene,
-                    Some(&mut tr.ctx),
-                    fonts,
-                )
-            } else {
-                clone_hf(s_ftr)
-            };
-            PageBuilder::new(self.sec, &hdr, &ftr, self.build_scene)
-        } else {
-            PageBuilder::new(self.sec, s_hdr, s_ftr, self.build_scene)
+        if let Some(tr) = tracker {
+            let p_idx = p_num.saturating_sub(1);
+            if tr.ctx.page_display_labels.len() <= p_idx {
+                tr.ctx.page_display_labels.resize(p_idx + 1, String::new());
+            }
+            tr.ctx.page_display_labels[p_idx] =
+                format_page_number(disp_num, self.sec.pg_num_fmt.as_deref());
+            if h_dyn || f_dyn {
+                tr.ctx.page_num = p_num;
+                tr.ctx.display_page_num = disp_num;
+                tr.ctx.page_num_fmt = self.sec.pg_num_fmt.clone();
+                let hdr = if h_dyn {
+                    layout_header_for_rid(
+                        self.doc,
+                        self.sec,
+                        h_rid,
+                        self.layout_opts(),
+                        self.build_scene,
+                        Some(&mut tr.ctx),
+                        fonts,
+                    )
+                } else {
+                    clone_hf(s_hdr)
+                };
+                let ftr = if f_dyn {
+                    layout_footer_for_rid(
+                        self.doc,
+                        self.sec,
+                        f_rid,
+                        self.layout_opts(),
+                        self.build_scene,
+                        Some(&mut tr.ctx),
+                        fonts,
+                    )
+                } else {
+                    clone_hf(s_ftr)
+                };
+                return PageBuilder::new(self.sec, &hdr, &ftr, self.build_scene);
+            }
         }
+        PageBuilder::new(self.sec, s_hdr, s_ftr, self.build_scene)
     }
 
     fn finish_page(
@@ -676,6 +707,18 @@ fn clone_hf(src: &HeaderFooterResult) -> HeaderFooterResult {
     }
 }
 
+fn can_continue_on_same_page(prev: &SectionProps, next: &SectionProps) -> bool {
+    next.sect_type == SectionBreakType::Continuous
+        && prev.width_twips == next.width_twips
+        && prev.height_twips == next.height_twips
+        && prev.margin_left == next.margin_left
+        && prev.margin_right == next.margin_right
+        && prev.margin_top == next.margin_top
+        && prev.margin_bottom == next.margin_bottom
+        && prev.cols_num.max(1) == 1
+        && next.cols_num.max(1) == 1
+}
+
 fn run_single_pass(
     doc: &Document,
     fonts: &mut FontManager,
@@ -698,6 +741,8 @@ fn run_single_pass(
     } else {
         HashMap::new()
     });
+    let mut next_display_page_num: i32 = 1;
+    let mut carried_page: Option<PageBuilder> = None;
 
     for (sec_idx, sec) in doc.sections.iter().enumerate() {
         let hdr_dynamic = sec
@@ -723,6 +768,20 @@ fn run_single_pass(
             && sec
                 .props
                 .footer_first_rid
+                .as_deref()
+                .and_then(|rid| doc.footers.get(rid))
+                .is_some_and(|b| blocks_have_fields(b));
+        let even_hdr_dynamic = doc.settings.even_and_odd_headers
+            && sec
+                .props
+                .header_even_rid
+                .as_deref()
+                .and_then(|rid| doc.headers.get(rid))
+                .is_some_and(|b| blocks_have_fields(b));
+        let even_ftr_dynamic = doc.settings.even_and_odd_headers
+            && sec
+                .props
+                .footer_even_rid
                 .as_deref()
                 .and_then(|rid| doc.footers.get(rid))
                 .is_some_and(|b| blocks_have_fields(b));
@@ -785,8 +844,36 @@ fn run_single_pass(
                 fonts,
             )
         };
+        let static_even_hdr = if !doc.settings.even_and_odd_headers || even_hdr_dynamic {
+            empty_hf()
+        } else {
+            layout_header_for_rid(
+                doc,
+                &sec.props,
+                sec.props.header_even_rid.as_deref(),
+                layout_opts,
+                build_scene,
+                None,
+                fonts,
+            )
+        };
+        let static_even_ftr = if !doc.settings.even_and_odd_headers || even_ftr_dynamic {
+            empty_hf()
+        } else {
+            layout_footer_for_rid(
+                doc,
+                &sec.props,
+                sec.props.footer_even_rid.as_deref(),
+                layout_opts,
+                build_scene,
+                None,
+                fonts,
+            )
+        };
 
         let section_start_page_idx = all_pages.len();
+        let section_first_display_page_num =
+            sec.props.pg_num_start.unwrap_or(next_display_page_num);
         let mut env = PaginationEnv {
             doc,
             doc_media: Arc::clone(&shared_media),
@@ -796,18 +883,26 @@ fn run_single_pass(
             finished_pages: std::mem::take(&mut all_pages),
             finished_scenes: std::mem::take(&mut all_scenes),
             section_start_page_idx,
+            section_first_display_page_num,
             endnote_ids: std::mem::take(&mut all_endnotes),
             hdr_dynamic,
             ftr_dynamic,
             first_hdr_dynamic,
             first_ftr_dynamic,
+            even_hdr_dynamic,
+            even_ftr_dynamic,
             static_hdr,
             static_ftr,
             static_first_hdr,
             static_first_ftr,
+            static_even_hdr,
+            static_even_ftr,
         };
 
-        let mut page = env.new_page(tracker.as_deref_mut(), fonts);
+        let mut page = match carried_page.take() {
+            Some(existing) => existing,
+            None => env.new_page(tracker.as_deref_mut(), fonts),
+        };
 
         // Resolve section body blocks if fields are present
         let col_w = page.col_width_pt;
@@ -1083,11 +1178,27 @@ fn run_single_pass(
             emit_document_endnotes(&mut env, &mut page, tracker.as_deref_mut(), fonts);
         }
 
-        let p_idx = env.finished_pages.len();
-        let (lp, sp) = page.finalize(p_idx, doc, &env.doc_media, &sec.props, options, fonts);
-        env.finished_pages.push(lp);
-        if let Some(s) = sp {
-            env.finished_scenes.push(s);
+        let carry_to_next = sec_idx + 1 < section_count
+            && can_continue_on_same_page(&sec.props, &doc.sections[sec_idx + 1].props);
+        if carry_to_next {
+            next_display_page_num = env.current_display_page_num();
+            carried_page = Some(page);
+        } else {
+            let skip_phantom_trailing_blank = !page.col_has_content
+                && page.lines.is_empty()
+                && page.images.is_empty()
+                && page.floats.is_empty()
+                && env.finished_pages.len() > env.section_start_page_idx;
+            if !skip_phantom_trailing_blank {
+                let p_idx = env.finished_pages.len();
+                let (lp, sp) =
+                    page.finalize(p_idx, doc, &env.doc_media, &sec.props, options, fonts);
+                env.finished_pages.push(lp);
+                if let Some(s) = sp {
+                    env.finished_scenes.push(s);
+                }
+            }
+            next_display_page_num = env.current_display_page_num();
         }
 
         all_pages = env.finished_pages;
@@ -3110,6 +3221,151 @@ mod tests {
         assert_eq!(
             p2_para_borders, 1,
             "default header bottom pBdr must emit on page 2"
+        );
+    }
+
+    #[test]
+    fn roman_restarted_page_numbers_even_odd_headers_and_continuous_section_carry_over() {
+        let mut fonts = FontManager::new_empty();
+        let mut doc = Document::default();
+        doc.settings.even_and_odd_headers = true;
+
+        doc.headers.insert(
+            "rIdHOdd".to_string(),
+            vec![Block::Paragraph(text_para("ODD-HDR"))],
+        );
+        doc.headers.insert(
+            "rIdHEven".to_string(),
+            vec![Block::Paragraph(text_para("EVEN-HDR"))],
+        );
+        doc.footers.insert(
+            "rIdFtr".to_string(),
+            vec![Block::Paragraph(Paragraph {
+                items: vec![ParaItem::Run(Run {
+                    rpr: RunProps::default(),
+                    content: RunContent::Field {
+                        instruction: "PAGE".to_string(),
+                        cached_text: "?".to_string(),
+                    },
+                })],
+                ..Paragraph::default()
+            })],
+        );
+
+        // Section 0: Cover (page 1)
+        doc.sections.push(Section {
+            props: SectionProps::default(),
+            blocks: vec![Block::Paragraph(text_para("Cover"))],
+        });
+        // Section 1: Roman front-matter restarted at I, 2 pages (I = odd, II = even)
+        doc.sections.push(Section {
+            props: SectionProps {
+                pg_num_fmt: Some("upperRoman".to_string()),
+                pg_num_start: Some(1),
+                header_rid: Some("rIdHOdd".to_string()),
+                header_even_rid: Some("rIdHEven".to_string()),
+                footer_rid: Some("rIdFtr".to_string()),
+                footer_even_rid: Some("rIdFtr".to_string()),
+                ..SectionProps::default()
+            },
+            blocks: vec![
+                Block::Paragraph(Paragraph {
+                    items: vec![
+                        ParaItem::Run(Run {
+                            rpr: RunProps::default(),
+                            content: RunContent::Text("Abstract".to_string()),
+                        }),
+                        ParaItem::Run(Run {
+                            rpr: RunProps::default(),
+                            content: RunContent::Break(BreakKind::Page),
+                        }),
+                    ],
+                    ..Paragraph::default()
+                }),
+                Block::Paragraph(text_para("TOC")),
+            ],
+        });
+        // Section 2: Continuous section stays on the TOC page, then breaks to Chapter 1 = page 1!
+        doc.sections.push(Section {
+            props: SectionProps {
+                sect_type: SectionBreakType::Continuous,
+                pg_num_start: Some(0),
+                header_rid: Some("rIdHOdd".to_string()),
+                header_even_rid: Some("rIdHEven".to_string()),
+                footer_rid: Some("rIdFtr".to_string()),
+                footer_even_rid: Some("rIdFtr".to_string()),
+                ..SectionProps::default()
+            },
+            blocks: vec![
+                Block::Paragraph(Paragraph {
+                    items: vec![
+                        ParaItem::Run(Run {
+                            rpr: RunProps::default(),
+                            content: RunContent::Text("TOC Footer Note".to_string()),
+                        }),
+                        ParaItem::Run(Run {
+                            rpr: RunProps::default(),
+                            content: RunContent::Break(BreakKind::Page),
+                        }),
+                    ],
+                    ..Paragraph::default()
+                }),
+                Block::Paragraph(text_para("Chapter 1")),
+            ],
+        });
+
+        let layout = paginate_document(&doc, &mut fonts);
+        // 4 pages total (Cover, Abstract [I], TOC + TOC Footer Note [II], Chapter 1 [1])
+        assert_eq!(layout.page_count, 4);
+
+        let p2_text: String = layout.pages[1]
+            .lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>()
+            .join("|");
+        assert!(
+            p2_text.contains("ODD-HDR"),
+            "page I should use odd header: {p2_text}"
+        );
+        assert!(
+            p2_text.contains("|I") || p2_text.ends_with("I"),
+            "page I footer expected: {p2_text}"
+        );
+
+        let p3_text: String = layout.pages[2]
+            .lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>()
+            .join("|");
+        assert!(
+            p3_text.contains("EVEN-HDR"),
+            "page II should use even header: {p3_text}"
+        );
+        assert!(
+            p3_text.contains("Footer"),
+            "continuous section must share TOC page: {p3_text}"
+        );
+        assert!(p3_text.contains("II"), "page II footer expected: {p3_text}");
+
+        let p4_text: String = layout.pages[3]
+            .lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>()
+            .join("|");
+        assert!(
+            p4_text.contains("Chapter"),
+            "chapter 1 on page 4: {p4_text}"
+        );
+        assert!(
+            p4_text.contains("ODD-HDR"),
+            "restarted page 1 should use odd header: {p4_text}"
+        );
+        assert!(
+            p4_text.contains("|1") || p4_text.ends_with("1"),
+            "restarted Arabic page 1 expected: {p4_text}"
         );
     }
 }

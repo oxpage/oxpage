@@ -489,6 +489,9 @@ fn parse_settings(xml: &str) -> DocSettings {
                 b"doNotExpandShiftReturn" => {
                     s.do_not_expand_shift_return = attr_bool_val(e);
                 }
+                b"evenAndOddHeaders" => {
+                    s.even_and_odd_headers = attr_bool_val(e);
+                }
                 _ => {}
             },
             Event::Eof => break,
@@ -1159,15 +1162,21 @@ fn parse_sect_pr(r: &mut Reader<&[u8]>) -> SectionProps {
                 b"headerReference" => match attr_str(e, b"type").as_deref().unwrap_or("default") {
                     "default" => sp.header_rid = attr_str(e, b"id"),
                     "first" => sp.header_first_rid = attr_str(e, b"id"),
+                    "even" => sp.header_even_rid = attr_str(e, b"id"),
                     _ => {}
                 },
                 b"footerReference" => match attr_str(e, b"type").as_deref().unwrap_or("default") {
                     "default" => sp.footer_rid = attr_str(e, b"id"),
                     "first" => sp.footer_first_rid = attr_str(e, b"id"),
+                    "even" => sp.footer_even_rid = attr_str(e, b"id"),
                     _ => {}
                 },
                 b"titlePg" => {
                     sp.title_pg = attr_bool_val(e);
+                }
+                b"pgNumType" => {
+                    sp.pg_num_fmt = attr_str(e, b"fmt");
+                    sp.pg_num_start = attr_i32(e, b"start");
                 }
                 _ => {}
             },
@@ -1219,6 +1228,30 @@ fn parse_document_sections(xml: &str) -> Vec<Section> {
         props: final_sect,
         blocks: cur_blocks,
     });
+    // OOXML §17.10.5 "Link to Previous": when a subsequent section omits a header/footer
+    // reference of a given type (default/first/even), inherit the previous section's reference.
+    for i in 1..sections.len() {
+        let prev = sections[i - 1].props.clone();
+        let cur = &mut sections[i].props;
+        if cur.header_rid.is_none() {
+            cur.header_rid = prev.header_rid;
+        }
+        if cur.header_first_rid.is_none() {
+            cur.header_first_rid = prev.header_first_rid;
+        }
+        if cur.header_even_rid.is_none() {
+            cur.header_even_rid = prev.header_even_rid;
+        }
+        if cur.footer_rid.is_none() {
+            cur.footer_rid = prev.footer_rid;
+        }
+        if cur.footer_first_rid.is_none() {
+            cur.footer_first_rid = prev.footer_first_rid;
+        }
+        if cur.footer_even_rid.is_none() {
+            cur.footer_even_rid = prev.footer_even_rid;
+        }
+    }
     sections
 }
 
@@ -3390,5 +3423,58 @@ mod tests {
         assert_eq!(sp.header_rid.as_deref(), Some("rIdHdrDef"));
         assert_eq!(sp.header_first_rid.as_deref(), Some("rIdHdrFirst"));
         assert_eq!(sp.footer_rid.as_deref(), Some("rIdFtrDef"));
+    }
+
+    #[test]
+    fn parses_pg_num_type_even_odd_headers_and_link_to_previous_inheritance() {
+        let settings_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:evenAndOddHeaders/>
+</w:settings>"#;
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p>
+      <w:pPr>
+        <w:sectPr>
+          <w:headerReference w:type="default" r:id="rIdHDef1"/>
+          <w:headerReference w:type="even" r:id="rIdHEven1"/>
+          <w:footerReference w:type="default" r:id="rIdFDef1"/>
+          <w:pgNumType w:fmt="upperRoman" w:start="1"/>
+        </w:sectPr>
+      </w:pPr>
+      <w:r><w:t>Section 1</w:t></w:r>
+    </w:p>
+    <w:p><w:r><w:t>Section 2</w:t></w:r></w:p>
+    <w:sectPr>
+      <w:type w:val="continuous"/>
+      <w:pgNumType w:start="1"/>
+    </w:sectPr>
+  </w:body>
+</w:document>"#;
+        let bytes = build_docx_zip(&[
+            ("word/settings.xml", settings_xml.as_bytes()),
+            ("word/document.xml", doc_xml.as_bytes()),
+        ]);
+        let doc = parse_docx_bytes(&bytes).expect("parse docx");
+        assert!(doc.settings.even_and_odd_headers);
+        assert_eq!(doc.sections.len(), 2);
+
+        let s0 = &doc.sections[0].props;
+        assert_eq!(s0.pg_num_fmt.as_deref(), Some("upperRoman"));
+        assert_eq!(s0.pg_num_start, Some(1));
+        assert_eq!(s0.header_rid.as_deref(), Some("rIdHDef1"));
+        assert_eq!(s0.header_even_rid.as_deref(), Some("rIdHEven1"));
+        assert_eq!(s0.footer_rid.as_deref(), Some("rIdFDef1"));
+
+        // Section 2 omits header/footer refs -> inherits from Section 1 (Link to Previous)
+        let s1 = &doc.sections[1].props;
+        assert_eq!(s1.sect_type, SectionBreakType::Continuous);
+        assert_eq!(s1.pg_num_fmt, None);
+        assert_eq!(s1.pg_num_start, Some(1));
+        assert_eq!(s1.header_rid.as_deref(), Some("rIdHDef1"));
+        assert_eq!(s1.header_even_rid.as_deref(), Some("rIdHEven1"));
+        assert_eq!(s1.footer_rid.as_deref(), Some("rIdFDef1"));
     }
 }
