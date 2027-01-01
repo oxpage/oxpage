@@ -47,6 +47,7 @@ pub enum ChartKind {
     Pie,
     Doughnut,
     Scatter,
+    Bubble,
     Radar,
     Waterfall,
     Funnel,
@@ -86,6 +87,9 @@ pub struct ChartSeries {
     pub categories: Vec<String>,
     pub x_values: Vec<f64>,
     pub values: Vec<f64>,
+    /// Bubble size values (`<c:bubbleSize>`) for `ChartKind::Bubble`.
+    #[serde(default)]
+    pub bubble_sizes: Vec<f64>,
     pub color: Option<Rgba>,
     pub plot_kind: Option<ChartKind>,
     pub secondary_axis: bool,
@@ -291,6 +295,9 @@ pub struct ChartModel {
     /// `<c:view3D><c:depthPercent val="..."/>` 3D depth percentage (`20..=2000`, default `100`).
     #[serde(default)]
     pub depth_pct: Option<u32>,
+    /// `<c:bubbleScale val="..."/>` bubble size scale percentage (`0..=300`, default `100`).
+    #[serde(default)]
+    pub bubble_scale_pct: Option<f64>,
 }
 
 fn default_gap_width_pct() -> f64 {
@@ -336,6 +343,7 @@ impl Default for ChartModel {
             rot_x: None,
             rot_y: None,
             depth_pct: None,
+            bubble_scale_pct: None,
         }
     }
 }
@@ -468,6 +476,7 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
     let mut in_cat = false;
     let mut in_xval = false;
     let mut in_val = false;
+    let mut in_bubble_size = false;
     let mut in_v = false;
     let mut v_buf = String::new();
     let mut in_marker = false;
@@ -599,6 +608,10 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                         current_plot_kind = Some(ChartKind::Scatter);
                         plot_series_start = model.series.len();
                     }
+                    "bubbleChart" => {
+                        current_plot_kind = Some(ChartKind::Bubble);
+                        plot_series_start = model.series.len();
+                    }
                     "radarChart" => {
                         current_plot_kind = Some(ChartKind::Radar);
                         plot_series_start = model.series.len();
@@ -614,6 +627,7 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                     "cat" => in_cat = true,
                     "xVal" => in_xval = true,
                     "val" | "yVal" => in_val = true,
+                    "bubbleSize" => in_bubble_size = true,
                     "pt" => {
                         cur_pt_idx = attr_val(&e, "idx")
                             .and_then(|v| v.parse::<usize>().ok())
@@ -693,6 +707,11 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                     "depthPercent" if parent_tag == "view3D" => {
                         if let Some(v) = attr_val(&e, "val").and_then(|s| s.parse::<u32>().ok()) {
                             model.depth_pct = Some(v.clamp(20, 2000));
+                        }
+                    }
+                    "bubbleScale" => {
+                        if let Some(v) = attr_val(&e, "val").and_then(|s| s.parse::<f64>().ok()) {
+                            model.bubble_scale_pct = Some(v.clamp(0.0, 300.0));
                         }
                     }
                     "idx" if in_dpt => {
@@ -1111,6 +1130,7 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                     "cat" => in_cat = false,
                     "xVal" => in_xval = false,
                     "val" | "yVal" => in_val = false,
+                    "bubbleSize" => in_bubble_size = false,
                     "v" => {
                         in_v = false;
                         let txt = v_buf.trim().to_string();
@@ -1152,6 +1172,11 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                                     ser.values.resize(cur_pt_idx + 1, 0.0);
                                 }
                                 ser.values[cur_pt_idx] = fv;
+                            } else if in_bubble_size && let Ok(fv) = txt.parse::<f64>() {
+                                if ser.bubble_sizes.len() <= cur_pt_idx {
+                                    ser.bubble_sizes.resize(cur_pt_idx + 1, 0.0);
+                                }
+                                ser.bubble_sizes[cur_pt_idx] = fv;
                             }
                         }
                         v_buf.clear();
@@ -1214,7 +1239,8 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                         model.plot_kinds.push(resolved);
                         current_plot_kind = None;
                     }
-                    "pieChart" | "pie3DChart" | "doughnutChart" | "scatterChart" | "radarChart" => {
+                    "pieChart" | "pie3DChart" | "doughnutChart" | "scatterChart"
+                    | "bubbleChart" | "radarChart" => {
                         if let Some(pk) = current_plot_kind.take() {
                             if model.plot_kinds.is_empty() {
                                 model.primary_kind = pk;
@@ -2106,6 +2132,50 @@ fn shade_rgba(col: Rgba, factor: f64) -> Rgba {
     }
 }
 
+fn push_circle_fill_stroke(
+    cmds: &mut Vec<SceneCmd>,
+    center: (f64, f64),
+    r: f64,
+    fill_col: Rgba,
+    stroke_col: Rgba,
+    stroke_w: f64,
+    tag: Option<&str>,
+) {
+    let (cx, cy) = center;
+    if r <= 0.05 {
+        return;
+    }
+    const KAPPA: f64 = 0.552_284_749_830_793_6;
+    let k = r * KAPPA;
+    let ops = vec![
+        PathOp::MoveTo(cx + r, cy),
+        PathOp::CubicTo(cx + r, cy + k, cx + k, cy + r, cx, cy + r),
+        PathOp::CubicTo(cx - k, cy + r, cx - r, cy + k, cx - r, cy),
+        PathOp::CubicTo(cx - r, cy - k, cx - k, cy - r, cx, cy - r),
+        PathOp::CubicTo(cx + k, cy - r, cx + r, cy - k, cx + r, cy),
+        PathOp::Close,
+    ];
+    let bb = [cx - r, cy - r, cx + r, cy + r];
+    cmds.push(SceneCmd::FillPath {
+        ops: ops.clone(),
+        fill: FillStyle::Solid(fill_col),
+        bbox_pt: bb,
+        tag: tag.map(str::to_string),
+    });
+    if stroke_w > 0.0 {
+        cmds.push(SceneCmd::StrokePath {
+            ops,
+            stroke: StrokeStyle {
+                color: stroke_col,
+                width_pt: stroke_w,
+                dash: Vec::new(),
+                round_cap: true,
+            },
+            tag: tag.map(str::to_string),
+        });
+    }
+}
+
 fn push_polygon_fill(cmds: &mut Vec<SceneCmd>, pts: &[(f64, f64)], col: Rgba, tag: Option<&str>) {
     if pts.len() < 3 {
         return;
@@ -2526,8 +2596,8 @@ pub fn render_chart_to_scene_with_options(
         prim_scale.clone()
     };
 
-    // Scatter X-axis scale (Office adds one major-unit headroom when auto-max lands exactly on a tick)
-    let scatter_x_scale = if model.primary_kind == ChartKind::Scatter {
+    // Scatter / Bubble X-axis scale (Office adds one major-unit headroom when auto-max lands exactly on a tick)
+    let scatter_x_scale = if matches!(model.primary_kind, ChartKind::Scatter | ChartKind::Bubble) {
         let mut mx = f64::NEG_INFINITY;
         let mut mn = f64::INFINITY;
         for s in &model.series {
@@ -3340,6 +3410,159 @@ pub fn render_chart_to_scene_with_options(
                                 col,
                                 Some("scatter_pt"),
                             );
+                        }
+                    }
+                }
+                if !ser.error_bars.is_empty() && n > 0 {
+                    let anchor_xs: Vec<f64> = pts.iter().map(|p| p.0).collect();
+                    let anchor_ys: Vec<f64> = pts.iter().map(|p| p.1).collect();
+                    analytics::emit_vertical_error_bars(
+                        &mut cmds,
+                        ser,
+                        &anchor_xs,
+                        &ser.values[..n],
+                        &prim_scale,
+                        py,
+                        ph,
+                        col,
+                    );
+                    analytics::emit_horizontal_error_bars(
+                        &mut cmds,
+                        ser,
+                        &anchor_ys,
+                        &ser.x_values[..n],
+                        &scatter_x_scale,
+                        px,
+                        pw,
+                        col,
+                        ErrorBarDirection::X,
+                    );
+                }
+                if !ser.trendlines.is_empty() && n >= 2 {
+                    analytics::emit_series_trendlines(
+                        &mut cmds,
+                        &mut label_placer,
+                        ser,
+                        &ser.x_values[..n],
+                        &ser.values[..n],
+                        |xv| px + scatter_x_scale.norm(xv) * pw,
+                        &prim_scale,
+                        px,
+                        py,
+                        pw,
+                        ph,
+                        col,
+                        dlbl_fs,
+                        fonts,
+                    );
+                }
+            }
+        }
+        ChartKind::Bubble => {
+            // Horizontal gridlines + Y ticks
+            for &tv in &prim_scale.ticks {
+                let frac = prim_scale.norm(tv);
+                let gy = py + ph * (1.0 - frac);
+                push_line(&mut cmds, px, gy, px + pw, gy, grid_gray, grid_w);
+                push_line(&mut cmds, px - tick_len, gy, px, gy, grid_gray, grid_w);
+                let tick_str = format_chart_number(tv, prim_fmt);
+                let tw = measure_label(&tick_str, base_fs, false, fonts);
+                push_label(
+                    &mut cmds,
+                    tick_str,
+                    (px - tw - 11.5).max(bx + 2.0),
+                    gy + base_fs * 0.34,
+                    base_fs,
+                    text_black,
+                    false,
+                    fonts,
+                );
+            }
+            // Vertical gridlines + X ticks
+            for &xv in &scatter_x_scale.ticks {
+                let frac = scatter_x_scale.norm(xv);
+                let gx = px + pw * frac;
+                push_line(&mut cmds, gx, py, gx, py + ph, grid_gray, grid_w);
+                push_line(
+                    &mut cmds,
+                    gx,
+                    py + ph,
+                    gx,
+                    py + ph + tick_len,
+                    grid_gray,
+                    grid_w,
+                );
+                let tick_str = format_chart_number(xv, None);
+                let tw = measure_label(&tick_str, base_fs, false, fonts);
+                push_label(
+                    &mut cmds,
+                    tick_str,
+                    gx - tw * 0.5,
+                    py + ph + base_fs * 1.45,
+                    base_fs,
+                    text_black,
+                    false,
+                    fonts,
+                );
+            }
+            push_line(&mut cmds, px, py, px, py + ph, grid_gray, grid_w);
+            push_line(&mut cmds, px, py + ph, px + pw, py + ph, grid_gray, grid_w);
+
+            // Global max bubble size across all series for area-proportional scaling
+            let mut max_size = 0.0_f64;
+            for ser in &model.series {
+                for &sz in &ser.bubble_sizes {
+                    if sz.is_finite() {
+                        max_size = max_size.max(sz.abs());
+                    }
+                }
+            }
+            if max_size <= 1e-12 {
+                max_size = 1.0;
+            }
+            let scale_factor = model.bubble_scale_pct.unwrap_or(100.0).clamp(10.0, 300.0) / 100.0;
+            let max_r = (pw.min(ph) * 0.14 * scale_factor).clamp(6.0, pw.min(ph) * 0.28);
+
+            for (si, ser) in model.series.iter().enumerate() {
+                let col = series_color(ser, si, theme_acc);
+                let n = ser.values.len().min(ser.x_values.len());
+                let mut pts = Vec::with_capacity(n);
+                for k in 0..n {
+                    let cx = px + scatter_x_scale.norm(ser.x_values[k]) * pw;
+                    let cy = py + ph - prim_scale.norm(ser.values[k]) * ph;
+                    let sz = ser.bubble_sizes.get(k).copied().unwrap_or(1.0).abs();
+                    let r = if sz <= 1e-12 {
+                        3.5
+                    } else {
+                        (max_r * (sz / max_size).sqrt()).max(3.5)
+                    };
+                    let pt_col = ser.point_colors.get(&k).copied().unwrap_or(col);
+                    let fill_col = Rgba::new(
+                        pt_col.r,
+                        pt_col.g,
+                        pt_col.b,
+                        ((f64::from(pt_col.a)) * 0.62).round().clamp(40.0, 220.0) as u8,
+                    );
+                    let stroke_col = shade_rgba(pt_col, 0.78);
+                    push_circle_fill_stroke(
+                        &mut cmds,
+                        (cx, cy),
+                        r,
+                        fill_col,
+                        stroke_col,
+                        1.2,
+                        Some("chart_bubble"),
+                    );
+                    pts.push((cx, cy));
+
+                    if model.show_data_labels {
+                        let lbl_val = ser.bubble_sizes.get(k).copied().unwrap_or(ser.values[k]);
+                        let lbl = format_chart_number(lbl_val, model.data_label_num_fmt.as_deref());
+                        let tw = measure_label(&lbl, dlbl_fs, false, fonts);
+                        if let Some((lx, ly)) =
+                            label_placer.try_place(cx - tw * 0.5, cy + dlbl_fs * 0.34, tw, dlbl_fs)
+                        {
+                            push_label(&mut cmds, lbl, lx, ly, dlbl_fs, text_black, false, fonts);
                         }
                     }
                 }
@@ -5064,6 +5287,69 @@ mod tests {
             area_cmds.iter().any(
                 |c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "chart_3d_side")
             )
+        );
+    }
+
+    #[test]
+    fn test_bubble_chart_parse_and_render() {
+        let mut fonts = FontManager::new_empty();
+        let bubble_xml =
+            br#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+          <c:chart>
+            <c:plotArea>
+              <c:bubbleChart>
+                <c:bubbleScale val="120"/>
+                <c:ser>
+                  <c:idx val="0"/>
+                  <c:tx><c:v>Portfolio</c:v></c:tx>
+                  <c:xVal><c:numLit>
+                    <c:pt idx="0"><c:v>10</c:v></c:pt>
+                    <c:pt idx="1"><c:v>25</c:v></c:pt>
+                    <c:pt idx="2"><c:v>40</c:v></c:pt>
+                  </c:numLit></c:xVal>
+                  <c:yVal><c:numLit>
+                    <c:pt idx="0"><c:v>15</c:v></c:pt>
+                    <c:pt idx="1"><c:v>35</c:v></c:pt>
+                    <c:pt idx="2"><c:v>20</c:v></c:pt>
+                  </c:numLit></c:yVal>
+                  <c:bubbleSize><c:numLit>
+                    <c:pt idx="0"><c:v>10</c:v></c:pt>
+                    <c:pt idx="1"><c:v>40</c:v></c:pt>
+                    <c:pt idx="2"><c:v>90</c:v></c:pt>
+                  </c:numLit></c:bubbleSize>
+                </c:ser>
+              </c:bubbleChart>
+            </c:plotArea>
+          </c:chart>
+        </c:chartSpace>"#;
+        let model = parse_chart_xml(bubble_xml).expect("parse bubbleChart");
+        assert_eq!(model.primary_kind, ChartKind::Bubble);
+        assert_eq!(model.bubble_scale_pct, Some(120.0));
+        assert_eq!(model.series.len(), 1);
+        assert_eq!(model.series[0].bubble_sizes, vec![10.0, 40.0, 90.0]);
+
+        let cmds = render_chart_to_scene(&model, [0.0, 0.0, 360.0, 240.0], &mut fonts);
+        let bubble_radii: Vec<f64> = cmds
+            .iter()
+            .filter_map(|c| match c {
+                SceneCmd::FillPath {
+                    bbox_pt,
+                    tag: Some(t),
+                    ..
+                } if t == "chart_bubble" => Some((bbox_pt[2] - bbox_pt[0]) * 0.5),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bubble_radii.len(), 3, "must render 3 bubbles");
+        // Area-proportional scaling: sizes 10, 40, 90 -> radii ratio 1 : 2 : 3
+        assert!(
+            bubble_radii[0] < bubble_radii[1] && bubble_radii[1] < bubble_radii[2],
+            "bubble radii must increase monotonically with size: {bubble_radii:?}"
+        );
+        let ratio_2_0 = bubble_radii[2] / bubble_radii[0];
+        assert!(
+            (ratio_2_0 - 3.0).abs() < 0.05,
+            "sqrt(90/10) = 3.0 area-proportional radius ratio, got {ratio_2_0}"
         );
     }
 }

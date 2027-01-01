@@ -5,6 +5,13 @@ All notable changes to `oxpage` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2027-01-01
+
+### Added
+- **Streaming Progressive First-Page Pagination (`oxpage-pagination`, `oxpage`)**: Added `paginate_document_streaming`, `paginate_document_first_n`, and `Engine::stream_pages` / `oxpage::stream_pages` returning `StreamedPage` incrementally with `std::ops::ControlFlow::Break(())` early-stop support so 500+ page documents emit Page 1 immediately without waiting for remaining pages to lay out.
+- **Bubble Chart (`oxpage-chart`)**: Added full OOXML `<c:bubbleChart>`, `<c:bubbleSize>`, and `<c:bubbleScale>` parsing and rendering (`ChartKind::Bubble`) with area-proportional translucent circles, crisp outlines, data labels, error bars, and trendlines across DOCX, PPTX, and XLSX.
+- **Extended Financial & Statistical Excel Formulas (`oxpage-xlsx`)**: Added 19 high-value Excel financial & statistical functions (`MIRR`, `SYD`, `FVSCHEDULE`, `ISPMT`, `CUMIPMT`, `CUMPRINC`, `PEARSON`, `RSQ`, `STEYX`, `SKEW`, `SKEW.P`, `KURT`, `FISHER`, `FISHERINV`, `STANDARDIZE`, `NORM.S.INV`/`NORMSINV`, `NORM.INV`/`NORMINV`, `CONFIDENCE`/`CONFIDENCE.NORM`) backed by Acklam's inverse normal CDF approximation (`< 1.15e-9` error).
+
 ## [0.5.0] - 2027-01-01
 
 ### Added

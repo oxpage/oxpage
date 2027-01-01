@@ -1,6 +1,8 @@
 # Roadmap
 
-## Completed (`v0.1.0` – `v0.5.0`)
+## Completed (`v0.1.0` – `v0.6.0`)
+- [x] **Streaming Progressive Pagination (`oxpage-pagination`, `oxpage`)**: Incremental page-by-page layout streaming (`paginate_document_streaming`, `paginate_document_first_n`, `Engine::stream_pages`) with `ControlFlow::Break` early stop for instant first-page preview on large documents
+- [x] **Bubble Charts & Extended Financial/Statistical Formulas (`oxpage-chart`, `oxpage-xlsx`)**: Full `<c:bubbleChart>` area-proportional vector rendering + 19 additional Excel financial/statistical functions (`MIRR`, `SYD`, `FVSCHEDULE`, `ISPMT`, `CUMIPMT`, `CUMPRINC`, `PEARSON`, `RSQ`, `STEYX`, `SKEW`/`SKEW.P`, `KURT`, `FISHER`/`FISHERINV`, `STANDARDIZE`, `NORM.S.INV`/`NORM.INV`, `CONFIDENCE.NORM`)
 - [x] **Pure-Rust RTF & OpenDocument (`.odt`/`.ods`/`.odp`) Frontends (`oxpage-legacy`)**: Native zero-LibreOffice parsing for RTF 1.5–1.9 and ODF 1.2/1.3 text, spreadsheet, and presentation containers feeding directly into the unified `ScenePage` pipeline
 - [x] **Selectable SVG Text & Transparent Text Overlay (`oxpage-render`)**: Native browser copy/paste selection on SVG outputs + `render_scene_text_layer_svg` transparent 1:1 overlay for PNG/Canvas viewers
 - [x] **Offline Password Unlock Playground (`oxpage.cc`)**: Browser-local WebAssembly password unlock dialog for encrypted Office files + one-click `3D Charts` showcase entry
@@ -21,6 +23,6 @@
 - [x] **Legacy & Encrypted Containers (`oxpage-legacy`)**: CFBF/OLE2 decoders (`.doc`/`.xls`/`.ppt`), WPS container routing (`.wps`/`.et`/`.dps`), CSV/TSV UTF-8/GBK auto-detection, and MS-OFFCRYPTO Standard/Agile AES decryption
 - [x] **crates.io & npm Automated Releases**: All 16 publishable Rust crates (`oxpage`, `oxpage-cli`, and sub-crates) live on crates.io, `oxpage` WASM SDK live on npm, cross-platform CLI binaries on GitHub Releases, and zero-backend Playground at `https://oxpage.cc/`
 
-## Next Milestones (`v0.6.x`)
-- [ ] **Streaming Progressive Pagination**: Incremental page-by-page layout streaming for 500+ page documents with sub-50ms time-to-first-page
-- [ ] **Extended Formula & Chart Coverage**: Additional Excel financial/statistical functions and 3D surface/bubble charts
+## Next Milestones (`v0.7.x`)
+- [ ] **3D Surface / Stock Charts & Radar Fill Gradients**: Surface wireframe/contour plots (`surfaceChart`/`surface3DChart`) and OHLC stock charts (`stockChart`)
+- [ ] **Interactive PDF AcroForm & Hyperlink Annotations**: Clickable external/internal hyperlink annotations and PDF outline bookmarks in `oxpage-render`

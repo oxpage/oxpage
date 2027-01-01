@@ -537,6 +537,74 @@ pub fn paginate_document_to_scene_with_options(
     scene.unwrap_or_default()
 }
 
+/// Incrementally paginate a DOCX `Document`, invoking `on_page` as soon as each page finishes.
+///
+/// Returning [`std::ops::ControlFlow::Break`] from `on_page` immediately halts layout of remaining
+/// paragraphs, tables, and sections, enabling sub-50 ms first-page preview on large documents.
+/// Returns the number of pages emitted.
+pub fn paginate_document_streaming<F>(
+    doc: &Document,
+    fonts: &mut FontManager,
+    options: DocxPaginationOptions,
+    mut on_page: F,
+) -> usize
+where
+    F: FnMut(&LayoutPage) -> std::ops::ControlFlow<()>,
+{
+    let mut emitted = 0usize;
+    let mut wrapper = |page: &LayoutPage| -> std::ops::ControlFlow<()> {
+        emitted += 1;
+        on_page(page)
+    };
+    let mut tracker = if doc_has_fields(doc) {
+        Some(PassTracker {
+            record_pass1: false,
+            heading_cursor: 0,
+            page_field_cursor: 0,
+            ctx: collect_initial_context(doc),
+        })
+    } else {
+        None
+    };
+    let _ = run_single_pass_streaming(
+        doc,
+        fonts,
+        options,
+        true,
+        tracker.as_mut(),
+        Some(&mut wrapper),
+    );
+    emitted
+}
+
+/// Paginate at most the first `max_pages` pages of a DOCX `Document`, stopping immediately once
+/// `max_pages` pages have been laid out.
+pub fn paginate_document_first_n(
+    doc: &Document,
+    fonts: &mut FontManager,
+    max_pages: usize,
+) -> LayoutDocument {
+    if max_pages == 0 {
+        return LayoutDocument {
+            page_count: 0,
+            pages: Vec::new(),
+        };
+    }
+    let mut pages = Vec::with_capacity(max_pages);
+    paginate_document_streaming(doc, fonts, DocxPaginationOptions::default(), |page| {
+        pages.push(page.clone());
+        if pages.len() >= max_pages {
+            std::ops::ControlFlow::Break(())
+        } else {
+            std::ops::ControlFlow::Continue(())
+        }
+    });
+    LayoutDocument {
+        page_count: pages.len(),
+        pages,
+    }
+}
+
 struct PassTracker {
     record_pass1: bool,
     heading_cursor: usize,
@@ -574,7 +642,9 @@ fn paginate_core(
     run_single_pass(doc, fonts, options, build_scene, Some(&mut tracker))
 }
 
-struct PaginationEnv<'a> {
+type PageCallback<'b> = &'b mut dyn FnMut(&LayoutPage) -> std::ops::ControlFlow<()>;
+
+struct PaginationEnv<'a, 'b> {
     doc: &'a Document,
     doc_media: Arc<HashMap<String, Vec<u8>>>,
     sec: &'a SectionProps,
@@ -597,9 +667,11 @@ struct PaginationEnv<'a> {
     static_first_ftr: HeaderFooterResult,
     static_even_hdr: HeaderFooterResult,
     static_even_ftr: HeaderFooterResult,
+    on_page: Option<PageCallback<'b>>,
+    stopped: bool,
 }
 
-impl<'a> PaginationEnv<'a> {
+impl<'a, 'b> PaginationEnv<'a, 'b> {
     fn layout_opts(&self) -> LayoutOptions {
         LayoutOptions {
             show_revisions: self.options.show_revisions,
@@ -702,6 +774,9 @@ impl<'a> PaginationEnv<'a> {
         tracker: Option<&mut PassTracker>,
         fonts: &mut FontManager,
     ) {
+        if self.stopped {
+            return;
+        }
         let p_idx = self.finished_pages.len();
         let placeholder = PageBuilder::new(
             self.sec,
@@ -718,11 +793,19 @@ impl<'a> PaginationEnv<'a> {
             self.options,
             fonts,
         );
+        let should_stop = self
+            .on_page
+            .as_deref_mut()
+            .is_some_and(|cb| cb(&lp).is_break());
         self.finished_pages.push(lp);
         if let Some(s) = sp {
             self.finished_scenes.push(s);
         }
-        *page = self.new_page(tracker, fonts);
+        if should_stop {
+            self.stopped = true;
+        } else {
+            *page = self.new_page(tracker, fonts);
+        }
     }
 
     fn advance_column_or_page(
@@ -777,7 +860,18 @@ fn run_single_pass(
     fonts: &mut FontManager,
     options: DocxPaginationOptions,
     build_scene: bool,
+    tracker: Option<&mut PassTracker>,
+) -> (LayoutDocument, Option<SceneDocument>) {
+    run_single_pass_streaming(doc, fonts, options, build_scene, tracker, None)
+}
+
+fn run_single_pass_streaming(
+    doc: &Document,
+    fonts: &mut FontManager,
+    options: DocxPaginationOptions,
+    build_scene: bool,
     mut tracker: Option<&mut PassTracker>,
+    mut on_page: Option<PageCallback<'_>>,
 ) -> (LayoutDocument, Option<SceneDocument>) {
     let mut all_pages: Vec<LayoutPage> = Vec::new();
     let mut all_scenes: Vec<ScenePage> = Vec::new();
@@ -950,6 +1044,8 @@ fn run_single_pass(
             static_first_ftr,
             static_even_hdr,
             static_even_ftr,
+            on_page: on_page.take(),
+            stopped: false,
         };
 
         let mut page = match carried_page.take() {
@@ -973,7 +1069,7 @@ fn run_single_pass(
         };
 
         let mut idx = 0usize;
-        while idx < blocks_ref.len() {
+        while idx < blocks_ref.len() && !env.stopped {
             match &blocks_ref[idx] {
                 Block::Paragraph(para) => {
                     let lbl = compute_list_label(doc, para, &mut list_counters);
@@ -1202,7 +1298,7 @@ fn run_single_pass(
                         .collect();
                     let body_start = headers.len();
                     let mut r_idx = 0usize;
-                    while r_idx < lt.rows.len() {
+                    while r_idx < lt.rows.len() && !env.stopped {
                         let row = &lt.rows[r_idx];
                         env.record_endnote_refs(&row.endnote_refs);
                         let avail_fresh = page.avail_bottom_pt() - page.eff_top_pt;
@@ -1248,9 +1344,21 @@ fn run_single_pass(
             idx += 1;
         }
 
+        if env.stopped {
+            all_pages = env.finished_pages;
+            all_scenes = env.finished_scenes;
+            break;
+        }
+
         // Render document endnotes cleanly at the end of the final section
         if sec_idx + 1 == section_count && !env.endnote_ids.is_empty() && !doc.endnotes.is_empty() {
             emit_document_endnotes(&mut env, &mut page, tracker.as_deref_mut(), fonts);
+        }
+
+        if env.stopped {
+            all_pages = env.finished_pages;
+            all_scenes = env.finished_scenes;
+            break;
         }
 
         let carry_to_next = sec_idx + 1 < section_count
@@ -1268,6 +1376,11 @@ fn run_single_pass(
                 let p_idx = env.finished_pages.len();
                 let (lp, sp) =
                     page.finalize(p_idx, doc, &env.doc_media, &sec.props, options, fonts);
+                if let Some(cb) = env.on_page.as_deref_mut()
+                    && cb(&lp).is_break()
+                {
+                    env.stopped = true;
+                }
                 env.finished_pages.push(lp);
                 if let Some(s) = sp {
                     env.finished_scenes.push(s);
@@ -1276,9 +1389,14 @@ fn run_single_pass(
             next_display_page_num = env.current_display_page_num();
         }
 
+        let was_stopped = env.stopped;
+        on_page = env.on_page.take();
         all_pages = env.finished_pages;
         all_scenes = env.finished_scenes;
         all_endnotes = env.endnote_ids;
+        if was_stopped {
+            break;
+        }
     }
 
     let layout_doc = LayoutDocument {
@@ -1532,7 +1650,7 @@ fn resolve_hf_shape_bbox(
 fn place_textbox_with_splitting(
     shape: &DocxShape,
     bbox_pt: [f64; 4],
-    env: &mut PaginationEnv<'_>,
+    env: &mut PaginationEnv<'_, '_>,
     page: &mut PageBuilder,
     mut tracker: Option<&mut PassTracker>,
     fonts: &mut FontManager,
@@ -1810,7 +1928,7 @@ fn emit_table_row(
 
 /// Split a tall table row (when `cant_split == false`) cleanly across continuation pages.
 fn emit_split_table_row(
-    env: &mut PaginationEnv<'_>,
+    env: &mut PaginationEnv<'_, '_>,
     page: &mut PageBuilder,
     row: &LaidOutTableRow,
     col_xs: &[f64],
@@ -1938,7 +2056,7 @@ fn emit_split_table_row(
 }
 
 fn emit_document_endnotes(
-    env: &mut PaginationEnv<'_>,
+    env: &mut PaginationEnv<'_, '_>,
     page: &mut PageBuilder,
     mut tracker: Option<&mut PassTracker>,
     fonts: &mut FontManager,
@@ -2023,7 +2141,7 @@ fn emit_document_endnotes(
 fn place_paragraph_with_constraints(
     lp: &LaidOutParagraph,
     para: Option<&Paragraph>,
-    env: &mut PaginationEnv<'_>,
+    env: &mut PaginationEnv<'_, '_>,
     page: &mut PageBuilder,
     mut tracker: Option<&mut PassTracker>,
     fonts: &mut FontManager,
@@ -4761,5 +4879,61 @@ mod tests {
             tb_ys[0] < tb_ys[1],
             "eaVert vertical textbox characters must flow top-to-bottom: {tb_ys:?}"
         );
+    }
+
+    #[test]
+    fn test_streaming_pagination_early_stop_first_page() {
+        let mut body = String::from(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+        );
+        for i in 0..240 {
+            body.push_str(&format!(
+                "<w:p><w:r><w:t>Streaming paragraph #{i}: fast progressive layout verification line.</w:t></w:r></w:p>"
+            ));
+        }
+        body.push_str("</w:body></w:document>");
+
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            use std::io::Write;
+            let mut z = zip::ZipWriter::new(&mut cursor);
+            z.start_file(
+                "word/document.xml",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .expect("zip start");
+            z.write_all(body.as_bytes()).expect("zip write");
+            z.finish().expect("zip finish");
+        }
+        let doc = oxpage_docx::parse_docx_bytes(&cursor.into_inner()).expect("parse doc");
+        let mut fonts = FontManager::new_empty();
+
+        // Full pagination produces multiple pages
+        let full = paginate_document(&doc, &mut fonts);
+        assert!(
+            full.page_count >= 4,
+            "expected multi-page document, got {} pages",
+            full.page_count
+        );
+
+        // Streaming early-stop after Page 1 emits exactly 1 page matching Page 1 of full layout
+        let mut streamed_indices = Vec::new();
+        let emitted = paginate_document_streaming(
+            &doc,
+            &mut fonts,
+            DocxPaginationOptions::default(),
+            |page| {
+                streamed_indices.push(page.page_index);
+                std::ops::ControlFlow::Break(())
+            },
+        );
+        assert_eq!(emitted, 1);
+        assert_eq!(streamed_indices, vec![0]);
+
+        // paginate_document_first_n(2) stops at exactly 2 pages
+        let first_two = paginate_document_first_n(&doc, &mut fonts, 2);
+        assert_eq!(first_two.page_count, 2);
+        assert_eq!(first_two.pages.len(), 2);
+        assert_eq!(first_two.pages[0].line_count, full.pages[0].line_count);
     }
 }

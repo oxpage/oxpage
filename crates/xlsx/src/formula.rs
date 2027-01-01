@@ -3899,7 +3899,7 @@ impl<'a> EvalContext<'a> {
                 let factor = 10.0_f64.powi(sig);
                 FormulaValue::Number((raw_rank * factor).trunc() / factor)
             }
-            "CORREL" => {
+            "CORREL" | "PEARSON" => {
                 if args.len() < 2 {
                     return Some(FormulaValue::Error("#VALUE!".to_string()));
                 }
@@ -3929,6 +3929,224 @@ impl<'a> EvalContext<'a> {
                     FormulaValue::Error("#DIV/0!".to_string())
                 } else {
                     FormulaValue::Number(num / denom)
+                }
+            }
+            "RSQ" => {
+                if args.len() < 2 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let (ys, xs) =
+                    match self.collect_number_pairs(sheet_idx, origin, &args[0], &args[1]) {
+                        Ok(p) => p,
+                        Err(e) => return Some(FormulaValue::Error(e)),
+                    };
+                let n = xs.len();
+                if n < 2 {
+                    return Some(FormulaValue::Error("#DIV/0!".to_string()));
+                }
+                let mx = xs.iter().sum::<f64>() / (n as f64);
+                let my = ys.iter().sum::<f64>() / (n as f64);
+                let mut num = 0.0;
+                let mut dx2 = 0.0;
+                let mut dy2 = 0.0;
+                for (&x, &y) in xs.iter().zip(ys.iter()) {
+                    let dx = x - mx;
+                    let dy = y - my;
+                    num += dx * dy;
+                    dx2 += dx * dx;
+                    dy2 += dy * dy;
+                }
+                let denom = dx2 * dy2;
+                if denom <= 0.0 {
+                    FormulaValue::Error("#DIV/0!".to_string())
+                } else {
+                    FormulaValue::Number((num * num) / denom)
+                }
+            }
+            "STEYX" => {
+                if args.len() < 2 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let (ys, xs) =
+                    match self.collect_number_pairs(sheet_idx, origin, &args[0], &args[1]) {
+                        Ok(p) => p,
+                        Err(e) => return Some(FormulaValue::Error(e)),
+                    };
+                let n = xs.len();
+                if n < 3 {
+                    return Some(FormulaValue::Error("#DIV/0!".to_string()));
+                }
+                let mx = xs.iter().sum::<f64>() / (n as f64);
+                let my = ys.iter().sum::<f64>() / (n as f64);
+                let mut sxy = 0.0;
+                let mut sxx = 0.0;
+                let mut syy = 0.0;
+                for (&x, &y) in xs.iter().zip(ys.iter()) {
+                    let dx = x - mx;
+                    let dy = y - my;
+                    sxy += dx * dy;
+                    sxx += dx * dx;
+                    syy += dy * dy;
+                }
+                if sxx <= 0.0 {
+                    FormulaValue::Error("#DIV/0!".to_string())
+                } else {
+                    let rss = (syy - (sxy * sxy) / sxx).max(0.0);
+                    FormulaValue::Number((rss / ((n - 2) as f64)).sqrt())
+                }
+            }
+            "SKEW" | "SKEW.P" => match self.collect_numbers(sheet_idx, origin, args) {
+                Ok(nums) => {
+                    let n = nums.len();
+                    let is_pop = name == "SKEW.P";
+                    if (!is_pop && n < 3) || (is_pop && n < 1) {
+                        return Some(FormulaValue::Error("#DIV/0!".to_string()));
+                    }
+                    let nf = n as f64;
+                    let mean = nums.iter().sum::<f64>() / nf;
+                    let m2: f64 = nums.iter().map(|&x| (x - mean).powi(2)).sum();
+                    let denom_var = if is_pop { nf } else { nf - 1.0 };
+                    let sd = (m2 / denom_var).sqrt();
+                    if sd <= 0.0 {
+                        FormulaValue::Error("#DIV/0!".to_string())
+                    } else {
+                        let m3_z: f64 = nums.iter().map(|&x| ((x - mean) / sd).powi(3)).sum();
+                        if is_pop {
+                            FormulaValue::Number(m3_z / nf)
+                        } else {
+                            FormulaValue::Number(nf / ((nf - 1.0) * (nf - 2.0)) * m3_z)
+                        }
+                    }
+                }
+                Err(e) => FormulaValue::Error(e),
+            },
+            "KURT" => match self.collect_numbers(sheet_idx, origin, args) {
+                Ok(nums) => {
+                    let n = nums.len();
+                    if n < 4 {
+                        return Some(FormulaValue::Error("#DIV/0!".to_string()));
+                    }
+                    let nf = n as f64;
+                    let mean = nums.iter().sum::<f64>() / nf;
+                    let m2: f64 = nums.iter().map(|&x| (x - mean).powi(2)).sum();
+                    let sd = (m2 / (nf - 1.0)).sqrt();
+                    if sd <= 0.0 {
+                        FormulaValue::Error("#DIV/0!".to_string())
+                    } else {
+                        let m4_z: f64 = nums.iter().map(|&x| ((x - mean) / sd).powi(4)).sum();
+                        let term1 =
+                            (nf * (nf + 1.0)) / ((nf - 1.0) * (nf - 2.0) * (nf - 3.0)) * m4_z;
+                        let term2 = 3.0 * (nf - 1.0).powi(2) / ((nf - 2.0) * (nf - 3.0));
+                        FormulaValue::Number(term1 - term2)
+                    }
+                }
+                Err(e) => FormulaValue::Error(e),
+            },
+            "FISHER" => {
+                if args.is_empty() {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let x = match self.eval_num_arg(sheet_idx, origin, args, 0) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                if x <= -1.0 || x >= 1.0 {
+                    FormulaValue::Error("#NUM!".to_string())
+                } else {
+                    FormulaValue::Number(0.5 * ((1.0 + x) / (1.0 - x)).ln())
+                }
+            }
+            "FISHERINV" => {
+                if args.is_empty() {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let y = match self.eval_num_arg(sheet_idx, origin, args, 0) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                FormulaValue::Number(y.tanh())
+            }
+            "STANDARDIZE" => {
+                if args.len() < 3 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let x = match self.eval_num_arg(sheet_idx, origin, args, 0) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let mean = match self.eval_num_arg(sheet_idx, origin, args, 1) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let sd = match self.eval_num_arg(sheet_idx, origin, args, 2) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                if sd <= 0.0 {
+                    FormulaValue::Error("#NUM!".to_string())
+                } else {
+                    FormulaValue::Number((x - mean) / sd)
+                }
+            }
+            "NORM.S.INV" | "NORMSINV" => {
+                if args.is_empty() {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let p = match self.eval_num_arg(sheet_idx, origin, args, 0) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                match standard_normal_inv(p) {
+                    Ok(z) => FormulaValue::Number(z),
+                    Err(e) => FormulaValue::Error(e),
+                }
+            }
+            "NORM.INV" | "NORMINV" => {
+                if args.len() < 3 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let p = match self.eval_num_arg(sheet_idx, origin, args, 0) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let mean = match self.eval_num_arg(sheet_idx, origin, args, 1) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let sd = match self.eval_num_arg(sheet_idx, origin, args, 2) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                if sd <= 0.0 {
+                    return Some(FormulaValue::Error("#NUM!".to_string()));
+                }
+                match standard_normal_inv(p) {
+                    Ok(z) => FormulaValue::Number(mean + z * sd),
+                    Err(e) => FormulaValue::Error(e),
+                }
+            }
+            "CONFIDENCE" | "CONFIDENCE.NORM" => {
+                if args.len() < 3 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let alpha = match self.eval_num_arg(sheet_idx, origin, args, 0) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let sd = match self.eval_num_arg(sheet_idx, origin, args, 1) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let size = match self.eval_num_arg(sheet_idx, origin, args, 2) {
+                    Ok(v) => v.trunc(),
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                if alpha <= 0.0 || alpha >= 1.0 || sd <= 0.0 || size < 1.0 {
+                    return Some(FormulaValue::Error("#NUM!".to_string()));
+                }
+                match standard_normal_inv(1.0 - alpha * 0.5) {
+                    Ok(z) => FormulaValue::Number(z * sd / size.sqrt()),
+                    Err(e) => FormulaValue::Error(e),
                 }
             }
             "COVARIANCE.P" | "COVAR" | "COVARIANCE.S" => {
@@ -5665,6 +5883,190 @@ impl<'a> EvalContext<'a> {
                     Ok(r) => FormulaValue::Number(r),
                     Err(e) => FormulaValue::Error(e),
                 }
+            }
+            "MIRR" => {
+                if args.len() < 3 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let flows = match self.collect_numbers(sheet_idx, origin, &args[0..1]) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let fin_rate = match self.eval_num_arg(sheet_idx, origin, args, 1) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let reinv_rate = match self.eval_num_arg(sheet_idx, origin, args, 2) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let n = flows.len();
+                if n < 2 || (1.0 + fin_rate).abs() <= 1e-15 || (1.0 + reinv_rate).abs() <= 1e-15 {
+                    return Some(FormulaValue::Error("#DIV/0!".to_string()));
+                }
+                let mut fv_pos = 0.0;
+                let mut pv_neg = 0.0;
+                let mut has_pos = false;
+                let mut has_neg = false;
+                for (i, &cf) in flows.iter().enumerate() {
+                    if cf > 0.0 {
+                        has_pos = true;
+                        fv_pos += cf * (1.0 + reinv_rate).powi((n - 1 - i) as i32);
+                    } else if cf < 0.0 {
+                        has_neg = true;
+                        pv_neg += cf / (1.0 + fin_rate).powi(i as i32);
+                    }
+                }
+                if !has_pos || !has_neg || pv_neg.abs() <= 1e-15 {
+                    FormulaValue::Error("#DIV/0!".to_string())
+                } else {
+                    let ratio = -fv_pos / pv_neg;
+                    if ratio <= 0.0 {
+                        FormulaValue::Error("#NUM!".to_string())
+                    } else {
+                        FormulaValue::Number(ratio.powf(1.0 / ((n - 1) as f64)) - 1.0)
+                    }
+                }
+            }
+            "SYD" => {
+                if args.len() < 4 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let cost = match self.eval_num_arg(sheet_idx, origin, args, 0) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let salvage = match self.eval_num_arg(sheet_idx, origin, args, 1) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let life = match self.eval_num_arg(sheet_idx, origin, args, 2) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let per = match self.eval_num_arg(sheet_idx, origin, args, 3) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                if life <= 0.0 || per <= 0.0 || per > life {
+                    FormulaValue::Error("#NUM!".to_string())
+                } else {
+                    FormulaValue::Number(
+                        (cost - salvage) * (life - per + 1.0) * 2.0 / (life * (life + 1.0)),
+                    )
+                }
+            }
+            "FVSCHEDULE" => {
+                if args.len() < 2 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let principal = match self.eval_num_arg(sheet_idx, origin, args, 0) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let rates = match self.collect_numbers(sheet_idx, origin, &args[1..2]) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let mut acc = principal;
+                for r in rates {
+                    acc *= 1.0 + r;
+                }
+                FormulaValue::Number(acc)
+            }
+            "ISPMT" => {
+                if args.len() < 4 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let rate = match self.eval_num_arg(sheet_idx, origin, args, 0) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let per = match self.eval_num_arg(sheet_idx, origin, args, 1) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let nper = match self.eval_num_arg(sheet_idx, origin, args, 2) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let pv = match self.eval_num_arg(sheet_idx, origin, args, 3) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                if nper == 0.0 {
+                    FormulaValue::Error("#DIV/0!".to_string())
+                } else {
+                    FormulaValue::Number(pv * rate * (per / nper - 1.0))
+                }
+            }
+            "CUMIPMT" | "CUMPRINC" => {
+                if args.len() < 6 {
+                    return Some(FormulaValue::Error("#VALUE!".to_string()));
+                }
+                let rate = match self.eval_num_arg(sheet_idx, origin, args, 0) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let nper = match self.eval_num_arg(sheet_idx, origin, args, 1) {
+                    Ok(v) => v.trunc(),
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let pv = match self.eval_num_arg(sheet_idx, origin, args, 2) {
+                    Ok(v) => v,
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let start_p = match self.eval_num_arg(sheet_idx, origin, args, 3) {
+                    Ok(v) => v.trunc(),
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let end_p = match self.eval_num_arg(sheet_idx, origin, args, 4) {
+                    Ok(v) => v.trunc(),
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                let ptype = match self.eval_num_arg(sheet_idx, origin, args, 5) {
+                    Ok(v) => v.trunc(),
+                    Err(e) => return Some(FormulaValue::Error(e)),
+                };
+                if rate <= 0.0
+                    || nper <= 0.0
+                    || pv <= 0.0
+                    || start_p < 1.0
+                    || end_p < start_p
+                    || end_p > nper
+                    || (ptype != 0.0 && ptype != 1.0)
+                {
+                    return Some(FormulaValue::Error("#NUM!".to_string()));
+                }
+                let pvif = (1.0 + rate).powf(nper);
+                let pmt = -pv * (rate * pvif) / ((1.0 + rate * ptype) * (pvif - 1.0));
+                let mut total = 0.0;
+                let s_idx = start_p as i64;
+                let e_idx = end_p as i64;
+                for per in s_idx..=e_idx {
+                    let ipmt = if ptype == 1.0 && per == 1 {
+                        0.0
+                    } else {
+                        let eff_p = if ptype == 1.0 {
+                            (per - 2) as f64
+                        } else {
+                            (per - 1) as f64
+                        };
+                        let pv_k = (1.0 + rate).powf(eff_p);
+                        let bal = -(pv * pv_k + pmt * (1.0 + rate * ptype) * (pv_k - 1.0) / rate);
+                        let mut i_val = bal * rate;
+                        if ptype == 1.0 {
+                            i_val /= 1.0 + rate;
+                        }
+                        i_val
+                    };
+                    if name == "CUMIPMT" {
+                        total += ipmt;
+                    } else {
+                        total += pmt - ipmt;
+                    }
+                }
+                FormulaValue::Number(total)
             }
             "NPER" => {
                 if args.len() < 3 {
@@ -7531,6 +7933,62 @@ fn standard_normal_pdf(z: f64) -> f64 {
 
 fn standard_normal_cdf(z: f64) -> f64 {
     0.5 * (1.0 + erf_approx(z / std::f64::consts::SQRT_2))
+}
+
+/// Acklam's rational approximation of inverse standard normal CDF `Phi^-1(p)` (max error < 1.15e-9).
+fn standard_normal_inv(p: f64) -> Result<f64, String> {
+    if !(p > 0.0 && p < 1.0) || !p.is_finite() {
+        return Err("#NUM!".to_string());
+    }
+    const A: [f64; 6] = [
+        -3.969_683_028_665_376e1,
+        2.209_460_984_245_205e2,
+        -2.759_285_104_469_687e2,
+        1.383_577_518_672_69e2,
+        -3.066_479_806_614_716e1,
+        2.506_628_277_459_239e0,
+    ];
+    const B: [f64; 5] = [
+        -5.447_609_879_822_406e1,
+        1.615_858_368_580_409e2,
+        -1.556_989_798_598_866e2,
+        6.680_131_188_771_972e1,
+        -1.328_068_155_288_572e1,
+    ];
+    const C: [f64; 6] = [
+        -7.784_894_002_430_293e-3,
+        -3.223_964_580_411_365e-1,
+        -2.400_758_277_161_838e0,
+        -2.549_732_539_343_734e0,
+        4.374_664_141_464_968e0,
+        2.938_163_982_698_783e0,
+    ];
+    const D: [f64; 4] = [
+        7.784_695_709_041_462e-3,
+        3.224_671_290_700_398e-1,
+        2.445_134_137_142_996e0,
+        3.754_408_661_907_416e0,
+    ];
+    const P_LOW: f64 = 0.02425;
+    const P_HIGH: f64 = 1.0 - P_LOW;
+
+    if p < P_LOW {
+        let q = (-2.0 * p.ln()).sqrt();
+        let num = ((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5];
+        let den = (((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0;
+        Ok(num / den)
+    } else if p <= P_HIGH {
+        let q = p - 0.5;
+        let r = q * q;
+        let num = (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * q;
+        let den = ((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0;
+        Ok(num / den)
+    } else {
+        let q = (-2.0 * (1.0 - p).ln()).sqrt();
+        let num = -(((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5]);
+        let den = (((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0;
+        Ok(num / den)
+    }
 }
 
 /// Abramowitz & Stegun 7.1.26 approximation of `erf(x)` (max error < 1.5e-7).
@@ -9769,5 +10227,72 @@ mod m3_tests {
         let xirr_formula =
             "=XIRR({-10000, 2750, 4250, 3250, 2750}, {39448, 39508, 39751, 39859, 39904})";
         approx_eq(ev(xirr_formula), 0.37336253, 1e-5);
+    }
+
+    #[test]
+    fn test_v060_financial_and_statistical_formulas() {
+        let wb = Workbook {
+            sheets: vec![Worksheet {
+                name: "StatFin".to_string(),
+                ..Worksheet::default()
+            }],
+            ..Workbook::default()
+        };
+        let ev = |formula: &str| eval_expression(&wb, 0, CellCoord::new(0, 0), formula);
+        let approx_eq = |actual: FormulaValue, expected: f64, tol: f64| match actual {
+            FormulaValue::Number(v) => assert!(
+                (v - expected).abs() <= tol,
+                "expected {expected} ± {tol}, got {v}"
+            ),
+            other => panic!("expected Number({expected}), got {other:?}"),
+        };
+
+        // MIRR (Microsoft official docs: -120000, 39000, 30000, 21000, 37000, 46000; 10%, 12% => 0.12609413)
+        approx_eq(
+            ev("=MIRR({-120000,39000,30000,21000,37000,46000}, 0.10, 0.12)"),
+            0.12609413,
+            1e-6,
+        );
+        // SYD, FVSCHEDULE, ISPMT
+        approx_eq(ev("=SYD(30000, 7500, 10, 1)"), 4090.909091, 1e-4);
+        approx_eq(ev("=FVSCHEDULE(1, {0.09, 0.11, 0.10})"), 1.33089, 1e-5);
+        approx_eq(ev("=ISPMT(0.1/12, 1, 36, 8000000)"), -64814.8148, 1e-2);
+        // CUMIPMT & CUMPRINC (Microsoft official docs: 9%/12, 30*12, 125000, 13, 24, 0)
+        approx_eq(
+            ev("=CUMIPMT(0.09/12, 360, 125000, 13, 24, 0)"),
+            -11135.2321,
+            1e-2,
+        );
+        approx_eq(
+            ev("=CUMPRINC(0.09/12, 360, 125000, 13, 24, 0)"),
+            -934.1071,
+            1e-2,
+        );
+
+        // PEARSON, RSQ, STEYX (Microsoft official docs dataset)
+        approx_eq(ev("=PEARSON({9,7,5,3,1}, {10,6,1,5,3})"), 0.6993786, 1e-6);
+        approx_eq(
+            ev("=RSQ({2,3,9,1,8,7,5}, {6,5,11,7,5,4,4})"),
+            0.05795019,
+            1e-6,
+        );
+        approx_eq(
+            ev("=STEYX({2,3,9,1,8,7,5}, {6,5,11,7,5,4,4})"),
+            3.30571895,
+            1e-6,
+        );
+
+        // SKEW, SKEW.P, KURT (Microsoft official docs datasets)
+        approx_eq(ev("=SKEW(3,4,5,2,3,4,5,6,4,7)"), 0.35954307, 1e-6);
+        approx_eq(ev("=SKEW.P(3,4,5,2,3,4,5,6,4,7)"), 0.30319334, 1e-6);
+        approx_eq(ev("=KURT(3,4,5,2,3,4,5,6,4,7)"), -0.15179964, 1e-6);
+
+        // FISHER, FISHERINV, STANDARDIZE, NORM.S.INV, NORM.INV, CONFIDENCE.NORM
+        approx_eq(ev("=FISHER(0.75)"), 0.97295507, 1e-6);
+        approx_eq(ev("=FISHERINV(0.97295507)"), 0.75, 1e-6);
+        approx_eq(ev("=STANDARDIZE(42, 40, 1.5)"), 1.33333333, 1e-6);
+        approx_eq(ev("=NORM.S.INV(0.975)"), 1.95996398, 1e-6);
+        approx_eq(ev("=NORM.INV(0.908789, 40, 1.5)"), 42.0, 1e-3);
+        approx_eq(ev("=CONFIDENCE.NORM(0.05, 2.5, 50)"), 0.69295191, 1e-5);
     }
 }

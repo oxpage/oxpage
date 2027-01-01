@@ -43,7 +43,7 @@ pub use oxpage_xlsx as xlsx;
 use oxpage_font::SharedFontManager;
 use oxpage_legacy::{LegacyError, UnifiedDocument, load_document};
 use oxpage_model::{LayoutDocument, SceneDocument};
-use oxpage_pagination::paginate_document;
+use oxpage_pagination::{DocxPaginationOptions, paginate_document, paginate_document_streaming};
 use oxpage_pptx::{PptxLayoutOptions, layout_presentation_with_options};
 use oxpage_render::{
     render_layout_pages_pdf, render_page_png, render_page_svg, render_scene_pages_pdf,
@@ -108,6 +108,15 @@ pub struct DocumentInfo {
     pub page_count: usize,
     pub pages: Vec<PageInfo>,
     pub sheet_names: Vec<String>,
+}
+
+/// A single page rendered incrementally by [`Engine::stream_pages`].
+#[derive(Debug, Clone)]
+pub struct StreamedPage {
+    pub index: usize,
+    pub width_pt: f64,
+    pub height_pt: f64,
+    pub svg: String,
 }
 
 /// Options controlling document opening and layout.
@@ -226,6 +235,83 @@ impl Engine {
             state,
             fonts: self.fonts.clone(),
         })
+    }
+
+    /// Incrementally stream rendered SVG pages for a document, invoking `on_page` as soon as
+    /// each page finishes layout.
+    ///
+    /// For DOCX / DOC / RTF / ODT documents, returning [`std::ops::ControlFlow::Break`] halts
+    /// pagination immediately (avoiding laying out remaining pages of large documents).
+    pub fn stream_pages<F>(
+        &mut self,
+        filename: &str,
+        bytes: &[u8],
+        options: &OpenOptions,
+        mut on_page: F,
+    ) -> Result<usize, OxPageError>
+    where
+        F: FnMut(StreamedPage) -> std::ops::ControlFlow<()>,
+    {
+        let unified = load_document(filename, bytes, options.password.as_deref())?;
+        let emitted = self.fonts.with_write(|fm| match unified {
+            UnifiedDocument::Docx(doc) => {
+                paginate_document_streaming(&doc, fm, DocxPaginationOptions::default(), |page| {
+                    let svg = render_page_svg(page);
+                    on_page(StreamedPage {
+                        index: page.page_index,
+                        width_pt: page.width_pt,
+                        height_pt: page.height_pt,
+                        svg,
+                    })
+                })
+            }
+            UnifiedDocument::Pptx(pres) => {
+                let res = layout_presentation_with_options(
+                    &pres,
+                    fm,
+                    PptxLayoutOptions {
+                        include_hidden_slides: options.include_hidden_slides,
+                    },
+                );
+                let mut count = 0usize;
+                for (index, page) in res.scene.pages.iter().enumerate() {
+                    count += 1;
+                    let svg = render_scene_svg_with_media(page, &res.scene.media);
+                    if on_page(StreamedPage {
+                        index,
+                        width_pt: page.width_pt,
+                        height_pt: page.height_pt,
+                        svg,
+                    })
+                    .is_break()
+                    {
+                        break;
+                    }
+                }
+                count
+            }
+            UnifiedDocument::Xlsx(mut wb) => {
+                evaluate_workbook(&mut wb, options.force_recalc_formulas);
+                let res = layout_workbook_print(&wb, fm);
+                let mut count = 0usize;
+                for (index, page) in res.scene.pages.iter().enumerate() {
+                    count += 1;
+                    let svg = render_scene_svg_with_media(page, &res.scene.media);
+                    if on_page(StreamedPage {
+                        index,
+                        width_pt: page.width_pt,
+                        height_pt: page.height_pt,
+                        svg,
+                    })
+                    .is_break()
+                    {
+                        break;
+                    }
+                }
+                count
+            }
+        });
+        Ok(emitted)
     }
 }
 
@@ -487,6 +573,14 @@ pub fn from_bytes_with_password(
             ..OpenOptions::default()
         },
     )
+}
+
+/// Incrementally stream rendered SVG pages from an in-memory document buffer with early stop.
+pub fn stream_pages<F>(filename: &str, bytes: &[u8], on_page: F) -> Result<usize, OxPageError>
+where
+    F: FnMut(StreamedPage) -> std::ops::ControlFlow<()>,
+{
+    Engine::new().stream_pages(filename, bytes, &OpenOptions::default(), on_page)
 }
 
 #[cfg(test)]
@@ -928,5 +1022,31 @@ mod tests {
                 .expect("ppt pdf")
                 .starts_with(b"%PDF-1.7")
         );
+    }
+
+    #[test]
+    fn facade_stream_pages_stops_after_first_page() {
+        let mut body = String::from(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+        );
+        for i in 0..200 {
+            body.push_str(&format!(
+                "<w:p><w:r><w:t>Progressive page test paragraph {i}</w:t></w:r></w:p>"
+            ));
+        }
+        body.push_str("</w:body></w:document>");
+        let docx_bytes = build_zip(&[("word/document.xml", body.as_bytes())]);
+
+        let mut captured = Vec::new();
+        let emitted = stream_pages("big.docx", &docx_bytes, |page| {
+            captured.push(page);
+            std::ops::ControlFlow::Break(())
+        })
+        .expect("stream pages");
+        assert_eq!(emitted, 1);
+        assert_eq!(captured.len(), 1);
+        assert_eq!(captured[0].index, 0);
+        assert!(captured[0].svg.contains("<svg"));
+        assert!(captured[0].svg.contains("Progressive"));
     }
 }
