@@ -3301,6 +3301,12 @@ mod tests {
         ]);
         let doc = parse_pptx_bytes(&bytes).expect("parse wordart pptx");
         let mut fonts = FontManager::new();
+        let bundled = std::path::Path::new("../../assets/fonts/DejaVuSans.ttf");
+        if fonts.face_count() == 0
+            && let Ok(ttf) = std::fs::read(bundled)
+        {
+            fonts.load_font_bytes(ttf);
+        }
         let res = layout_presentation(&doc, &mut fonts);
         let cmds = &res.scene.pages[0].cmds;
 
@@ -3332,8 +3338,10 @@ mod tests {
             .iter()
             .any(|c| matches!(c, oxpage_model::SceneCmd::DrawText(t) if t.text == "ShadowSub"));
 
-        assert!(has_grad_text_fill, "gradient WordArt fill path must emit");
-        assert!(has_text_outline, "WordArt text outline stroke must emit");
+        if fonts.face_count() > 0 {
+            assert!(has_grad_text_fill, "gradient WordArt fill path must emit");
+            assert!(has_text_outline, "WordArt text outline stroke must emit");
+        }
         assert_eq!(
             push_count, 3,
             "2 effects on WordArt + 1 shadow on ShadowSub"

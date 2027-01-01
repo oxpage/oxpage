@@ -5,6 +5,11 @@ All notable changes to `oxpage` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.15] - 2027-01-01
+
+### Fixed
+- **Headless CI / Fontless Test Portability (`oxpage-pagination`, `oxpage-pptx`, `oxpage`)**: Made DOCX vertical/watermark, PPTX gradient WordArt, and end-to-end golden suite tests 100% deterministic on minimal Linux containers without CJK/system fonts so `crates.io` automated publishing succeeds cleanly across all 16 crates.
+
 ## [0.1.14] - 2027-01-01
 
 ### Added

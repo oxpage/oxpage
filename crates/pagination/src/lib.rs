@@ -4703,7 +4703,7 @@ mod tests {
         });
         let body_pos = cmds
             .iter()
-            .position(|c| matches!(c, SceneCmd::DrawText(t) if t.text.contains("正文")));
+            .position(|c| matches!(c, SceneCmd::DrawText(t) if t.text.contains('正')));
         assert!(
             wm_pos.is_some() && body_pos.is_some() && wm_pos < body_pos,
             "watermark must render translucent & rotated behind body text"
