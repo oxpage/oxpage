@@ -21,7 +21,15 @@ const FIB_FLAG_WHICH_TBL_STM: u16 = 0x0200;
 
 /// Parse a binary `.doc` (WW8 inside OLE2/CFBF) file into `oxpage_model::Document`.
 pub fn parse_doc_bytes(bytes: &[u8]) -> Result<Document, LegacyError> {
-    parse_doc_bytes_with_limits(bytes, &SecurityLimits::default())
+    parse_doc_bytes_with_password(bytes, None)
+}
+
+/// Parse an optionally password-protected binary `.doc` (WW8 RC4 / CryptoAPI RC4) file.
+pub fn parse_doc_bytes_with_password(
+    bytes: &[u8],
+    password: Option<&str>,
+) -> Result<Document, LegacyError> {
+    parse_doc_bytes_with_options(bytes, password, &SecurityLimits::default())
 }
 
 /// Parse a binary `.doc` file enforcing explicit `SecurityLimits`.
@@ -29,8 +37,16 @@ pub fn parse_doc_bytes_with_limits(
     bytes: &[u8],
     limits: &SecurityLimits,
 ) -> Result<Document, LegacyError> {
+    parse_doc_bytes_with_options(bytes, None, limits)
+}
+
+fn parse_doc_bytes_with_options(
+    bytes: &[u8],
+    password: Option<&str>,
+    limits: &SecurityLimits,
+) -> Result<Document, LegacyError> {
     let archive = CfbfArchive::parse_with_limits(bytes, limits)?;
-    let word_doc = archive.read_stream_ignore_case("WordDocument")?;
+    let mut word_doc = archive.read_stream_ignore_case("WordDocument")?;
 
     if word_doc.len() < 32 {
         return Err(LegacyError::InvalidFormat(
@@ -46,21 +62,37 @@ pub fn parse_doc_bytes_with_limits(
     }
 
     let flags = read_u16_le(&word_doc, 0x0A);
-    if (flags & FIB_FLAG_ENCRYPTED) != 0 {
-        return Err(LegacyError::Unsupported(
-            "encrypted binary .doc files are not supported".into(),
-        ));
-    }
-
     let table_stream_name = if (flags & FIB_FLAG_WHICH_TBL_STM) != 0 {
         "1Table"
     } else {
         "0Table"
     };
 
+    let mut table_stream_opt = archive.read_stream_ignore_case(table_stream_name).ok();
+    let mut data_stream_opt = archive.read_stream_ignore_case("Data").ok();
+
+    if (flags & FIB_FLAG_ENCRYPTED) != 0 {
+        const FIB_FLAG_OBFUSCATION: u16 = 0x8000;
+        if (flags & FIB_FLAG_OBFUSCATION) != 0 {
+            return Err(LegacyError::Unsupported(
+                "legacy XOR-obfuscated .doc files are not supported".into(),
+            ));
+        }
+        let pwd = password.ok_or(LegacyError::PasswordRequired)?;
+        let ts = table_stream_opt
+            .as_mut()
+            .ok_or_else(|| LegacyError::MissingStream(table_stream_name.into()))?;
+        let (cipher, hdr_len) = crate::legacy_crypto::LegacyRc4Cipher::from_rc4_header(ts, pwd)?;
+        // Per [MS-DOC] §2.2.6.1, WordDocument is decrypted from offset 0x44 in 512-byte RC4 blocks,
+        // and the Table stream is decrypted from after the encryption header in 512-byte blocks.
+        cipher.decrypt_blocked_in_place(&mut word_doc, 0x44, 512);
+        cipher.decrypt_blocked_in_place(ts, hdr_len, 512);
+        if let Some(ref mut ds) = data_stream_opt {
+            cipher.decrypt_blocked_in_place(ds, 0, 512);
+        }
+    }
+
     let fib = read_fib_offsets(&word_doc);
-    let table_stream_opt = archive.read_stream_ignore_case(table_stream_name).ok();
-    let data_stream_opt = archive.read_stream_ignore_case("Data").ok();
 
     let font_names = if let Some(ref ts) = table_stream_opt
         && fib.lcb_sttbfffn >= 4
@@ -2025,6 +2057,64 @@ pub(crate) mod tests {
             &doc.sections[0].blocks[0],
             Block::Paragraph(p)
                 if matches!(&p.items[0], ParaItem::Run(Run { content: RunContent::Text(t), .. }) if t == "Fallback Paragraph")
+        ));
+    }
+
+    #[test]
+    fn decrypts_rc4_encrypted_ww8_doc_with_password() {
+        let text = "Secret WW8 Contract\r";
+        let cp_total = text.len() as u32;
+        let mut word_doc = vec![0u8; 0x0200];
+        word_doc[0x00..0x02].copy_from_slice(&WW8_MAGIC.to_le_bytes());
+        word_doc[0x02..0x04].copy_from_slice(&0x00C1u16.to_le_bytes());
+        // Encrypted + 1Table
+        word_doc[0x0A..0x0C]
+            .copy_from_slice(&(FIB_FLAG_ENCRYPTED | FIB_FLAG_WHICH_TBL_STM).to_le_bytes());
+        word_doc[0x20..0x22].copy_from_slice(&14u16.to_le_bytes());
+        word_doc[0x3E..0x40].copy_from_slice(&22u16.to_le_bytes());
+        word_doc[0x4C..0x50].copy_from_slice(&cp_total.to_le_bytes());
+
+        let text_off = word_doc.len() as u32;
+        word_doc.extend_from_slice(text.as_bytes());
+
+        // Build 1Table: 52-byte RC4 header + Clx starting at offset 52
+        let (rc4_hdr, cipher) =
+            crate::legacy_crypto::tests::make_standard_rc4_header("docpass", [0x19; 16]);
+        let mut ts = rc4_hdr;
+        let fc_clx = ts.len() as u32;
+        let mut plc_pcd = Vec::new();
+        plc_pcd.extend_from_slice(&0u32.to_le_bytes());
+        plc_pcd.extend_from_slice(&cp_total.to_le_bytes());
+        plc_pcd.extend_from_slice(&0u16.to_le_bytes());
+        plc_pcd.extend_from_slice(&((text_off * 2) | 0x4000_0000).to_le_bytes());
+        plc_pcd.extend_from_slice(&0u16.to_le_bytes());
+        ts.push(0x02);
+        ts.extend_from_slice(&(plc_pcd.len() as u32).to_le_bytes());
+        ts.extend_from_slice(&plc_pcd);
+        let lcb_clx = (ts.len() as u32) - fc_clx;
+
+        word_doc[0x01A2..0x01A6].copy_from_slice(&fc_clx.to_le_bytes());
+        word_doc[0x01A6..0x01AA].copy_from_slice(&lcb_clx.to_le_bytes());
+
+        // Encrypt WordDocument from 0x44 and 1Table from 52 in 512-byte RC4 blocks
+        cipher.decrypt_blocked_in_place(&mut word_doc, 0x44, 512);
+        cipher.decrypt_blocked_in_place(&mut ts, 52, 512);
+
+        let cfbf = build_cfbf_v3(&[("WordDocument", &word_doc), ("1Table", &ts)]);
+
+        assert!(matches!(
+            parse_doc_bytes(&cfbf),
+            Err(LegacyError::PasswordRequired)
+        ));
+        assert!(matches!(
+            parse_doc_bytes_with_password(&cfbf, Some("wrong")),
+            Err(LegacyError::InvalidPassword)
+        ));
+        let doc = parse_doc_bytes_with_password(&cfbf, Some("docpass")).expect("decrypt .doc");
+        assert!(matches!(
+            &doc.sections[0].blocks[0],
+            Block::Paragraph(p)
+                if matches!(&p.items[0], ParaItem::Run(Run { content: RunContent::Text(t), .. }) if t == "Secret WW8 Contract")
         ));
     }
 }

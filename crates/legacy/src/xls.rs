@@ -63,7 +63,15 @@ const REC_TABLE: u16 = 0x0236;
 
 /// Parse a binary `.xls` (BIFF8 inside OLE2/CFBF) file into `oxpage_xlsx::Workbook`.
 pub fn parse_xls_bytes(bytes: &[u8]) -> Result<Workbook, LegacyError> {
-    parse_xls_bytes_with_limits(bytes, &SecurityLimits::default())
+    parse_xls_bytes_with_password(bytes, None)
+}
+
+/// Parse an optionally password-protected binary `.xls` (BIFF8 RC4 / CryptoAPI RC4) file.
+pub fn parse_xls_bytes_with_password(
+    bytes: &[u8],
+    password: Option<&str>,
+) -> Result<Workbook, LegacyError> {
+    parse_xls_bytes_with_options(bytes, password, &SecurityLimits::default())
 }
 
 /// Parse a binary `.xls` file enforcing explicit `SecurityLimits`.
@@ -71,8 +79,16 @@ pub fn parse_xls_bytes_with_limits(
     bytes: &[u8],
     limits: &SecurityLimits,
 ) -> Result<Workbook, LegacyError> {
+    parse_xls_bytes_with_options(bytes, None, limits)
+}
+
+fn parse_xls_bytes_with_options(
+    bytes: &[u8],
+    password: Option<&str>,
+    limits: &SecurityLimits,
+) -> Result<Workbook, LegacyError> {
     let archive = CfbfArchive::parse_with_limits(bytes, limits)?;
-    let stream = if archive.has_stream_ignore_case("Workbook") {
+    let raw_stream = if archive.has_stream_ignore_case("Workbook") {
         archive.read_stream_ignore_case("Workbook")?
     } else if archive.has_stream_ignore_case("Book") {
         archive.read_stream_ignore_case("Book")?
@@ -80,7 +96,9 @@ pub fn parse_xls_bytes_with_limits(
         return Err(LegacyError::MissingStream("Workbook".into()));
     };
 
-    parse_biff8_stream(&stream, limits)
+    let decrypted = crate::legacy_crypto::maybe_decrypt_biff8_stream(&raw_stream, password)?;
+    let stream = decrypted.as_deref().unwrap_or(&raw_stream);
+    parse_biff8_stream(stream, limits)
 }
 
 #[derive(Debug, Clone)]
@@ -1956,5 +1974,78 @@ pub(crate) mod tests {
             &ws.drawings[0].kind,
             DrawingObjectKind::Picture { media_key, .. } if media_key == "xls_blip_1"
         ));
+    }
+
+    #[test]
+    fn decrypts_rc4_encrypted_biff8_xls_with_password() {
+        let (rc4_hdr, cipher) =
+            crate::legacy_crypto::tests::make_standard_rc4_header("xlspass", [0x7B; 16]);
+        let mut fp_pay = Vec::new();
+        fp_pay.extend_from_slice(&1u16.to_le_bytes()); // wEncryptionType = RC4
+        fp_pay.extend_from_slice(&rc4_hdr);
+
+        let mut stream = Vec::new();
+        push_rec(&mut stream, REC_BOF, &[0x00, 0x06, 0x05, 0x00, 0, 0, 0, 0]);
+        push_rec(&mut stream, 0x002F, &fp_pay); // FILEPASS
+        let enc_start = stream.len();
+
+        let bs_pos = stream.len();
+        let mut bs = Vec::new();
+        bs.extend_from_slice(&0u32.to_le_bytes());
+        bs.push(0);
+        bs.push(0);
+        bs.push(6);
+        bs.push(0);
+        bs.extend_from_slice(b"Secret");
+        push_rec(&mut stream, REC_BOUNDSHEET, &bs);
+        push_rec(&mut stream, REC_EOF, &[]);
+
+        let sheet_off = stream.len() as u32;
+        stream[bs_pos + 4..bs_pos + 8].copy_from_slice(&sheet_off.to_le_bytes());
+
+        push_rec(&mut stream, REC_BOF, &[0x00, 0x06, 0x10, 0x00, 0, 0, 0, 0]);
+        let mut lbl = vec![0, 0, 0, 0, 0, 0, 12, 0, 0];
+        lbl.extend_from_slice(b"TopSecret123");
+        push_rec(&mut stream, REC_LABEL, &lbl);
+        push_rec(&mut stream, REC_EOF, &[]);
+
+        // Encrypt BIFF8 record payloads after FILEPASS per [MS-XLS] §2.2.10
+        let mut pos = enc_start;
+        while pos + 4 <= stream.len() {
+            let rid = read_u16_le(&stream, pos);
+            let rlen = read_u16_le(&stream, pos + 2) as usize;
+            let pstart = pos + 4;
+            let pend = pstart + rlen;
+            if rid != REC_BOF && rlen > 0 {
+                let dstart = if rid == REC_BOUNDSHEET {
+                    pstart + 4
+                } else {
+                    pstart
+                };
+                cipher.decrypt_blocked_in_place(&mut stream[..pend], dstart, 1024);
+            }
+            pos = pend;
+        }
+
+        let cfbf = build_cfbf_v3(&[("Workbook", &stream)]);
+        assert!(matches!(
+            parse_xls_bytes(&cfbf),
+            Err(LegacyError::PasswordRequired)
+        ));
+        assert!(matches!(
+            parse_xls_bytes_with_password(&cfbf, Some("bad")),
+            Err(LegacyError::InvalidPassword)
+        ));
+        let wb = parse_xls_bytes_with_password(&cfbf, Some("xlspass")).expect("decrypt .xls");
+        assert_eq!(wb.sheets.len(), 1);
+        assert_eq!(wb.sheets[0].name, "Secret");
+        assert_eq!(
+            wb.sheets[0]
+                .cells
+                .get_val_fast(0, 0)
+                .unwrap()
+                .effective_value(),
+            &CellRawValue::InlineString("TopSecret123".into())
+        );
     }
 }

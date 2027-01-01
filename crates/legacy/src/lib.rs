@@ -14,6 +14,7 @@ pub mod container;
 pub mod csv_loader;
 pub mod decrypt;
 pub mod doc;
+pub mod legacy_crypto;
 pub mod ppt;
 pub mod xls;
 
@@ -54,6 +55,6 @@ pub use cfbf::CfbfArchive;
 pub use container::{UnifiedDocument, load_document};
 pub use csv_loader::{CsvOptions, parse_csv_bytes, parse_csv_bytes_with_options};
 pub use decrypt::{decrypt_ooxml, is_encrypted_ooxml};
-pub use doc::parse_doc_bytes;
+pub use doc::{parse_doc_bytes, parse_doc_bytes_with_password};
 pub use ppt::parse_ppt_bytes;
-pub use xls::parse_xls_bytes;
+pub use xls::{parse_xls_bytes, parse_xls_bytes_with_password};

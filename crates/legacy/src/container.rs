@@ -5,9 +5,9 @@ use crate::LegacyError;
 use crate::cfbf::CfbfArchive;
 use crate::csv_loader::{CsvOptions, parse_csv_bytes, parse_csv_bytes_with_options};
 use crate::decrypt::{decrypt_ooxml, is_encrypted_ooxml};
-use crate::doc::parse_doc_bytes;
+use crate::doc::parse_doc_bytes_with_password;
 use crate::ppt::parse_ppt_bytes;
-use crate::xls::parse_xls_bytes;
+use crate::xls::parse_xls_bytes_with_password;
 use std::path::Path;
 
 /// Unified parsed document across Word/Office, PowerPoint/DPS, and Excel/ET/CSV families.
@@ -60,14 +60,20 @@ pub fn load_document(
                 sheet_name: None,
             },
         )?)),
-        Some("xls") => Ok(UnifiedDocument::Xlsx(parse_xls_bytes(bytes)?)),
-        Some("doc") => Ok(UnifiedDocument::Docx(parse_doc_bytes(bytes)?)),
+        Some("xls") => Ok(UnifiedDocument::Xlsx(parse_xls_bytes_with_password(
+            bytes, password,
+        )?)),
+        Some("doc") => Ok(UnifiedDocument::Docx(parse_doc_bytes_with_password(
+            bytes, password,
+        )?)),
         Some("ppt") => Ok(UnifiedDocument::Pptx(parse_ppt_bytes(bytes)?)),
         Some("wps") => {
             if is_zip_container(bytes) {
                 Ok(UnifiedDocument::Docx(oxpage_docx::parse_docx_bytes(bytes)?))
             } else if CfbfArchive::is_cfbf(bytes) {
-                Ok(UnifiedDocument::Docx(parse_doc_bytes(bytes)?))
+                Ok(UnifiedDocument::Docx(parse_doc_bytes_with_password(
+                    bytes, password,
+                )?))
             } else {
                 Err(LegacyError::InvalidFormat(
                     "unrecognized .wps container (neither ZIP nor OLE2)".into(),
@@ -78,7 +84,9 @@ pub fn load_document(
             if is_zip_container(bytes) {
                 Ok(UnifiedDocument::Xlsx(oxpage_xlsx::parse_xlsx_bytes(bytes)?))
             } else if CfbfArchive::is_cfbf(bytes) {
-                Ok(UnifiedDocument::Xlsx(parse_xls_bytes(bytes)?))
+                Ok(UnifiedDocument::Xlsx(parse_xls_bytes_with_password(
+                    bytes, password,
+                )?))
             } else {
                 Err(LegacyError::InvalidFormat(
                     "unrecognized .et container (neither ZIP nor OLE2)".into(),
@@ -96,7 +104,7 @@ pub fn load_document(
                 ))
             }
         }
-        other => dispatch_by_magic(other, bytes),
+        other => dispatch_by_magic(other, bytes, password),
     }
 }
 
@@ -115,17 +123,25 @@ fn dispatch_ooxml_zip(ext: Option<&str>, zip_bytes: &[u8]) -> Result<UnifiedDocu
     }
 }
 
-fn dispatch_by_magic(ext: Option<&str>, bytes: &[u8]) -> Result<UnifiedDocument, LegacyError> {
+fn dispatch_by_magic(
+    ext: Option<&str>,
+    bytes: &[u8],
+    password: Option<&str>,
+) -> Result<UnifiedDocument, LegacyError> {
     if is_zip_container(bytes) {
         return sniff_zip_ooxml(bytes);
     }
     if CfbfArchive::is_cfbf(bytes) {
         let archive = CfbfArchive::parse(bytes)?;
         if archive.has_stream_ignore_case("WordDocument") {
-            return Ok(UnifiedDocument::Docx(parse_doc_bytes(bytes)?));
+            return Ok(UnifiedDocument::Docx(parse_doc_bytes_with_password(
+                bytes, password,
+            )?));
         }
         if archive.has_stream_ignore_case("Workbook") || archive.has_stream_ignore_case("Book") {
-            return Ok(UnifiedDocument::Xlsx(parse_xls_bytes(bytes)?));
+            return Ok(UnifiedDocument::Xlsx(parse_xls_bytes_with_password(
+                bytes, password,
+            )?));
         }
         if archive.has_stream_ignore_case("PowerPoint Document") {
             return Ok(UnifiedDocument::Pptx(parse_ppt_bytes(bytes)?));

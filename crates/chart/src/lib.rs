@@ -279,6 +279,18 @@ pub struct ChartModel {
     pub chart_border_color: Option<Rgba>,
     #[serde(default)]
     pub chart_border_width_pt: Option<f64>,
+    /// Whether this chart uses a 3D OOXML plot (`bar3DChart`, `pie3DChart`, `area3DChart`, `line3DChart`).
+    #[serde(default)]
+    pub is_3d: bool,
+    /// `<c:view3D><c:rotX val="..."/>` vertical viewing tilt in degrees (`-90..=90`).
+    #[serde(default)]
+    pub rot_x: Option<i32>,
+    /// `<c:view3D><c:rotY val="..."/>` horizontal rotation in degrees (`0..=360`).
+    #[serde(default)]
+    pub rot_y: Option<i32>,
+    /// `<c:view3D><c:depthPercent val="..."/>` 3D depth percentage (`20..=2000`, default `100`).
+    #[serde(default)]
+    pub depth_pct: Option<u32>,
 }
 
 fn default_gap_width_pct() -> f64 {
@@ -320,6 +332,10 @@ impl Default for ChartModel {
             bg_image_rid: None,
             chart_border_color: None,
             chart_border_width_pt: None,
+            is_3d: false,
+            rot_x: None,
+            rot_y: None,
+            depth_pct: None,
         }
     }
 }
@@ -544,22 +560,34 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                         }
                     }
                     "barChart" | "bar3DChart" => {
+                        if tag == "bar3DChart" {
+                            model.is_3d = true;
+                        }
                         current_bar_dir = "col".to_string();
                         current_grouping = "clustered".to_string();
                         current_plot_kind = Some(ChartKind::Column);
                         plot_series_start = model.series.len();
                     }
                     "lineChart" | "line3DChart" => {
+                        if tag == "line3DChart" {
+                            model.is_3d = true;
+                        }
                         current_grouping = "standard".to_string();
                         current_plot_kind = Some(ChartKind::Line);
                         plot_series_start = model.series.len();
                     }
                     "areaChart" | "area3DChart" => {
+                        if tag == "area3DChart" {
+                            model.is_3d = true;
+                        }
                         current_grouping = "standard".to_string();
                         current_plot_kind = Some(ChartKind::Area);
                         plot_series_start = model.series.len();
                     }
                     "pieChart" | "pie3DChart" => {
+                        if tag == "pie3DChart" {
+                            model.is_3d = true;
+                        }
                         current_plot_kind = Some(ChartKind::Pie);
                         plot_series_start = model.series.len();
                     }
@@ -650,6 +678,21 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                     "firstSliceAng" => {
                         if let Some(v) = attr_val(&e, "val").and_then(|s| s.parse::<f64>().ok()) {
                             model.first_slice_ang_deg = v.rem_euclid(360.0);
+                        }
+                    }
+                    "rotX" if parent_tag == "view3D" => {
+                        if let Some(v) = attr_val(&e, "val").and_then(|s| s.parse::<i32>().ok()) {
+                            model.rot_x = Some(v.clamp(-90, 90));
+                        }
+                    }
+                    "rotY" if parent_tag == "view3D" => {
+                        if let Some(v) = attr_val(&e, "val").and_then(|s| s.parse::<i32>().ok()) {
+                            model.rot_y = Some(v.clamp(0, 360));
+                        }
+                    }
+                    "depthPercent" if parent_tag == "view3D" => {
+                        if let Some(v) = attr_val(&e, "val").and_then(|s| s.parse::<u32>().ok()) {
+                            model.depth_pct = Some(v.clamp(20, 2000));
                         }
                     }
                     "idx" if in_dpt => {
@@ -2042,6 +2085,230 @@ fn is_stacked(kind: ChartKind) -> bool {
     )
 }
 
+fn shade_rgba(col: Rgba, factor: f64) -> Rgba {
+    let adjust = |c: u8| -> u8 {
+        if factor >= 1.0 {
+            let t = (factor - 1.0).clamp(0.0, 1.0);
+            ((c as f64) + (255.0 - c as f64) * t)
+                .round()
+                .clamp(0.0, 255.0) as u8
+        } else {
+            ((c as f64) * factor.clamp(0.0, 1.0))
+                .round()
+                .clamp(0.0, 255.0) as u8
+        }
+    };
+    Rgba {
+        r: adjust(col.r),
+        g: adjust(col.g),
+        b: adjust(col.b),
+        a: col.a,
+    }
+}
+
+fn push_polygon_fill(cmds: &mut Vec<SceneCmd>, pts: &[(f64, f64)], col: Rgba, tag: Option<&str>) {
+    if pts.len() < 3 {
+        return;
+    }
+    let mut ops = Vec::with_capacity(pts.len() + 1);
+    ops.push(PathOp::MoveTo(pts[0].0, pts[0].1));
+    for &(x, y) in &pts[1..] {
+        ops.push(PathOp::LineTo(x, y));
+    }
+    ops.push(PathOp::Close);
+    let bb = compute_path_bbox(&ops);
+    cmds.push(SceneCmd::FillPath {
+        ops,
+        fill: FillStyle::Solid(col),
+        bbox_pt: bb,
+        tag: tag.map(str::to_string),
+    });
+}
+
+/// Computes oblique 3D extrusion `(dx, dy)` in points (`dx > 0` right, `dy > 0` upward).
+fn compute_3d_extrusion(model: &ChartModel, ref_dim: f64) -> (f64, f64) {
+    let depth_scale = (model.depth_pct.unwrap_or(100) as f64 / 100.0).clamp(0.35, 2.2);
+    let base = (ref_dim * 0.34 * depth_scale).clamp(4.0, 14.0);
+    let rot_y_rad = (model.rot_y.unwrap_or(20) as f64)
+        .abs()
+        .clamp(8.0, 60.0)
+        .to_radians();
+    let rot_x_rad = (model.rot_x.unwrap_or(15) as f64)
+        .abs()
+        .clamp(8.0, 60.0)
+        .to_radians();
+    let dx = (base * (0.65 + 0.55 * rot_y_rad.sin())).clamp(3.5, 16.0);
+    let dy = (base * (0.45 + 0.55 * rot_x_rad.sin())).clamp(2.5, 12.0);
+    (dx, dy)
+}
+
+/// Draws a subtle 3D back-wall, left side-wall, and floor stage behind 3D plot geometry.
+fn push_3d_stage(cmds: &mut Vec<SceneCmd>, px: f64, py: f64, pw: f64, ph: f64, dx: f64, dy: f64) {
+    let wall_col = Rgba::rgb(0xF8, 0xFA, 0xFC);
+    let side_wall_col = Rgba::rgb(0xF1, 0xF5, 0xF9);
+    let floor_col = Rgba::rgb(0xE2, 0xE8, 0xF0);
+    let edge_col = Rgba::rgb(0xCB, 0xD5, 0xE1);
+
+    // Back wall shifted by (+dx, -dy)
+    push_polygon_fill(
+        cmds,
+        &[
+            (px + dx, py - dy),
+            (px + pw + dx, py - dy),
+            (px + pw + dx, py + ph - dy),
+            (px + dx, py + ph - dy),
+        ],
+        wall_col,
+        Some("chart_3d_wall"),
+    );
+    // Left wall connecting front spine to back wall
+    push_polygon_fill(
+        cmds,
+        &[
+            (px, py),
+            (px + dx, py - dy),
+            (px + dx, py + ph - dy),
+            (px, py + ph),
+        ],
+        side_wall_col,
+        Some("chart_3d_wall"),
+    );
+    // Bottom floor parallelogram
+    push_polygon_fill(
+        cmds,
+        &[
+            (px, py + ph),
+            (px + dx, py + ph - dy),
+            (px + pw + dx, py + ph - dy),
+            (px + pw, py + ph),
+        ],
+        floor_col,
+        Some("chart_3d_floor"),
+    );
+    push_line(
+        cmds,
+        px + dx,
+        py - dy,
+        px + dx,
+        py + ph - dy,
+        edge_col,
+        0.75,
+    );
+    push_line(
+        cmds,
+        px + dx,
+        py + ph - dy,
+        px + pw + dx,
+        py + ph - dy,
+        edge_col,
+        0.75,
+    );
+}
+
+/// Emits top & right extruded 3D faces for a rectangular bar or column `[rx, ry, w, h]`.
+#[allow(clippy::too_many_arguments)]
+fn push_3d_box_extrusion(
+    cmds: &mut Vec<SceneCmd>,
+    rx: f64,
+    ry: f64,
+    w: f64,
+    h: f64,
+    dx: f64,
+    dy: f64,
+    col: Rgba,
+) {
+    if w <= 0.1 || h <= 0.1 {
+        return;
+    }
+    // Lightened top parallelogram
+    push_polygon_fill(
+        cmds,
+        &[
+            (rx, ry),
+            (rx + dx, ry - dy),
+            (rx + w + dx, ry - dy),
+            (rx + w, ry),
+        ],
+        shade_rgba(col, 1.22),
+        Some("chart_3d_top"),
+    );
+    // Darkened right side parallelogram
+    push_polygon_fill(
+        cmds,
+        &[
+            (rx + w, ry),
+            (rx + w + dx, ry - dy),
+            (rx + w + dx, ry + h - dy),
+            (rx + w, ry + h),
+        ],
+        shade_rgba(col, 0.72),
+        Some("chart_3d_side"),
+    );
+}
+
+/// Emits seamless cylindrical 3D side-skirt polygons for front-facing (`sin(a) > 0`) pie slice arcs.
+#[allow(clippy::too_many_arguments)]
+fn push_3d_pie_skirt(
+    cmds: &mut Vec<SceneCmd>,
+    scx: f64,
+    scy: f64,
+    rx: f64,
+    ry: f64,
+    extrude_h: f64,
+    start_ang: f64,
+    sweep: f64,
+    col: Rgba,
+) {
+    let end_ang = start_ang + sweep;
+    // Collect split points at multiples of PI inside (start_ang, end_ang)
+    let mut splits = Vec::with_capacity(6);
+    splits.push(start_ang);
+    let k_start = (start_ang / std::f64::consts::PI).floor() as i64 + 1;
+    let k_end = (end_ang / std::f64::consts::PI).ceil() as i64 - 1;
+    for k in k_start..=k_end {
+        let a = (k as f64) * std::f64::consts::PI;
+        if a > start_ang + 1e-6 && a < end_ang - 1e-6 {
+            splits.push(a);
+        }
+    }
+    splits.push(end_ang);
+
+    let skirt_col = shade_rgba(col, 0.68);
+    for pair in splits.windows(2) {
+        let a0 = pair[0];
+        let a1 = pair[1];
+        if a1 - a0 < 1e-4 {
+            continue;
+        }
+        let mid = 0.5 * (a0 + a1);
+        if mid.sin() <= 0.0 {
+            continue;
+        }
+        let steps = (((a1 - a0) / 0.08).ceil() as usize).max(6);
+        let mut ops = Vec::with_capacity(steps * 2 + 4);
+        ops.push(PathOp::MoveTo(scx + rx * a0.cos(), scy + ry * a0.sin()));
+        for s in 1..=steps {
+            let a = a0 + (a1 - a0) * (s as f64 / steps as f64);
+            ops.push(PathOp::LineTo(scx + rx * a.cos(), scy + ry * a.sin()));
+        }
+        for s in (0..=steps).rev() {
+            let a = a0 + (a1 - a0) * (s as f64 / steps as f64);
+            ops.push(PathOp::LineTo(
+                scx + rx * a.cos(),
+                scy + ry * a.sin() + extrude_h,
+            ));
+        }
+        ops.push(PathOp::Close);
+        let bb = compute_path_bbox(&ops);
+        cmds.push(SceneCmd::FillPath {
+            ops,
+            fill: FillStyle::Solid(skirt_col),
+            bbox_pt: bb,
+            tag: Some("chart_3d_skirt".to_string()),
+        });
+    }
+}
+
 /// Compile a `ChartModel` inside `[x, y, width, height]` (in points) using default options.
 pub fn render_chart_to_scene(
     model: &ChartModel,
@@ -2601,11 +2868,59 @@ pub fn render_chart_to_scene_with_options(
                         (pw.min(ph) * frac, 0.0)
                     };
                     let cy = py + ph * 0.5;
+                    let is_3d_pie = model.is_3d && model.primary_kind == ChartKind::Pie;
+                    let tilt_deg = model.rot_x.unwrap_or(30).abs().clamp(10, 75) as f64;
+                    let ry_scale = if is_3d_pie {
+                        (tilt_deg.to_radians().sin() * 1.15).clamp(0.52, 0.82)
+                    } else {
+                        1.0
+                    };
+                    let ry = r * ry_scale;
+                    let extrude_h = if is_3d_pie {
+                        let d_scale =
+                            (model.depth_pct.unwrap_or(100) as f64 / 100.0).clamp(0.5, 1.8);
+                        (r * 0.18 * d_scale).clamp(6.0, 26.0)
+                    } else {
+                        0.0
+                    };
+                    let cy_eff = cy - extrude_h * 0.35;
                     let inner_r = if model.primary_kind == ChartKind::Doughnut {
                         r * (model.hole_size_pct / 100.0)
                     } else {
                         0.0
                     };
+
+                    // Pass 1 (3D Pie only): render cylindrical front-facing skirts behind the top slices
+                    if is_3d_pie {
+                        let mut skirt_angle = -FRAC_PI_2 + model.first_slice_ang_deg.to_radians();
+                        for (i, &v) in ser.values.iter().enumerate() {
+                            if v <= 0.0 {
+                                continue;
+                            }
+                            let sweep = (v / total) * TAU;
+                            let mid_a = skirt_angle + sweep * 0.5;
+                            let scx = cx + explode_d * mid_a.cos();
+                            let scy = cy_eff + explode_d * ry_scale * mid_a.sin();
+                            let col = ser
+                                .point_colors
+                                .get(&i)
+                                .copied()
+                                .unwrap_or_else(|| palette_color(i, theme_acc));
+                            push_3d_pie_skirt(
+                                &mut cmds,
+                                scx,
+                                scy,
+                                r,
+                                ry,
+                                extrude_h,
+                                skirt_angle,
+                                sweep,
+                                col,
+                            );
+                            skirt_angle += sweep;
+                        }
+                    }
+
                     let mut angle = -FRAC_PI_2 + model.first_slice_ang_deg.to_radians();
                     for (i, &v) in ser.values.iter().enumerate() {
                         if v <= 0.0 {
@@ -2614,7 +2929,7 @@ pub fn render_chart_to_scene_with_options(
                         let sweep = (v / total) * TAU;
                         let mid_a = angle + sweep * 0.5;
                         let scx = cx + explode_d * mid_a.cos();
-                        let scy = cy + explode_d * mid_a.sin();
+                        let scy = cy_eff + explode_d * ry_scale * mid_a.sin();
 
                         let steps = ((sweep / 0.10).ceil() as usize).max(8);
                         let mut ops = Vec::with_capacity(steps * 2 + 4);
@@ -2622,21 +2937,21 @@ pub fn render_chart_to_scene_with_options(
                             ops.push(PathOp::MoveTo(scx, scy));
                             for s in 0..=steps {
                                 let a = angle + sweep * (s as f64 / steps as f64);
-                                ops.push(PathOp::LineTo(scx + r * a.cos(), scy + r * a.sin()));
+                                ops.push(PathOp::LineTo(scx + r * a.cos(), scy + ry * a.sin()));
                             }
                             ops.push(PathOp::Close);
                         } else {
                             let a0 = angle;
-                            ops.push(PathOp::MoveTo(scx + r * a0.cos(), scy + r * a0.sin()));
+                            ops.push(PathOp::MoveTo(scx + r * a0.cos(), scy + ry * a0.sin()));
                             for s in 1..=steps {
                                 let a = angle + sweep * (s as f64 / steps as f64);
-                                ops.push(PathOp::LineTo(scx + r * a.cos(), scy + r * a.sin()));
+                                ops.push(PathOp::LineTo(scx + r * a.cos(), scy + ry * a.sin()));
                             }
                             for s in (0..=steps).rev() {
                                 let a = angle + sweep * (s as f64 / steps as f64);
                                 ops.push(PathOp::LineTo(
                                     scx + inner_r * a.cos(),
-                                    scy + inner_r * a.sin(),
+                                    scy + inner_r * ry_scale * a.sin(),
                                 ));
                             }
                             ops.push(PathOp::Close);
@@ -2688,7 +3003,7 @@ pub fn render_chart_to_scene_with_options(
                                 }
                             };
                             let lcx = scx + lbl_r * mid_a.cos();
-                            let lcy = scy + lbl_r * mid_a.sin();
+                            let lcy = scy + lbl_r * ry_scale * mid_a.sin();
                             if model.primary_kind == ChartKind::Doughnut && parts.len() == 2 {
                                 let line_h = dlbl_fs * 1.18;
                                 let lw0 = measure_label(&parts[0], dlbl_fs, false, fonts);
@@ -3077,12 +3392,50 @@ pub fn render_chart_to_scene_with_options(
             let pct_mode = model.primary_kind == ChartKind::BarPercentStacked;
             let stacked = is_stacked(model.primary_kind);
             let cat_reversed = cat_ax.is_some_and(|a| a.reversed);
+            let cat_h = ph / (n_cats as f64);
+            let n_ser = model.series.len().max(1);
+            let gap = (model.gap_width_pct / 100.0).max(0.0);
+            let (bar_h, group_h) = if stacked {
+                let bh_s = cat_h / (1.0 + gap);
+                (bh_s, bh_s)
+            } else {
+                let bh_c = cat_h / (n_ser as f64 + gap);
+                (bh_c, bh_c * (n_ser as f64))
+            };
+            let (bar_dx, bar_dy) = if model.is_3d {
+                let (dx, dy) = compute_3d_extrusion(model, bar_h);
+                push_3d_stage(&mut cmds, px, py, pw, ph, dx, dy);
+                (dx, dy)
+            } else {
+                (0.0, 0.0)
+            };
 
             // Vertical major gridlines + bottom value ticks
             for &tv in &prim_scale.ticks {
                 let frac = prim_scale.norm(tv);
                 let gx = px + pw * frac;
-                push_line(&mut cmds, gx, py, gx, py + ph, grid_gray, grid_w);
+                if model.is_3d {
+                    push_line(
+                        &mut cmds,
+                        gx + bar_dx,
+                        py - bar_dy,
+                        gx + bar_dx,
+                        py + ph - bar_dy,
+                        grid_gray,
+                        grid_w,
+                    );
+                    push_line(
+                        &mut cmds,
+                        gx,
+                        py + ph,
+                        gx + bar_dx,
+                        py + ph - bar_dy,
+                        grid_gray,
+                        grid_w,
+                    );
+                } else {
+                    push_line(&mut cmds, gx, py, gx, py + ph, grid_gray, grid_w);
+                }
                 push_line(
                     &mut cmds,
                     gx,
@@ -3108,22 +3461,11 @@ pub fn render_chart_to_scene_with_options(
             push_line(&mut cmds, px, py, px, py + ph, grid_gray, grid_w);
             push_line(&mut cmds, px, py + ph, px + pw, py + ph, grid_gray, grid_w);
 
-            let cat_h = ph / (n_cats as f64);
             // Category divider ticks along Y-axis
             for k in 0..=n_cats {
                 let ty = py + (k as f64) * cat_h;
                 push_line(&mut cmds, px - tick_len, ty, px, ty, grid_gray, grid_w);
             }
-
-            let n_ser = model.series.len().max(1);
-            let gap = (model.gap_width_pct / 100.0).max(0.0);
-            let (bar_h, group_h) = if stacked {
-                let bh_s = cat_h / (1.0 + gap);
-                (bh_s, bh_s)
-            } else {
-                let bh_c = cat_h / (n_ser as f64 + gap);
-                (bh_c, bh_c * (n_ser as f64))
-            };
 
             for c in 0..n_cats {
                 // PresentationML / Excel orders horizontal bar categories BOTTOM-TO-TOP by default!
@@ -3189,6 +3531,9 @@ pub fn render_chart_to_scene_with_options(
                             (x1 - x0).abs(),
                         )
                     };
+                    if model.is_3d {
+                        push_3d_box_extrusion(&mut cmds, rx, ry, w, bar_h, bar_dx, bar_dy, col);
+                    }
                     push_rect_fill(&mut cmds, rx, ry, w, bar_h, col, Some("chart_bar"));
 
                     if model.show_data_labels {
@@ -3239,6 +3584,15 @@ pub fn render_chart_to_scene_with_options(
         | ChartKind::Area
         | ChartKind::AreaStacked
         | ChartKind::AreaPercentStacked => {
+            let (stage_dx, stage_dy) = if model.is_3d {
+                let ref_d = (pw / (n_cats as f64)).min(36.0);
+                let (dx, dy) = compute_3d_extrusion(model, ref_d);
+                push_3d_stage(&mut cmds, px, py, pw, ph, dx, dy);
+                (dx, dy)
+            } else {
+                (0.0, 0.0)
+            };
+
             // Minor gridlines (if enabled on primary value axis)
             if let Some(ax) = prim_ax
                 && ax.has_minor_gridlines
@@ -3253,7 +3607,19 @@ pub fn render_chart_to_scene_with_options(
                 while mv < prim_scale.max - minor_step * 0.1 && guard < 100 {
                     let frac = prim_scale.norm(mv);
                     let gy = py + ph * (1.0 - frac);
-                    push_line(&mut cmds, px, gy, px + pw, gy, minor_grid_gray, grid_w);
+                    if model.is_3d {
+                        push_line(
+                            &mut cmds,
+                            px + stage_dx,
+                            gy - stage_dy,
+                            px + pw + stage_dx,
+                            gy - stage_dy,
+                            minor_grid_gray,
+                            grid_w,
+                        );
+                    } else {
+                        push_line(&mut cmds, px, gy, px + pw, gy, minor_grid_gray, grid_w);
+                    }
                     mv += minor_step;
                     guard += 1;
                 }
@@ -3263,7 +3629,28 @@ pub fn render_chart_to_scene_with_options(
             for &tv in &prim_scale.ticks {
                 let frac = prim_scale.norm(tv);
                 let gy = py + ph * (1.0 - frac);
-                push_line(&mut cmds, px, gy, px + pw, gy, grid_gray, grid_w);
+                if model.is_3d {
+                    push_line(
+                        &mut cmds,
+                        px,
+                        gy,
+                        px + stage_dx,
+                        gy - stage_dy,
+                        grid_gray,
+                        grid_w,
+                    );
+                    push_line(
+                        &mut cmds,
+                        px + stage_dx,
+                        gy - stage_dy,
+                        px + pw + stage_dx,
+                        gy - stage_dy,
+                        grid_gray,
+                        grid_w,
+                    );
+                } else {
+                    push_line(&mut cmds, px, gy, px + pw, gy, grid_gray, grid_w);
+                }
                 push_line(&mut cmds, px - tick_len, gy, px, gy, grid_gray, grid_w);
                 let prim_tick = format_chart_number(tv, prim_fmt);
                 let ptw = measure_label(&prim_tick, base_fs, false, fonts);
@@ -3473,6 +3860,11 @@ pub fn render_chart_to_scene_with_options(
                                 (y_base - y_val).abs(),
                             )
                         };
+                        if model.is_3d {
+                            push_3d_box_extrusion(
+                                &mut cmds, rx, ry, bar_w, bh_bar, stage_dx, stage_dy, col,
+                            );
+                        }
                         push_rect_fill(&mut cmds, rx, ry, bar_w, bh_bar, col, Some("chart_col"));
 
                         if model.show_data_labels {
@@ -3652,6 +4044,41 @@ pub fn render_chart_to_scene_with_options(
                     }
 
                     if top_pts.len() >= 2 {
+                        if model.is_3d {
+                            // Top extruded ribbon along the upper ridge
+                            let mut ribbon = Vec::with_capacity(top_pts.len() * 2);
+                            for &(x, y) in &top_pts {
+                                ribbon.push((x, y));
+                            }
+                            for &(x, y) in top_pts.iter().rev() {
+                                ribbon.push((x + stage_dx, y - stage_dy));
+                            }
+                            push_polygon_fill(
+                                &mut cmds,
+                                &ribbon,
+                                shade_rgba(col, 1.22),
+                                Some("chart_3d_top"),
+                            );
+                            // Right end-cap face
+                            let last_idx = top_pts.len() - 1;
+                            let (lx, ly) = top_pts[last_idx];
+                            let base_y = if area_stacked {
+                                prev_y[last_idx]
+                            } else {
+                                py + ph
+                            };
+                            push_polygon_fill(
+                                &mut cmds,
+                                &[
+                                    (lx, ly),
+                                    (lx + stage_dx, ly - stage_dy),
+                                    (lx + stage_dx, base_y - stage_dy),
+                                    (lx, base_y),
+                                ],
+                                shade_rgba(col, 0.72),
+                                Some("chart_3d_side"),
+                            );
+                        }
                         let mut ops = Vec::with_capacity(top_pts.len() * 2 + 2);
                         ops.push(PathOp::MoveTo(top_pts[0].0, prev_y[0]));
                         for &(x, y) in &top_pts {
@@ -3739,6 +4166,23 @@ pub fn render_chart_to_scene_with_options(
                         vals.push(raw_v);
                     }
                     if !ser.no_line {
+                        if model.is_3d && pts.len() >= 2 {
+                            let rdx = stage_dx * 0.65;
+                            let rdy = stage_dy * 0.65;
+                            let mut ribbon = Vec::with_capacity(pts.len() * 2);
+                            for &(x, y) in &pts {
+                                ribbon.push((x, y));
+                            }
+                            for &(x, y) in pts.iter().rev() {
+                                ribbon.push((x + rdx, y - rdy));
+                            }
+                            push_polygon_fill(
+                                &mut cmds,
+                                &ribbon,
+                                shade_rgba(col, 1.15),
+                                Some("chart_3d_top"),
+                            );
+                        }
                         let line_ops = build_curve_ops(&pts, ser.smooth.unwrap_or(true));
                         cmds.push(SceneCmd::StrokePath {
                             ops: line_ops,
@@ -4504,6 +4948,122 @@ mod tests {
         assert!(
             has_eq_label,
             "exact linear equation & R²=1.0000 label must render"
+        );
+    }
+
+    #[test]
+    fn test_3d_bar_pie_area_charts_parse_and_render() {
+        // 1. 3D Clustered Column (`bar3DChart` + `view3D`)
+        let bar3d_xml = br#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+          <c:chart>
+            <c:view3D>
+              <c:rotX val="20"/>
+              <c:rotY val="25"/>
+              <c:depthPercent val="120"/>
+            </c:view3D>
+            <c:plotArea>
+              <c:bar3DChart>
+                <c:barDir val="col"/>
+                <c:grouping val="clustered"/>
+                <c:ser>
+                  <c:tx><c:v>Q1</c:v></c:tx>
+                  <c:cat><c:strLit><c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="1"><c:v>B</c:v></c:pt></c:strLit></c:cat>
+                  <c:val><c:numLit><c:pt idx="0"><c:v>40</c:v></c:pt><c:pt idx="1"><c:v>75</c:v></c:pt></c:numLit></c:val>
+                </c:ser>
+              </c:bar3DChart>
+            </c:plotArea>
+          </c:chart>
+        </c:chartSpace>"#;
+        let bar_model = parse_chart_xml(bar3d_xml).expect("parse bar3DChart");
+        assert!(bar_model.is_3d);
+        assert_eq!(bar_model.rot_x, Some(20));
+        assert_eq!(bar_model.rot_y, Some(25));
+        assert_eq!(bar_model.depth_pct, Some(120));
+        let mut fonts = FontManager::new();
+        let bar_cmds = render_chart_to_scene(&bar_model, [0.0, 0.0, 360.0, 240.0], &mut fonts);
+        assert!(
+            bar_cmds.iter().any(
+                |c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "chart_3d_wall")
+            )
+        );
+        assert!(bar_cmds.iter().any(
+            |c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "chart_3d_floor")
+        ));
+        let top_faces = bar_cmds
+            .iter()
+            .filter(|c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "chart_3d_top"))
+            .count();
+        let side_faces = bar_cmds
+            .iter()
+            .filter(
+                |c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "chart_3d_side"),
+            )
+            .count();
+        assert_eq!(top_faces, 2, "each 3D column must emit a top face");
+        assert_eq!(side_faces, 2, "each 3D column must emit a side face");
+
+        // 2. 3D Pie (`pie3DChart`)
+        let pie3d_xml =
+            br#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+          <c:chart>
+            <c:view3D><c:rotX val="30"/></c:view3D>
+            <c:plotArea>
+              <c:pie3DChart>
+                <c:ser>
+                  <c:val><c:numLit>
+                    <c:pt idx="0"><c:v>30</c:v></c:pt>
+                    <c:pt idx="1"><c:v>45</c:v></c:pt>
+                    <c:pt idx="2"><c:v>25</c:v></c:pt>
+                  </c:numLit></c:val>
+                </c:ser>
+              </c:pie3DChart>
+            </c:plotArea>
+          </c:chart>
+        </c:chartSpace>"#;
+        let pie_model = parse_chart_xml(pie3d_xml).expect("parse pie3DChart");
+        assert!(pie_model.is_3d);
+        assert_eq!(pie_model.rot_x, Some(30));
+        let pie_cmds = render_chart_to_scene(&pie_model, [0.0, 0.0, 320.0, 220.0], &mut fonts);
+        let skirts = pie_cmds
+            .iter()
+            .filter(
+                |c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "chart_3d_skirt"),
+            )
+            .count();
+        assert!(
+            skirts >= 1,
+            "3D pie must emit front-facing cylindrical skirt"
+        );
+
+        // 3. 3D Area (`area3DChart`)
+        let area3d_xml =
+            br#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+          <c:chart>
+            <c:plotArea>
+              <c:area3DChart>
+                <c:ser>
+                  <c:val><c:numLit>
+                    <c:pt idx="0"><c:v>10</c:v></c:pt>
+                    <c:pt idx="1"><c:v>35</c:v></c:pt>
+                    <c:pt idx="2"><c:v>25</c:v></c:pt>
+                  </c:numLit></c:val>
+                </c:ser>
+              </c:area3DChart>
+            </c:plotArea>
+          </c:chart>
+        </c:chartSpace>"#;
+        let area_model = parse_chart_xml(area3d_xml).expect("parse area3DChart");
+        assert!(area_model.is_3d);
+        let area_cmds = render_chart_to_scene(&area_model, [0.0, 0.0, 360.0, 220.0], &mut fonts);
+        assert!(
+            area_cmds.iter().any(
+                |c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "chart_3d_top")
+            )
+        );
+        assert!(
+            area_cmds.iter().any(
+                |c| matches!(c, SceneCmd::FillPath { tag: Some(t), .. } if t == "chart_3d_side")
+            )
         );
     }
 }

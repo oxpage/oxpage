@@ -5,6 +5,12 @@ All notable changes to `oxpage` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2027-01-01
+
+### Added
+- **Encrypted Legacy Binary `.doc` / `.xls` Decryption (`oxpage-legacy`)**: Pure-Rust, zero-unsafe implementation of MS-OFFCRYPTO Standard RC4 (MD5) and RC4 CryptoAPI (SHA-1) decryption for password-protected WW8 `.doc` (`FIB.fEncrypted` / `fObfuscation` + `1Table`/`0Table` encryption header + 512-byte block RC4 stream decryption) and BIFF8 `.xls` (`FILEPASS` 0x002F + 1024-byte block RC4 record payload decryption), seamlessly wired into `OxPageDocument::from_bytes_with_password(...)`.
+- **3D Extruded Perspective Charts (`oxpage-chart`)**: Parses `<c:view3D>` (`rotX`, `rotY`, `depthPercent`) and renders true 3D oblique extruded geometry with shaded top/side faces, back-wall/floor stage, and seamless cylindrical front skirts across `<c:bar3DChart>` (column & horizontal bar), `<c:pie3DChart>`, `<c:area3DChart>`, and `<c:line3DChart>`.
+
 ## [0.2.2] - 2027-01-01
 
 ### Fixed
