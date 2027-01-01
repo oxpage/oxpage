@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createOxPage, type OxPage, type OxPageHandle } from "oxpage";
+import {
+  createOxPage,
+  createOxPageWorker,
+  type OxPage,
+  type OxPageHandle,
+  type OxPageWorker,
+  type OxPageWorkerHandle,
+} from "oxpage";
+import OxPageWorkerModule from "@/workers/oxpage.worker?worker";
 import { DocsView } from "@/components/DocsView";
 import { EnterpriseView } from "@/components/EnterpriseView";
 import { FontGuideDialog } from "@/components/FontGuideDialog";
@@ -40,6 +48,9 @@ function parseHash(): { view: AppView; docSlug: string } {
   return { view: "playground", docSlug: "quick-start" };
 }
 
+type AnyOxPage = OxPageWorker | OxPage;
+type AnyOxPageHandle = OxPageWorkerHandle | OxPageHandle;
+
 export function App() {
   const initialRoute = parseHash();
   const [lang, setLang] = useState<Lang>(detectInitialLang);
@@ -47,8 +58,9 @@ export function App() {
   const [docSlug, setDocSlug] = useState<string>(initialRoute.docSlug);
   const [playgroundTab, setPlaygroundTab] = useState<"preview" | "code">("preview");
 
-  const engineRef = useRef<OxPage | null>(null);
-  const docRef = useRef<OxPageHandle | null>(null);
+  const engineRef = useRef<AnyOxPage | null>(null);
+  const docRef = useRef<AnyOxPageHandle | null>(null);
+  const renderSeqRef = useRef<number>(0);
   const coreFontsPromiseRef = useRef<Promise<void> | null>(null);
   const extendedFontsPromiseRef = useRef<Promise<void> | null>(null);
   const loadedFontUrlsRef = useRef<Set<string>>(new Set());
@@ -101,23 +113,25 @@ export function App() {
   }, []);
 
   const renderPageFromDoc = useCallback(
-    (
-      doc: OxPageHandle,
+    async (
+      doc: AnyOxPageHandle,
       pageIdx: number,
       sheetIdx: number,
       mode: "print" | "viewport",
       openMs: string | null = null,
     ) => {
+      const seq = ++renderSeqRef.current;
       const t0 = performance.now();
       const svg =
         doc.kind === "xlsx" && mode === "viewport"
-          ? doc.renderSheetViewportSvg(sheetIdx, {
+          ? await doc.renderSheetViewportSvg(sheetIdx, {
               scrollX: 0,
               scrollY: 0,
               widthPt: 920,
               heightPt: 520,
             })
-          : doc.renderPageSvg(pageIdx);
+          : await doc.renderPageSvg(pageIdx);
+      if (seq !== renderSeqRef.current || docRef.current !== doc) return;
       const renderMs = (performance.now() - t0).toFixed(1);
       setSvgHtml(svg);
       setTiming({ openMs, renderMs });
@@ -133,8 +147,9 @@ export function App() {
       setErrorMessage(null);
       try {
         if (docRef.current) {
-          docRef.current.dispose();
+          const prevDoc = docRef.current;
           docRef.current = null;
+          await prevDoc.dispose();
         }
         const t0 = performance.now();
         const doc = await engine.open(filename, bytes);
@@ -158,21 +173,39 @@ export function App() {
         setCurrentSheet(0);
         setSheetMode("print");
         setZoom(1.0);
+        thumbnailsRef.current = {};
+        setThumbnails({});
 
-        const initialThumbs: Record<number, string> = {};
-        if (doc.pageCount > 1) {
-          const preloadEnd = Math.min(doc.pageCount, 12);
-          for (let i = 0; i < preloadEnd; i++) {
-            initialThumbs[i] = doc.renderPageSvg(i);
-          }
-          if (targetPage >= preloadEnd && targetPage < doc.pageCount) {
-            initialThumbs[targetPage] = doc.renderPageSvg(targetPage);
-          }
-        }
-        thumbnailsRef.current = initialThumbs;
-        setThumbnails(initialThumbs);
-        renderPageFromDoc(doc, targetPage, 0, "print", openMs);
+        // Paint the active page first for fastest off-main-thread First Paint
+        await renderPageFromDoc(doc, targetPage, 0, "print", openMs);
         setLoadingMessage(null);
+
+        // Preload thumbnails asynchronously in the worker without blocking UI interaction
+        if (doc.pageCount > 1) {
+          void (async () => {
+            const preloadEnd = Math.min(doc.pageCount, 12);
+            const indices: number[] = [];
+            for (let i = 0; i < preloadEnd; i++) indices.push(i);
+            if (targetPage >= preloadEnd && targetPage < doc.pageCount) {
+              indices.push(targetPage);
+            }
+            for (const idx of indices) {
+              if (docRef.current !== doc) return;
+              try {
+                const svg = await doc.renderPageSvg(idx);
+                if (docRef.current !== doc) return;
+                setThumbnails((prev) => {
+                  if (prev[idx] !== undefined) return prev;
+                  const next = { ...prev, [idx]: svg };
+                  thumbnailsRef.current = next;
+                  return next;
+                });
+              } catch {
+                return;
+              }
+            }
+          })();
+        }
       } catch (err) {
         setLoadingMessage(null);
         setErrorMessage(UI_COPY[lang].parseFailed(filename, err instanceof Error ? err.message : String(err)));
@@ -337,9 +370,21 @@ export function App() {
 
     (async () => {
       try {
-        const instance = await createOxPage();
+        let instance: AnyOxPage;
+        if (typeof Worker !== "undefined") {
+          try {
+            instance = await createOxPageWorker({
+              worker: new OxPageWorkerModule(),
+            });
+          } catch {
+            // Graceful fallback to main-thread WASM if Worker is blocked by strict CSP
+            instance = await createOxPage();
+          }
+        } else {
+          instance = await createOxPage();
+        }
         if (cancelled) {
-          instance.dispose();
+          await instance.dispose();
           return;
         }
         engineRef.current = instance;
@@ -354,10 +399,12 @@ export function App() {
     })();
     return () => {
       cancelled = true;
-      docRef.current?.dispose();
+      const d = docRef.current;
       docRef.current = null;
-      engineRef.current?.dispose();
+      const e = engineRef.current;
       engineRef.current = null;
+      void d?.dispose();
+      void e?.dispose();
     };
   }, []);
 
@@ -412,11 +459,11 @@ export function App() {
       if (e.key === "ArrowRight" && currentPage + 1 < docRef.current.pageCount) {
         const next = currentPage + 1;
         setCurrentPage(next);
-        renderPageFromDoc(docRef.current, next, currentSheet, sheetMode);
+        void renderPageFromDoc(docRef.current, next, currentSheet, sheetMode);
       } else if (e.key === "ArrowLeft" && currentPage > 0) {
         const prev = currentPage - 1;
         setCurrentPage(prev);
-        renderPageFromDoc(docRef.current, prev, currentSheet, sheetMode);
+        void renderPageFromDoc(docRef.current, prev, currentSheet, sheetMode);
       }
     };
     const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -483,33 +530,40 @@ export function App() {
     const doc = docRef.current;
     if (!doc || pageIdx < 0 || pageIdx >= doc.pageCount) return;
     if (thumbnailsRef.current[pageIdx] !== undefined) return;
-    const svg = doc.renderPageSvg(pageIdx);
-    setThumbnails((prev) => {
-      if (prev[pageIdx] !== undefined) return prev;
-      const next = { ...prev, [pageIdx]: svg };
-      thumbnailsRef.current = next;
-      return next;
-    });
+    void (async () => {
+      try {
+        const svg = await doc.renderPageSvg(pageIdx);
+        if (docRef.current !== doc) return;
+        setThumbnails((prev) => {
+          if (prev[pageIdx] !== undefined) return prev;
+          const next = { ...prev, [pageIdx]: svg };
+          thumbnailsRef.current = next;
+          return next;
+        });
+      } catch {
+        // ignore if doc disposed mid-render
+      }
+    })();
   }, []);
 
   const handleSelectPage = (idx: number) => {
     if (!docRef.current) return;
     setCurrentPage(idx);
     handleRequestThumbnail(idx);
-    renderPageFromDoc(docRef.current, idx, currentSheet, sheetMode);
+    void renderPageFromDoc(docRef.current, idx, currentSheet, sheetMode);
   };
 
   const handleSelectSheet = (idx: number) => {
     if (!docRef.current) return;
     setCurrentSheet(idx);
     setSheetMode("viewport");
-    renderPageFromDoc(docRef.current, currentPage, idx, "viewport");
+    void renderPageFromDoc(docRef.current, currentPage, idx, "viewport");
   };
 
   const handleChangeSheetMode = (mode: "print" | "viewport") => {
     if (!docRef.current) return;
     setSheetMode(mode);
-    renderPageFromDoc(docRef.current, currentPage, currentSheet, mode);
+    void renderPageFromDoc(docRef.current, currentPage, currentSheet, mode);
   };
 
   const handleOpenLocalFile = async (file: File) => {
@@ -578,18 +632,16 @@ export function App() {
     if (!docRef.current) return;
     await ensureFontsAndRelayoutIfNeeded();
     if (!docRef.current) return;
-    downloadBlob(
-      docRef.current.renderPagePng(currentPage, 150),
-      `${activeFilename}.page-${currentPage + 1}.png`,
-      "image/png",
-    );
+    const png = await docRef.current.renderPagePng(currentPage, 150);
+    downloadBlob(png, `${activeFilename}.page-${currentPage + 1}.png`, "image/png");
   };
 
   const handleExportPdf = async () => {
     if (!docRef.current) return;
     await ensureFontsAndRelayoutIfNeeded();
     if (!docRef.current) return;
-    downloadBlob(docRef.current.exportPdf(), `${activeFilename}.pdf`, "application/pdf");
+    const pdf = await docRef.current.exportPdf();
+    downloadBlob(pdf, `${activeFilename}.pdf`, "application/pdf");
   };
 
   const handleToggleFullscreen = (el: HTMLElement | null) => {

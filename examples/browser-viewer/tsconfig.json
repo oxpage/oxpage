@@ -18,7 +18,8 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"],
-      "oxpage": ["../../packages/wasm/dist/index.d.ts"]
+      "oxpage": ["../../packages/wasm/dist/index.d.ts"],
+      "oxpage/worker": ["../../packages/wasm/dist/worker-entry.d.ts"]
     }
   },
   "include": ["src", "vite.config.ts"]

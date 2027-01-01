@@ -169,10 +169,14 @@ export default defineConfig({
   },
   plugins: [react(), tailwindcss(), oxpageStaticAssetsPlugin()],
   resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src"),
-      "oxpage": path.resolve(repoRoot, "packages/wasm/dist/index.js"),
-    },
+    alias: [
+      { find: "@", replacement: path.resolve(__dirname, "./src") },
+      { find: /^oxpage\/worker$/, replacement: path.resolve(repoRoot, "packages/wasm/dist/worker-entry.js") },
+      { find: /^oxpage$/, replacement: path.resolve(repoRoot, "packages/wasm/dist/index.js") },
+    ],
+  },
+  worker: {
+    format: "es",
   },
   server: {
     port: 4173,
