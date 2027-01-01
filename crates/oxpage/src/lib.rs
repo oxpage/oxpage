@@ -511,4 +511,193 @@ mod tests {
         let pdf = doc.to_pdf_bytes().expect("pdf");
         assert!(pdf.starts_with(b"%PDF-1.7"));
     }
+
+    fn build_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut cursor);
+            let opts = zip::write::SimpleFileOptions::default();
+            for (path, data) in files {
+                zip.start_file(*path, opts).unwrap();
+                zip.write_all(data).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        cursor.into_inner()
+    }
+
+    #[test]
+    fn golden_suite_end_to_end_docx_pptx_xlsx_svg_png_pdf() {
+        // 1. DOCX golden: diagonal VML watermark + vertical tbRl table cell + embedded ChartEx
+        let docx_bytes = build_zip(&[
+            (
+                "word/_rels/document.xml.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="rIdHdr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>
+                  <Relationship Id="rIdCh" Type="http://schemas.microsoft.com/office/2014/relationships/chartEx" Target="charts/chartEx1.xml"/>
+                </Relationships>"#,
+            ),
+            (
+                "word/header1.xml",
+                r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml">
+                  <w:p><w:r><w:pict>
+                    <v:shape style="position:absolute;width:400pt;height:100pt;rotation:315;z-index:-100;mso-position-horizontal:center;mso-position-vertical:center" fillcolor="silver" stroked="f">
+                      <v:fill opacity=".4"/>
+                      <v:textpath style="font-family:SimSun;font-size:1pt" string="OXPAGE GOLDEN"/>
+                    </v:shape>
+                  </w:pict></w:r></w:p>
+                </w:hdr>"#
+                    .as_bytes(),
+            ),
+            (
+                "word/charts/chartEx1.xml",
+                br#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex">
+                  <cx:chartData><cx:data id="0">
+                    <cx:strDim type="cat"><cx:lvl ptCount="3"><cx:pt idx="0">Start</cx:pt><cx:pt idx="1">Gain</cx:pt><cx:pt idx="2">Total</cx:pt></cx:lvl></cx:strDim>
+                    <cx:numDim type="val"><cx:lvl ptCount="3"><cx:pt idx="0">50</cx:pt><cx:pt idx="1">30</cx:pt><cx:pt idx="2">80</cx:pt></cx:lvl></cx:numDim>
+                  </cx:data></cx:chartData>
+                  <cx:chart><cx:plotArea><cx:plotAreaRegion><cx:series layoutId="waterfall"><cx:dataId val="0"/></cx:series></cx:plotAreaRegion></cx:plotArea></cx:chart>
+                </cx:chartSpace>"#,
+            ),
+            (
+                "word/document.xml",
+                r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                              xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                              xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                              xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                              xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex">
+                  <w:body>
+                    <w:p><w:r><w:t>Golden Report</w:t></w:r></w:p>
+                    <w:tbl><w:tblGrid><w:gridCol w:w="1440"/><w:gridCol w:w="2880"/></w:tblGrid>
+                      <w:tr>
+                        <w:tc><w:tcPr><w:textDirection w:val="tbRl"/></w:tcPr><w:p><w:r><w:t>审批意见</w:t></w:r></w:p></w:tc>
+                        <w:tc><w:p><w:r><w:t>Approved</w:t></w:r></w:p></w:tc>
+                      </w:tr>
+                    </w:tbl>
+                    <w:p><w:r><w:drawing><wp:inline><wp:extent cx="3657600" cy="1828800"/>
+                      <a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2014/chartex"><cx:chart r:id="rIdCh"/></a:graphicData></a:graphic>
+                    </wp:inline></w:drawing></w:r></w:p>
+                    <w:sectPr><w:headerReference w:type="default" r:id="rIdHdr"/></w:sectPr>
+                  </w:body>
+                </w:document>"#
+                    .as_bytes(),
+            ),
+        ]);
+        let mut docx = from_bytes("golden.docx", &docx_bytes).expect("open golden docx");
+        let docx_svg = docx.render_svg(0).expect("docx svg");
+        assert!(docx_svg.contains("<svg") && docx_svg.contains("OXPAGE GOLDEN"));
+        assert!(
+            docx.render_png(0, 72.0)
+                .expect("docx png")
+                .starts_with(b"\x89PNG")
+        );
+        assert!(
+            docx.to_pdf_bytes()
+                .expect("docx pdf")
+                .starts_with(b"%PDF-1.7")
+        );
+
+        // 2. PPTX golden: gradient WordArt + outline + shadow/glow + ChartEx Funnel
+        let pptx_bytes = build_zip(&[
+            (
+                "ppt/presentation.xml",
+                br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="9144000" cy="5143500"/></p:presentation>"#,
+            ),
+            (
+                "ppt/_rels/presentation.xml.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>"#,
+            ),
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdCh" Type="http://schemas.microsoft.com/office/2014/relationships/chartEx" Target="../charts/chartEx1.xml"/></Relationships>"#,
+            ),
+            (
+                "ppt/charts/chartEx1.xml",
+                br#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex">
+                  <cx:chartData><cx:data id="0">
+                    <cx:strDim type="cat"><cx:lvl ptCount="3"><cx:pt idx="0">Visits</cx:pt><cx:pt idx="1">Trials</cx:pt><cx:pt idx="2">Paid</cx:pt></cx:lvl></cx:strDim>
+                    <cx:numDim type="val"><cx:lvl ptCount="3"><cx:pt idx="0">1000</cx:pt><cx:pt idx="1">350</cx:pt><cx:pt idx="2">90</cx:pt></cx:lvl></cx:numDim>
+                  </cx:data></cx:chartData>
+                  <cx:chart><cx:plotArea><cx:plotAreaRegion><cx:series layoutId="funnel"><cx:dataId val="0"/></cx:series></cx:plotAreaRegion></cx:plotArea></cx:chart>
+                </cx:chartSpace>"#,
+            ),
+            (
+                "ppt/slides/slide1.xml",
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex">
+                  <p:cSld><p:spTree>
+                    <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
+                    <p:sp>
+                      <p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+                      <p:spPr><a:xfrm><a:off x="457200" y="228600"/><a:ext cx="8229600" cy="914400"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+                      <p:txBody><a:bodyPr/><a:p><a:r>
+                        <a:rPr sz="3600" b="1">
+                          <a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="1D4ED8"/></a:gs><a:gs pos="100000"><a:srgbClr val="059669"/></a:gs></a:gsLst><a:lin ang="0"/></a:gradFill>
+                          <a:ln w="9525"><a:solidFill><a:srgbClr val="0F172A"/></a:solidFill></a:ln>
+                          <a:effectLst><a:outerShdw blurRad="25400" dist="19050" dir="2700000"><a:srgbClr val="000000"/></a:outerShdw></a:effectLst>
+                        </a:rPr>
+                        <a:t>Q4 Growth</a:t>
+                      </a:r></a:p></p:txBody>
+                    </p:sp>
+                    <p:graphicFrame>
+                      <p:nvGraphicFramePr><p:cNvPr id="3" name="Funnel"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+                      <p:xfrm><a:off x="914400" y="1371600"/><a:ext cx="7315200" cy="3200400"/></p:xfrm>
+                      <a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2014/chartex"><cx:chart r:id="rIdCh"/></a:graphicData></a:graphic>
+                    </p:graphicFrame>
+                  </p:spTree></p:cSld>
+                </p:sld>"#,
+            ),
+        ]);
+        let mut pptx = from_bytes("golden.pptx", &pptx_bytes).expect("open golden pptx");
+        let pptx_svg = pptx.render_svg(0).expect("pptx svg");
+        assert!(pptx_svg.contains("<svg") && pptx_svg.contains("linearGradient"));
+        assert!(
+            pptx.render_png(0, 72.0)
+                .expect("pptx png")
+                .starts_with(b"\x89PNG")
+        );
+        assert!(
+            pptx.to_pdf_bytes()
+                .expect("pptx pdf")
+                .starts_with(b"%PDF-1.7")
+        );
+
+        // 3. XLSX golden: Excel 365 formulas + uncached ChartEx + rich header/footer
+        let xlsx_bytes = build_zip(&[
+            (
+                "xl/workbook.xml",
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="KPI" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                  <sheetData>
+                    <row r="1"><c r="A1"><v>10</v></c><c r="B1"><v>20</v></c></row>
+                    <row r="2"><c r="A2"><v>30</v></c><c r="B2"><v>40</v></c></row>
+                    <row r="3"><c r="A3"><f>_xlfn.PERCENTOF(A1:B1, A1:B2)</f></c><c r="B3"><f>ARRAYTOTEXT(TAKE(A1:B2, 1), 0)</f></c></row>
+                  </sheetData>
+                  <headerFooter><oddHeader>&amp;L&amp;B&amp;A&amp;RPage &amp;P / &amp;N</oddHeader></headerFooter>
+                </worksheet>"#,
+            ),
+        ]);
+        let mut xlsx = from_bytes("golden.xlsx", &xlsx_bytes).expect("open golden xlsx");
+        let xlsx_svg = xlsx.render_svg(0).expect("xlsx svg");
+        assert!(
+            xlsx_svg.contains("<svg") && xlsx_svg.contains("0.3") && xlsx_svg.contains("10, 20")
+        );
+        assert!(
+            xlsx.render_png(0, 72.0)
+                .expect("xlsx png")
+                .starts_with(b"\x89PNG")
+        );
+        assert!(
+            xlsx.to_pdf_bytes()
+                .expect("xlsx pdf")
+                .starts_with(b"%PDF-1.7")
+        );
+    }
 }

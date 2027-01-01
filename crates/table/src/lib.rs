@@ -38,6 +38,8 @@ pub struct LaidOutTableBorder {
 pub struct StyledTableLine {
     pub line: LayoutLine,
     pub char_styles: Vec<CharStyleSpan>,
+    pub text_direction: TextDirection,
+    pub cell_bbox_pt: Option<[f64; 4]>,
 }
 
 #[derive(Debug, Clone)]
@@ -218,6 +220,9 @@ struct CellLaidOut {
     cell_idx: usize,
     row_span: usize,
     valign: CellVAlign,
+    text_direction: TextDirection,
+    cell_x0: f64,
+    cell_x1: f64,
     content_h: f64,
     lines: Vec<LayoutLine>,
     styled_lines: Vec<StyledTableLine>,
@@ -383,12 +388,17 @@ pub fn layout_table_with_options(
                             {
                                 continue;
                             }
+                            let para_wrap_w = if cell.text_direction != TextDirection::Horizontal {
+                                360.0_f64.max(inner_w)
+                            } else {
+                                inner_w
+                            };
                             let lp = layout_paragraph_with_options(
                                 doc,
                                 p,
                                 section,
                                 cell_content_x,
-                                inner_w,
+                                para_wrap_w,
                                 None,
                                 &[],
                                 0.0,
@@ -455,6 +465,8 @@ pub fn layout_table_with_options(
                                     c_styled.push(StyledTableLine {
                                         line: ll.clone(),
                                         char_styles: pl.char_styles,
+                                        text_direction: cell.text_direction,
+                                        cell_bbox_pt: None,
                                     });
                                     c_lines.push(ll);
                                 }
@@ -519,7 +531,23 @@ pub fn layout_table_with_options(
                 }
             }
 
-            let cell_h = cy + mar_b;
+            let mut cell_h = cy + mar_b;
+            if cell.text_direction != TextDirection::Horizontal && !c_lines.is_empty() {
+                let max_line_w = c_lines
+                    .iter()
+                    .map(|l| (l.x_end_pt - l.x_start_pt).max(0.0))
+                    .fold(0.0_f64, f64::max);
+                let char_stack_h = c_lines
+                    .iter()
+                    .map(|l| l.chars.iter().map(|c| c.size_pt * 1.08).sum::<f64>())
+                    .fold(0.0_f64, f64::max);
+                let needed_h = match cell.text_direction {
+                    TextDirection::VerticalTbRl => char_stack_h.min(360.0),
+                    TextDirection::VerticalBtLr => max_line_w.min(360.0),
+                    TextDirection::Horizontal => 0.0,
+                };
+                cell_h = cell_h.max(needed_h + mar_t + mar_b + 8.0);
+            }
             if cell.vmerge != VMerge::Continue && row_span == 1 {
                 max_single_row_h = max_single_row_h.max(cell_h);
             }
@@ -529,6 +557,9 @@ pub fn layout_table_with_options(
                 cell_idx,
                 row_span,
                 valign: cell.valign,
+                text_direction: cell.text_direction,
+                cell_x0,
+                cell_x1,
                 content_h: cell_h,
                 lines: c_lines,
                 styled_lines: c_styled,
@@ -601,10 +632,21 @@ pub fn layout_table_with_options(
             cell_spans.push((cb.c_start, cb.c_end, cb.cell_idx));
             let end_r = (r_idx + cb.row_span).min(num_rows);
             let cell_box_h: f64 = row_heights[r_idx..end_r].iter().sum();
-            let dy = match cb.valign {
-                CellVAlign::Top => 0.0,
-                CellVAlign::Center => ((cell_box_h - cb.content_h).max(0.0)) * 0.5,
-                CellVAlign::Bottom => (cell_box_h - cb.content_h).max(0.0),
+            if cb.text_direction != TextDirection::Horizontal {
+                let bb = [cb.cell_x0, 0.0, cb.cell_x1, cell_box_h];
+                for sl in &mut cb.styled_lines {
+                    sl.text_direction = cb.text_direction;
+                    sl.cell_bbox_pt = Some(bb);
+                }
+            }
+            let dy = if cb.text_direction != TextDirection::Horizontal {
+                0.0
+            } else {
+                match cb.valign {
+                    CellVAlign::Top => 0.0,
+                    CellVAlign::Center => ((cell_box_h - cb.content_h).max(0.0)) * 0.5,
+                    CellVAlign::Bottom => (cell_box_h - cb.content_h).max(0.0),
+                }
             };
             if dy > 0.01 {
                 for l in &mut cb.lines {

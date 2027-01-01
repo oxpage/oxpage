@@ -23,5 +23,8 @@ oxpage-render.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+zip.workspace = true
+
 [lints]
 workspace = true

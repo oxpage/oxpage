@@ -3484,6 +3484,46 @@ fn emit_header_footer(
     }
 }
 
+#[derive(Debug, Clone)]
+struct HfSlotState {
+    text: String,
+    font: String,
+    size_pt: f64,
+    bold: bool,
+    italic: bool,
+    color: Rgba,
+}
+
+impl HfSlotState {
+    fn new(font: &str, size_pt: f64) -> Self {
+        Self {
+            text: String::new(),
+            font: font.to_string(),
+            size_pt,
+            bold: false,
+            italic: false,
+            color: Rgba::BLACK,
+        }
+    }
+}
+
+fn current_utc_date_time_strings() -> (String, String) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    #[cfg(target_arch = "wasm32")]
+    let secs: u64 = 1_767_225_600;
+    let days_since_1970 = (secs / 86_400) as f64;
+    let epoch_serial = crate::numfmt::ymd_to_excel_serial(1970, 1, 1, false);
+    let (y, m, d, _) = crate::numfmt::excel_serial_to_ymd(epoch_serial + days_since_1970, false);
+    let tod = secs % 86_400;
+    let hh = tod / 3600;
+    let mm = (tod % 3600) / 60;
+    (format!("{y:04}-{m:02}-{d:02}"), format!("{hh:02}:{mm:02}"))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_hf_line(
     raw: &str,
@@ -3499,16 +3539,20 @@ fn emit_hf_line(
     fonts: &mut FontManager,
     cmds: &mut Vec<SceneCmd>,
 ) {
-    let mut left = String::new();
-    let mut center = String::new();
-    let mut right = String::new();
-    let mut target: u8 = 1; // 0=L, 1=C, 2=R
+    let mut slots = [
+        HfSlotState::new(font_name, sz),
+        HfSlotState::new(font_name, sz),
+        HfSlotState::new(font_name, sz),
+    ];
+    let mut target: usize = 1; // 0=L, 1=C, 2=R
+    let (cur_date, cur_time) = current_utc_date_time_strings();
 
     let chars: Vec<char> = raw.chars().collect();
     let mut i = 0usize;
     while i < chars.len() {
         if chars[i] == '&' && i + 1 < chars.len() {
-            match chars[i + 1] {
+            let next = chars[i + 1];
+            match next {
                 'L' | 'l' => {
                     target = 0;
                     i += 2;
@@ -3525,34 +3569,121 @@ fn emit_hf_line(
                     continue;
                 }
                 'P' | 'p' => {
-                    push_hf_target(
-                        target,
-                        &page_num.to_string(),
-                        &mut left,
-                        &mut center,
-                        &mut right,
-                    );
                     i += 2;
+                    let mut p = i64::from(page_num);
+                    if i < chars.len() && (chars[i] == '+' || chars[i] == '-') {
+                        let sign = if chars[i] == '-' { -1i64 } else { 1i64 };
+                        let mut j = i + 1;
+                        let mut acc: i64 = 0;
+                        let mut has_digit = false;
+                        while j < chars.len() && chars[j].is_ascii_digit() {
+                            has_digit = true;
+                            acc = acc.saturating_mul(10) + i64::from(chars[j] as u32 - '0' as u32);
+                            j += 1;
+                        }
+                        if has_digit {
+                            p = (p + sign * acc).max(1);
+                            i = j;
+                        }
+                    }
+                    slots[target].text.push_str(&p.to_string());
                     continue;
                 }
                 'N' | 'n' => {
-                    push_hf_target(
-                        target,
-                        &total_pages.to_string(),
-                        &mut left,
-                        &mut center,
-                        &mut right,
-                    );
+                    slots[target].text.push_str(&total_pages.to_string());
                     i += 2;
                     continue;
                 }
-                'A' | 'a' => {
-                    push_hf_target(target, sheet_name, &mut left, &mut center, &mut right);
+                'A' | 'a' | 'F' | 'f' => {
+                    slots[target].text.push_str(sheet_name);
                     i += 2;
+                    continue;
+                }
+                'D' | 'd' => {
+                    slots[target].text.push_str(&cur_date);
+                    i += 2;
+                    continue;
+                }
+                'T' | 't' => {
+                    slots[target].text.push_str(&cur_time);
+                    i += 2;
+                    continue;
+                }
+                'Z' | 'z' | 'G' | 'g' => {
+                    // File path / picture placeholder omitted safely
+                    i += 2;
+                    continue;
+                }
+                'B' | 'b' => {
+                    slots[target].bold = !slots[target].bold;
+                    i += 2;
+                    continue;
+                }
+                'I' | 'i' => {
+                    slots[target].italic = !slots[target].italic;
+                    i += 2;
+                    continue;
+                }
+                'U' | 'u' | 'E' | 'e' | 'S' | 's' | 'X' | 'x' | 'Y' | 'y' => {
+                    i += 2;
+                    continue;
+                }
+                'K' | 'k' => {
+                    // &KRRGGBB hex color code
+                    if i + 8 <= chars.len() {
+                        let hex: String = chars[i + 2..i + 8].iter().collect();
+                        if hex.chars().all(|c| c.is_ascii_hexdigit())
+                            && let (Ok(r), Ok(g), Ok(b)) = (
+                                u8::from_str_radix(&hex[0..2], 16),
+                                u8::from_str_radix(&hex[2..4], 16),
+                                u8::from_str_radix(&hex[4..6], 16),
+                            )
+                        {
+                            slots[target].color = Rgba::rgb(r, g, b);
+                            i += 8;
+                            continue;
+                        }
+                    }
+                    i += 2;
+                    continue;
+                }
+                '"' => {
+                    // &"FontName,Bold Italic"
+                    let mut j = i + 2;
+                    while j < chars.len() && chars[j] != '"' {
+                        j += 1;
+                    }
+                    let spec: String = chars[i + 2..j].iter().collect();
+                    let mut parts = spec.split(',');
+                    if let Some(fam) = parts.next().map(str::trim)
+                        && !fam.is_empty()
+                        && fam != "-"
+                    {
+                        slots[target].font = fam.to_string();
+                    }
+                    if let Some(st) = parts.next().map(|s| s.to_ascii_lowercase()) {
+                        slots[target].bold = st.contains("bold");
+                        slots[target].italic = st.contains("italic") || st.contains("oblique");
+                    }
+                    i = if j < chars.len() { j + 1 } else { j };
+                    continue;
+                }
+                c if c.is_ascii_digit() => {
+                    // &12 font size in points (1..=3 digits)
+                    let mut j = i + 1;
+                    let mut num: u32 = 0;
+                    while j < chars.len() && chars[j].is_ascii_digit() && j < i + 4 {
+                        num = num * 10 + (chars[j] as u32 - '0' as u32);
+                        j += 1;
+                    }
+                    if (4..=72).contains(&num) {
+                        slots[target].size_pt = f64::from(num);
+                    }
+                    i = j;
                     continue;
                 }
                 '&' => {
-                    push_hf_target(target, "&", &mut left, &mut center, &mut right);
+                    slots[target].text.push('&');
                     i += 2;
                     continue;
                 }
@@ -3562,47 +3693,41 @@ fn emit_hf_line(
                 }
             }
         }
-        push_hf_target(
-            target,
-            &chars[i].to_string(),
-            &mut left,
-            &mut center,
-            &mut right,
-        );
+        slots[target].text.push(chars[i]);
         i += 1;
     }
 
-    let prefer_cjk = oxpage_font::is_cjk_family_name(font_name);
-    let loaded = fonts.resolve(font_name, false, false, prefer_cjk);
-    for (slot, text) in [(0u8, left), (1u8, center), (2u8, right)] {
-        if text.trim().is_empty() {
+    for (slot_idx, slot) in slots.into_iter().enumerate() {
+        if slot.text.trim().is_empty() {
             continue;
         }
-        let w = loaded.measure_text_pt(&text, sz);
-        let x = match slot {
-            0 => ml + 2.0,
-            1 => ml + ((page_w - ml - mr) - w) * 0.5,
-            _ => page_w - mr - w - 2.0,
-        };
-        cmds.push(SceneCmd::DrawText(SceneText {
-            text,
-            font: font_name.to_string(),
-            size_pt: sz,
-            color: Rgba::BLACK,
-            bold: false,
-            italic: false,
-            x_pt: x,
-            y_baseline_pt: y_pt,
-            width_pt: w,
-            transform: Affine2D::identity(),
-        }));
-    }
-}
-
-fn push_hf_target(target: u8, s: &str, left: &mut String, center: &mut String, right: &mut String) {
-    match target {
-        0 => left.push_str(s),
-        1 => center.push_str(s),
-        _ => right.push_str(s),
+        let prefer_cjk = oxpage_font::is_cjk_family_name(&slot.font)
+            || slot.text.chars().any(|c| (c as u32) >= 0x2E80);
+        let loaded = fonts.resolve(&slot.font, slot.bold, slot.italic, prefer_cjk);
+        let line_step = (slot.size_pt * 1.18).max(8.0);
+        for (line_i, line_txt) in slot.text.split('\n').enumerate() {
+            let trimmed = line_txt.trim_end_matches('\r');
+            if trimmed.trim().is_empty() {
+                continue;
+            }
+            let w = loaded.measure_text_pt(trimmed, slot.size_pt);
+            let x = match slot_idx {
+                0 => ml + 2.0,
+                1 => ml + ((page_w - ml - mr) - w) * 0.5,
+                _ => page_w - mr - w - 2.0,
+            };
+            cmds.push(SceneCmd::DrawText(SceneText {
+                text: trimmed.to_string(),
+                font: slot.font.clone(),
+                size_pt: slot.size_pt,
+                color: slot.color,
+                bold: slot.bold,
+                italic: slot.italic,
+                x_pt: x,
+                y_baseline_pt: y_pt + (line_i as f64) * line_step,
+                width_pt: w,
+                transform: Affine2D::identity(),
+            }));
+        }
     }
 }

@@ -31,7 +31,8 @@ use oxpage_table::{LaidOutTableRow, layout_table_with_options};
 use scene_emit::{
     border_edge_total_width, emit_comment_cards_scene, emit_page_borders_scene,
     emit_paragraph_box_scene, emit_ruby_annotations_scene, emit_shape_frame_scene,
-    emit_styled_line_scene, emit_table_border_scene,
+    emit_styled_line_scene, emit_table_border_scene, emit_vertical_lines_scene,
+    emit_watermark_text_scene,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -1470,7 +1471,60 @@ fn emit_non_textbox_shape(
             &mut page.scene_mid
         };
         emit_shape_frame_scene(shape, bbox_pt, target);
+        if shape.watermark_text.is_some() {
+            emit_watermark_text_scene(shape, bbox_pt, fonts, target);
+        }
     }
+}
+
+fn resolve_hf_shape_bbox(
+    shape: &DocxShape,
+    sec: &SectionProps,
+    ml: f64,
+    cw: f64,
+    para_top: f64,
+) -> [f64; 4] {
+    let page_w = twips_to_pt(sec.width_twips).max(72.0);
+    let page_h = twips_to_pt(sec.height_twips).max(72.0);
+    let mt = twips_to_pt(sec.margin_top);
+    let mb = twips_to_pt(sec.margin_bottom);
+    let w = shape.width_pt.max(if shape.watermark_text.is_some() {
+        (cw * 0.85).max(120.0)
+    } else {
+        16.0
+    });
+    let h = shape.height_pt.max(if shape.watermark_text.is_some() {
+        72.0
+    } else {
+        16.0
+    });
+    let x0 = if shape.h_align_center {
+        match shape.rel_h {
+            RelFrom::Page => (page_w - w) * 0.5,
+            _ => ml + (cw - w) * 0.5,
+        }
+    } else {
+        let base_x = match shape.rel_h {
+            RelFrom::Page => 0.0,
+            _ => ml,
+        };
+        base_x + shape.x_pt
+    };
+    let y0 = if shape.v_align_center {
+        match shape.rel_v {
+            RelFrom::Page => (page_h - h) * 0.5,
+            RelFrom::Margin => mt + ((page_h - mt - mb) - h) * 0.5,
+            _ => (page_h - h) * 0.5,
+        }
+    } else {
+        let base_y = match shape.rel_v {
+            RelFrom::Page => 0.0,
+            RelFrom::Margin => mt,
+            _ => para_top,
+        };
+        base_y + shape.y_pt
+    };
+    [x0, y0, x0 + w, y0 + h]
 }
 
 /// Lay out a textbox (`DocxShape` with `textbox_blocks`) and split it cleanly across pages
@@ -1487,7 +1541,11 @@ fn place_textbox_with_splitting(
     let x0 = bbox_pt[0];
     let x1 = bbox_pt[2].max(x0 + 16.0);
     let inner_x = x0 + pad;
-    let inner_w = (x1 - x0 - 2.0 * pad).max(12.0);
+    let inner_w = if shape.text_direction != TextDirection::Horizontal {
+        (bbox_pt[3] - bbox_pt[1] - 2.0 * pad).max(48.0)
+    } else {
+        (x1 - x0 - 2.0 * pad).max(12.0)
+    };
     let layout_opts = env.layout_opts();
 
     // Flatten textbox paragraphs into positioned lines (y relative to textbox content top = 0)
@@ -1556,6 +1614,46 @@ fn place_textbox_with_splitting(
 
     if tb_lines.is_empty() {
         emit_non_textbox_shape(env.doc, page, shape, bbox_pt, fonts);
+        return;
+    }
+
+    if shape.text_direction != TextDirection::Horizontal {
+        let frame_bbox = [
+            x0,
+            bbox_pt[1].max(page.eff_top_pt),
+            x1,
+            bbox_pt[1].max(page.eff_top_pt) + (bbox_pt[3] - bbox_pt[1]).max(24.0),
+        ];
+        emit_non_textbox_shape(env.doc, page, shape, frame_bbox, fonts);
+        if page.build_scene {
+            let owned: Vec<(LayoutLine, Vec<oxpage_layout::CharStyleSpan>)> = tb_lines
+                .iter()
+                .map(|pl| {
+                    (
+                        LayoutLine {
+                            line_index: 0,
+                            text: pl.text.clone(),
+                            x_start_pt: pl.x_start_pt,
+                            x_end_pt: pl.x_end_pt,
+                            y_baseline_pt: pl.baseline_from_top_pt,
+                            y_top_pt: 0.0,
+                            box_height_pt: pl.box_height_pt,
+                            chars: pl.chars.clone(),
+                        },
+                        pl.char_styles.clone(),
+                    )
+                })
+                .collect();
+            let refs: Vec<(&LayoutLine, &[oxpage_layout::CharStyleSpan])> =
+                owned.iter().map(|(l, s)| (l, s.as_slice())).collect();
+            emit_vertical_lines_scene(
+                &refs,
+                frame_bbox,
+                shape.text_direction,
+                fonts,
+                &mut page.scene_fg,
+            );
+        }
         return;
     }
 
@@ -1636,23 +1734,43 @@ fn emit_table_row(
                 tag: Some("math-rule".to_string()),
             });
         }
-        for sl in &row.styled_lines {
-            let mut lc = sl.line.clone();
-            lc.y_top_pt += y0;
-            lc.y_baseline_pt += y0;
-            for c in &mut lc.chars {
-                c.y_baseline_pt += y0;
+        let mut idx = 0usize;
+        while idx < row.styled_lines.len() {
+            let sl = &row.styled_lines[idx];
+            if sl.text_direction != TextDirection::Horizontal
+                && let Some(bb) = sl.cell_bbox_pt
+            {
+                let dir = sl.text_direction;
+                let mut group: Vec<(&LayoutLine, &[oxpage_layout::CharStyleSpan])> = Vec::new();
+                while idx < row.styled_lines.len()
+                    && row.styled_lines[idx].text_direction == dir
+                    && row.styled_lines[idx].cell_bbox_pt == Some(bb)
+                {
+                    let cur = &row.styled_lines[idx];
+                    group.push((&cur.line, cur.char_styles.as_slice()));
+                    idx += 1;
+                }
+                let abs_bb = [bb[0], bb[1] + y0, bb[2], bb[3] + y0];
+                emit_vertical_lines_scene(&group, abs_bb, dir, fonts, &mut page.scene_fg);
+            } else {
+                let mut lc = sl.line.clone();
+                lc.y_top_pt += y0;
+                lc.y_baseline_pt += y0;
+                for c in &mut lc.chars {
+                    c.y_baseline_pt += y0;
+                }
+                emit_styled_line_scene(
+                    &lc,
+                    &sl.char_styles,
+                    None,
+                    lc.x_start_pt,
+                    (lc.x_end_pt - lc.x_start_pt).max(1.0),
+                    fonts,
+                    &mut page.scene_bg,
+                    &mut page.scene_fg,
+                );
+                idx += 1;
             }
-            emit_styled_line_scene(
-                &lc,
-                &sl.char_styles,
-                None,
-                lc.x_start_pt,
-                (lc.x_end_pt - lc.x_start_pt).max(1.0),
-                fonts,
-                &mut page.scene_bg,
-                &mut page.scene_fg,
-            );
         }
     }
 
@@ -2355,11 +2473,100 @@ fn layout_header_for_rid(
                         &mut bg_cmds,
                         &mut fg_cmds,
                     );
+                    for im in &pl.inline_images {
+                        let bb = [
+                            im.bbox_pt[0],
+                            im.bbox_pt[1] + yb,
+                            im.bbox_pt[2],
+                            im.bbox_pt[3] + yb,
+                        ];
+                        if let Some(ref rid) = im.rid {
+                            let target = if im.behind_doc {
+                                &mut bg_cmds
+                            } else {
+                                &mut fg_cmds
+                            };
+                            target.push(SceneCmd::DrawImage {
+                                bbox_pt: bb,
+                                transform: Affine2D::identity(),
+                                crop: [0.0; 4],
+                                alpha: 1.0,
+                                grayscale: false,
+                                clip_ops: None,
+                                media_key: rid.clone(),
+                            });
+                        }
+                    }
+                    for ishp in &pl.inline_shapes {
+                        let bb = [
+                            ishp.bbox_pt[0],
+                            ishp.bbox_pt[1] + yb,
+                            ishp.bbox_pt[2],
+                            ishp.bbox_pt[3] + yb,
+                        ];
+                        let target = if ishp.shape.behind_doc || ishp.shape.watermark_text.is_some()
+                        {
+                            &mut bg_cmds
+                        } else {
+                            &mut fg_cmds
+                        };
+                        emit_shape_frame_scene(&ishp.shape, bb, target);
+                        if ishp.shape.watermark_text.is_some() {
+                            emit_watermark_text_scene(&ishp.shape, bb, fonts, target);
+                        }
+                    }
                 }
                 if !ll.chars.is_empty() {
                     out.push(ll);
                 }
                 y += pl.box_height_pt;
+            }
+            if build_scene {
+                for drw in &lp.floating_drawings {
+                    let (im, _) = place_floating_drawing_with_polygon(
+                        drw,
+                        None,
+                        ml,
+                        ml,
+                        twips_to_pt(sec.margin_top),
+                        p_top,
+                    );
+                    if let Some(ref rid) = im.rid {
+                        let target = if drw.behind_doc {
+                            &mut bg_cmds
+                        } else {
+                            &mut fg_cmds
+                        };
+                        let tf = if drw.rot_deg.abs() > 1e-4 {
+                            let cx = (im.bbox_pt[0] + im.bbox_pt[2]) * 0.5;
+                            let cy = (im.bbox_pt[1] + im.bbox_pt[3]) * 0.5;
+                            Affine2D::around_center(cx, cy, drw.rot_deg, false, false)
+                        } else {
+                            Affine2D::identity()
+                        };
+                        target.push(SceneCmd::DrawImage {
+                            bbox_pt: im.bbox_pt,
+                            transform: tf,
+                            crop: [drw.crop_left, 0.0, 0.0, 0.0],
+                            alpha: 1.0,
+                            grayscale: false,
+                            clip_ops: None,
+                            media_key: rid.clone(),
+                        });
+                    }
+                }
+                for sh in &lp.floating_shapes {
+                    let bb = resolve_hf_shape_bbox(sh, sec, ml, cw, p_top);
+                    let target = if sh.behind_doc || sh.watermark_text.is_some() {
+                        &mut bg_cmds
+                    } else {
+                        &mut fg_cmds
+                    };
+                    emit_shape_frame_scene(sh, bb, target);
+                    if sh.watermark_text.is_some() {
+                        emit_watermark_text_scene(sh, bb, fonts, target);
+                    }
+                }
             }
             if build_scene && (ppr.borders.has_any() || lp.para_shading.is_some()) {
                 let p_bot = y.max(p_top + 12.0);
@@ -4351,6 +4558,208 @@ mod tests {
         assert!(
             has_start && has_check,
             "grouped shape textbox labels must render"
+        );
+    }
+
+    #[test]
+    fn renders_docx_header_vml_watermark_header_logo_and_vertical_table_and_textbox() {
+        use std::io::Write;
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut cursor);
+            let opts = zip::write::SimpleFileOptions::default();
+
+            // Minimal 1x1 PNG header logo
+            let tiny_png: &[u8] = &[
+                0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+                0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+                0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08,
+                0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D,
+                0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+            ];
+
+            zip.start_file("word/_rels/document.xml.rels", opts)
+                .unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdHdr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>
+</Relationships>"#,
+            )
+            .unwrap();
+
+            zip.start_file("word/_rels/header1.xml.rels", opts).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/>
+</Relationships>"#,
+            )
+            .unwrap();
+
+            zip.start_file("word/media/logo.png", opts).unwrap();
+            zip.write_all(tiny_png).unwrap();
+
+            // Header containing BOTH a diagonal VML WordArt watermark and a header logo image
+            zip.start_file("word/header1.xml", opts).unwrap();
+            zip.write_all(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+       xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+       xmlns:v="urn:schemas-microsoft-com:vml">
+  <w:p>
+    <w:r>
+      <w:pict>
+        <v:shape id="PowerPlusWaterMarkObject1"
+                 style="position:absolute;width:420pt;height:110pt;rotation:315;z-index:-251654144;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin"
+                 fillcolor="silver" stroked="f">
+          <v:fill opacity=".5"/>
+          <v:textpath style="font-family:&quot;SimSun&quot;;font-size:1pt" string="内部机密"/>
+        </v:shape>
+      </w:pict>
+    </w:r>
+    <w:r>
+      <w:pict>
+        <v:shape id="Logo" style="position:absolute;width:40pt;height:20pt;margin-left:0pt;margin-top:0pt">
+          <v:imagedata r:id="rId1"/>
+        </v:shape>
+      </w:pict>
+    </w:r>
+  </w:p>
+</w:hdr>"#
+                    .as_bytes(),
+            )
+            .unwrap();
+
+            // Body with vertical table cells (tbRl CJK + btLr Latin) & eaVert vertical DrawingML textbox
+            zip.start_file("word/document.xml", opts).unwrap();
+            zip.write_all(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+            xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+            xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+  <w:body>
+    <w:p><w:r><w:t>正文内容</w:t></w:r></w:p>
+    <w:tbl>
+      <w:tblGrid><w:gridCol w:w="1200"/><w:gridCol w:w="1200"/></w:tblGrid>
+      <w:tr>
+        <w:tc>
+          <w:tcPr><w:textDirection w:val="tbRl"/></w:tcPr>
+          <w:p><w:r><w:t>竖排公文</w:t></w:r></w:p>
+        </w:tc>
+        <w:tc>
+          <w:tcPr><w:textDirection w:val="btLr"/></w:tcPr>
+          <w:p><w:r><w:t>KPI</w:t></w:r></w:p>
+        </w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:p>
+      <w:r>
+        <w:drawing>
+          <wp:inline>
+            <wp:extent cx="914400" cy="1828800"/>
+            <a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+              <wps:wsp>
+                <wps:spPr><a:prstGeom prst="rect"/></wps:spPr>
+                <wps:txbx><w:txbxContent><w:p><w:r><w:t>侧栏</w:t></w:r></w:p></w:txbxContent></wps:txbx>
+                <wps:bodyPr vert="eaVert"/>
+              </wps:wsp>
+            </a:graphicData></a:graphic>
+          </wp:inline>
+        </w:drawing>
+      </w:r>
+    </w:p>
+    <w:sectPr><w:headerReference w:type="default" r:id="rIdHdr"/></w:sectPr>
+  </w:body>
+</w:document>"#
+                    .as_bytes(),
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+
+        let doc = oxpage_docx::parse_docx_bytes(&cursor.into_inner()).expect("parse docx");
+        assert!(
+            doc.media.contains_key("rIdHdr:rId1"),
+            "header local .rels image must be namespaced into doc.media"
+        );
+
+        let mut fonts = FontManager::new();
+        let (_layout, scene) =
+            paginate_core(&doc, &mut fonts, DocxPaginationOptions::default(), true);
+        let cmds = &scene.expect("scene").pages[0].cmds;
+
+        // 1. Diagonal translucent watermark emitted BEFORE body text
+        let wm_pos = cmds.iter().position(|c| {
+            matches!(
+                c,
+                SceneCmd::DrawText(t)
+                    if t.text == "内部机密"
+                        && t.color.a < 200
+                        && t.transform != Affine2D::identity()
+            )
+        });
+        let body_pos = cmds
+            .iter()
+            .position(|c| matches!(c, SceneCmd::DrawText(t) if t.text.contains("正文")));
+        assert!(
+            wm_pos.is_some() && body_pos.is_some() && wm_pos < body_pos,
+            "watermark must render translucent & rotated behind body text"
+        );
+
+        // 2. Header logo DrawImage emitted with namespaced media key
+        assert!(
+            cmds.iter().any(|c| matches!(
+                c,
+                SceneCmd::DrawImage { media_key, .. } if media_key == "rIdHdr:rId1"
+            )),
+            "header logo image must render"
+        );
+
+        // 3. Vertical tbRl CJK cell characters stack vertically (increasing y_baseline_pt)
+        let v_ys: Vec<f64> = cmds
+            .iter()
+            .filter_map(|c| match c {
+                SceneCmd::DrawText(t) if matches!(t.text.as_str(), "竖" | "排" | "公" | "文") => {
+                    Some(t.y_baseline_pt)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(v_ys.len(), 4);
+        assert!(
+            v_ys[0] < v_ys[1] && v_ys[1] < v_ys[2] && v_ys[2] < v_ys[3],
+            "tbRl vertical table cell characters must flow top-to-bottom: {v_ys:?}"
+        );
+
+        // 4. Vertical btLr rotated cell glyphs carry non-identity -90° affine transform
+        let rotated_kpi = cmds.iter().any(|c| {
+            matches!(
+                c,
+                SceneCmd::DrawText(t) if t.text == "K" && t.transform != Affine2D::identity()
+            )
+        });
+        assert!(
+            rotated_kpi,
+            "btLr cell text must have -90° rotation transform"
+        );
+
+        // 5. eaVert textbox glyphs stack vertically
+        let tb_ys: Vec<f64> = cmds
+            .iter()
+            .filter_map(|c| match c {
+                SceneCmd::DrawText(t) if matches!(t.text.as_str(), "侧" | "栏") => {
+                    Some(t.y_baseline_pt)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tb_ys.len(), 2);
+        assert!(
+            tb_ys[0] < tb_ys[1],
+            "eaVert vertical textbox characters must flow top-to-bottom: {tb_ys:?}"
         );
     }
 }

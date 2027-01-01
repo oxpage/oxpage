@@ -3677,6 +3677,24 @@ fn parse_table_xml(bytes: &[u8], part_path: &str) -> Result<Option<WorksheetTabl
     Ok(tbl)
 }
 
+fn is_pivot_subtotal_type(t: &str) -> bool {
+    matches!(
+        t,
+        "default"
+            | "sum"
+            | "countA"
+            | "avg"
+            | "max"
+            | "min"
+            | "product"
+            | "count"
+            | "stdDev"
+            | "stdDevP"
+            | "var"
+            | "varP"
+    )
+}
+
 fn parse_pivot_table_xml(
     bytes: &[u8],
     part_path: &str,
@@ -3686,41 +3704,128 @@ fn parse_pivot_table_xml(
     let mut buf = Vec::new();
     let mut pt = PivotTableView::default();
     let mut has_location = false;
+    let mut in_row_items = false;
+    let mut in_col_items = false;
+    let mut row_item_idx: u32 = 0;
+    let mut col_item_idx: u32 = 0;
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                match local_name_bytes(e.name().as_ref()) {
-                    b"pivotTableDefinition" => {
-                        if let Some(name) = attr_val(&e, "name") {
-                            pt.name = name;
-                        }
+            Ok(Event::Start(e)) => match local_name_bytes(e.name().as_ref()) {
+                b"pivotTableDefinition" => {
+                    if let Some(name) = attr_val(&e, "name") {
+                        pt.name = name;
                     }
-                    b"location" => {
-                        if let Some(loc) = attr_val(&e, "ref").and_then(|s| parse_range_ref(&s)) {
-                            pt.location = loc;
-                            pt.first_header_row = attr_val(&e, "firstHeaderRow")
-                                .and_then(|v| v.parse::<u32>().ok())
-                                .unwrap_or(0);
-                            pt.first_data_row = attr_val(&e, "firstDataRow")
-                                .and_then(|v| v.parse::<u32>().ok())
-                                .unwrap_or(1);
-                            pt.first_data_col = attr_val(&e, "firstDataCol")
-                                .and_then(|v| v.parse::<u32>().ok())
-                                .unwrap_or(1);
-                            has_location = true;
-                        }
-                    }
-                    b"pivotTableStyleInfo" => {
-                        pt.style_name = attr_val(&e, "name").unwrap_or_default();
-                        pt.show_row_headers = attr_bool(&e, "showRowHeaders").unwrap_or(true);
-                        pt.show_col_headers = attr_bool(&e, "showColHeaders").unwrap_or(true);
-                        pt.show_row_stripes = attr_bool(&e, "showRowStripes").unwrap_or(false);
-                        pt.show_col_stripes = attr_bool(&e, "showColStripes").unwrap_or(false);
-                    }
-                    _ => {}
                 }
-            }
+                b"location" => {
+                    if let Some(loc) = attr_val(&e, "ref").and_then(|s| parse_range_ref(&s)) {
+                        pt.location = loc;
+                        pt.first_header_row = attr_val(&e, "firstHeaderRow")
+                            .and_then(|v| v.parse::<u32>().ok())
+                            .unwrap_or(0);
+                        pt.first_data_row = attr_val(&e, "firstDataRow")
+                            .and_then(|v| v.parse::<u32>().ok())
+                            .unwrap_or(1);
+                        pt.first_data_col = attr_val(&e, "firstDataCol")
+                            .and_then(|v| v.parse::<u32>().ok())
+                            .unwrap_or(1);
+                        has_location = true;
+                    }
+                }
+                b"pivotTableStyleInfo" => {
+                    pt.style_name = attr_val(&e, "name").unwrap_or_default();
+                    pt.show_row_headers = attr_bool(&e, "showRowHeaders").unwrap_or(true);
+                    pt.show_col_headers = attr_bool(&e, "showColHeaders").unwrap_or(true);
+                    pt.show_row_stripes = attr_bool(&e, "showRowStripes").unwrap_or(false);
+                    pt.show_col_stripes = attr_bool(&e, "showColStripes").unwrap_or(false);
+                    pt.show_last_column = attr_bool(&e, "showLastColumn").unwrap_or(false);
+                }
+                b"rowItems" => {
+                    in_row_items = true;
+                    row_item_idx = 0;
+                }
+                b"colItems" => {
+                    in_col_items = true;
+                    col_item_idx = 0;
+                }
+                b"i" if in_row_items => {
+                    if let Some(t) = attr_val(&e, "t") {
+                        if t == "grand" {
+                            pt.grand_total_row_offsets.push(row_item_idx);
+                        } else if is_pivot_subtotal_type(&t) {
+                            pt.subtotal_row_offsets.push(row_item_idx);
+                        }
+                    }
+                    row_item_idx += 1;
+                }
+                b"i" if in_col_items => {
+                    if let Some(t) = attr_val(&e, "t") {
+                        if t == "grand" {
+                            pt.grand_total_col_offsets.push(col_item_idx);
+                        } else if is_pivot_subtotal_type(&t) {
+                            pt.subtotal_col_offsets.push(col_item_idx);
+                        }
+                    }
+                    col_item_idx += 1;
+                }
+                _ => {}
+            },
+            Ok(Event::Empty(e)) => match local_name_bytes(e.name().as_ref()) {
+                b"pivotTableDefinition" => {
+                    if let Some(name) = attr_val(&e, "name") {
+                        pt.name = name;
+                    }
+                }
+                b"location" => {
+                    if let Some(loc) = attr_val(&e, "ref").and_then(|s| parse_range_ref(&s)) {
+                        pt.location = loc;
+                        pt.first_header_row = attr_val(&e, "firstHeaderRow")
+                            .and_then(|v| v.parse::<u32>().ok())
+                            .unwrap_or(0);
+                        pt.first_data_row = attr_val(&e, "firstDataRow")
+                            .and_then(|v| v.parse::<u32>().ok())
+                            .unwrap_or(1);
+                        pt.first_data_col = attr_val(&e, "firstDataCol")
+                            .and_then(|v| v.parse::<u32>().ok())
+                            .unwrap_or(1);
+                        has_location = true;
+                    }
+                }
+                b"pivotTableStyleInfo" => {
+                    pt.style_name = attr_val(&e, "name").unwrap_or_default();
+                    pt.show_row_headers = attr_bool(&e, "showRowHeaders").unwrap_or(true);
+                    pt.show_col_headers = attr_bool(&e, "showColHeaders").unwrap_or(true);
+                    pt.show_row_stripes = attr_bool(&e, "showRowStripes").unwrap_or(false);
+                    pt.show_col_stripes = attr_bool(&e, "showColStripes").unwrap_or(false);
+                    pt.show_last_column = attr_bool(&e, "showLastColumn").unwrap_or(false);
+                }
+                b"i" if in_row_items => {
+                    if let Some(t) = attr_val(&e, "t") {
+                        if t == "grand" {
+                            pt.grand_total_row_offsets.push(row_item_idx);
+                        } else if is_pivot_subtotal_type(&t) {
+                            pt.subtotal_row_offsets.push(row_item_idx);
+                        }
+                    }
+                    row_item_idx += 1;
+                }
+                b"i" if in_col_items => {
+                    if let Some(t) = attr_val(&e, "t") {
+                        if t == "grand" {
+                            pt.grand_total_col_offsets.push(col_item_idx);
+                        } else if is_pivot_subtotal_type(&t) {
+                            pt.subtotal_col_offsets.push(col_item_idx);
+                        }
+                    }
+                    col_item_idx += 1;
+                }
+                _ => {}
+            },
+            Ok(Event::End(e)) => match local_name_bytes(e.name().as_ref()) {
+                b"rowItems" => in_row_items = false,
+                b"colItems" => in_col_items = false,
+                _ => {}
+            },
             Ok(Event::Eof) => break,
             Err(e) => {
                 return Err(XlsxError::Xml {

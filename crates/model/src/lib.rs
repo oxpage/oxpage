@@ -503,6 +503,17 @@ pub enum ShapeKind {
     Image,
 }
 
+/// Text flow orientation for DOCX table cells (`<w:textDirection>`) and DrawingML/VML textboxes (`<a:bodyPr vert="...">`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TextDirection {
+    #[default]
+    Horizontal,
+    /// East-Asian vertical top-to-bottom, right-to-left (`tbRl`, `tbRlV`, `eaVert`, `vert`, `wordArtVert`).
+    VerticalTbRl,
+    /// Rotated vertical bottom-to-top, left-to-right (`btLr`, `vert270`).
+    VerticalBtLr,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DocxShape {
     pub kind: ShapeKind,
@@ -550,6 +561,24 @@ pub struct DocxShape {
     /// Child shapes for `<wpg:wgp>` DrawingML group shapes (coordinates in points relative to group origin).
     #[serde(default)]
     pub children: Vec<DocxShape>,
+    /// Textbox text direction (`<a:bodyPr vert="...">` or VML `layout-flow:vertical-ideographic`).
+    #[serde(default)]
+    pub text_direction: TextDirection,
+    /// VML `<v:textpath string="..."/>` WordArt watermark text (used by Word/WPS header watermarks).
+    #[serde(default)]
+    pub watermark_text: Option<String>,
+    /// VML `<v:textpath style="font-family:..."/>` font family name.
+    #[serde(default)]
+    pub watermark_font: Option<String>,
+    /// Optional fill opacity `0.0..=1.0` from `<v:fill opacity="..."/>`.
+    #[serde(default)]
+    pub fill_opacity: Option<f64>,
+    /// Center horizontally relative to `rel_h` (`mso-position-horizontal:center` or `<wp:align>center</wp:align>`).
+    #[serde(default)]
+    pub h_align_center: bool,
+    /// Center vertically relative to `rel_v` (`mso-position-vertical:center` or `<wp:align>center</wp:align>`).
+    #[serde(default)]
+    pub v_align_center: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -831,6 +860,8 @@ pub struct TableCell {
     pub vmerge: VMerge,
     #[serde(default)]
     pub valign: CellVAlign,
+    #[serde(default)]
+    pub text_direction: TextDirection,
     pub blocks: Vec<Block>,
     #[serde(default)]
     pub shading_fill: Option<String>,

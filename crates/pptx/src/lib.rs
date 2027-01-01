@@ -3234,4 +3234,111 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn test_pptx_wordart_gradient_fill_outline_and_run_effects() {
+        let pres_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+  <p:sldSz cx="9144000" cy="5143500"/>
+</p:presentation>"#;
+
+        let pres_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+</Relationships>"#;
+
+        let slide_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+       xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <p:cSld><p:spTree>
+    <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
+    <p:sp>
+      <p:nvSpPr><p:cNvPr id="2" name="WordArtTitle"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="457200" y="457200"/><a:ext cx="8229600" cy="1828800"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+      <p:txBody>
+        <a:bodyPr/>
+        <a:p>
+          <a:r>
+            <a:rPr lang="en-US" sz="4800" b="1">
+              <a:gradFill>
+                <a:gsLst>
+                  <a:gs pos="0"><a:srgbClr val="2563EB"/></a:gs>
+                  <a:gs pos="100000"><a:srgbClr val="10B981"/></a:gs>
+                </a:gsLst>
+                <a:lin ang="0" scaled="1"/>
+              </a:gradFill>
+              <a:ln w="12700"><a:solidFill><a:srgbClr val="0F172A"/></a:solidFill></a:ln>
+              <a:effectLst>
+                <a:outerShdw blurRad="38100" dist="25400" dir="2700000"><a:srgbClr val="000000"><a:alpha val="45000"/></a:srgbClr></a:outerShdw>
+                <a:glow rad="50800"><a:srgbClr val="38BDF8"/></a:glow>
+              </a:effectLst>
+            </a:rPr>
+            <a:t>OXPAGE</a:t>
+          </a:r>
+        </a:p>
+        <a:p>
+          <a:r>
+            <a:rPr lang="en-US" sz="2400">
+              <a:solidFill><a:srgbClr val="1E293B"/></a:solidFill>
+              <a:effectLst>
+                <a:outerShdw blurRad="25400" dist="12700" dir="2700000"><a:srgbClr val="000000"/></a:outerShdw>
+              </a:effectLst>
+            </a:rPr>
+            <a:t>ShadowSub</a:t>
+          </a:r>
+        </a:p>
+      </p:txBody>
+    </p:sp>
+  </p:spTree></p:cSld>
+</p:sld>"#;
+
+        let bytes = make_zip(&[
+            ("ppt/presentation.xml", pres_xml),
+            ("ppt/_rels/presentation.xml.rels", pres_rels),
+            ("ppt/slides/slide1.xml", slide_xml),
+        ]);
+        let doc = parse_pptx_bytes(&bytes).expect("parse wordart pptx");
+        let mut fonts = FontManager::new();
+        let res = layout_presentation(&doc, &mut fonts);
+        let cmds = &res.scene.pages[0].cmds;
+
+        let has_grad_text_fill = cmds.iter().any(|c| {
+            matches!(
+                c,
+                oxpage_model::SceneCmd::FillPath {
+                    fill: oxpage_model::FillStyle::LinearGradient { stops, .. },
+                    tag: Some(t),
+                    ..
+                } if t == "wordart_text_fill" && stops.len() == 2
+            )
+        });
+        let has_text_outline = cmds.iter().any(|c| {
+            matches!(
+                c,
+                oxpage_model::SceneCmd::StrokePath { tag: Some(t), .. } if t == "wordart_text_outline"
+            )
+        });
+        let push_count = cmds
+            .iter()
+            .filter(|c| matches!(c, oxpage_model::SceneCmd::PushEffectLayer { .. }))
+            .count();
+        let pop_count = cmds
+            .iter()
+            .filter(|c| matches!(c, oxpage_model::SceneCmd::PopEffectLayer))
+            .count();
+        let has_shadow_sub = cmds
+            .iter()
+            .any(|c| matches!(c, oxpage_model::SceneCmd::DrawText(t) if t.text == "ShadowSub"));
+
+        assert!(has_grad_text_fill, "gradient WordArt fill path must emit");
+        assert!(has_text_outline, "WordArt text outline stroke must emit");
+        assert_eq!(
+            push_count, 3,
+            "2 effects on WordArt + 1 shadow on ShadowSub"
+        );
+        assert_eq!(push_count, pop_count, "effect layers must be balanced");
+        assert!(has_shadow_sub, "shadow-only run must keep DrawText");
+    }
 }

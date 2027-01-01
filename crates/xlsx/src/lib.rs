@@ -2440,4 +2440,101 @@ mod tests {
             .count();
         assert_eq!(tiles, 4, "all 4 hydrated treemap leaves must render");
     }
+
+    #[test]
+    fn test_xlsx_multilevel_pivot_styles_and_rich_header_footer_codes() {
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut cursor);
+            let opts = zip::write::SimpleFileOptions::default();
+
+            zip.start_file("xl/workbook.xml", opts).unwrap();
+            zip.write_all(
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Summary" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+            )
+            .unwrap();
+            zip.start_file("xl/_rels/workbook.xml.rels", opts).unwrap();
+            zip.write_all(
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            )
+            .unwrap();
+            zip.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+            zip.write_all(
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                  <sheetData>
+                    <row r="1"><c r="A1" t="inlineStr"><is><t>Region</t></is></c><c r="B1" t="inlineStr"><is><t>Q1</t></is></c><c r="C1" t="inlineStr"><is><t>Total</t></is></c></row>
+                    <row r="2"><c r="A2" t="inlineStr"><is><t>East</t></is></c><c r="B2"><v>100</v></c><c r="C2"><v>100</v></c></row>
+                    <row r="3"><c r="A3" t="inlineStr"><is><t>East Subtotal</t></is></c><c r="B3"><v>100</v></c><c r="C3"><v>100</v></c></row>
+                    <row r="4"><c r="A4" t="inlineStr"><is><t>Grand Total</t></is></c><c r="B4"><v>100</v></c><c r="C4"><v>100</v></c></row>
+                  </sheetData>
+                  <headerFooter>
+                    <oddHeader>&amp;L&amp;"Arial,Bold"&amp;14&amp;K1E40AF&amp;A&amp;C&amp;D &amp;T&amp;RPage &amp;P+1 / &amp;N</oddHeader>
+                  </headerFooter>
+                </worksheet>"#
+                    .as_bytes(),
+            )
+            .unwrap();
+            zip.start_file("xl/worksheets/_rels/sheet1.xml.rels", opts)
+                .unwrap();
+            zip.write_all(
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="rIdPt1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable" Target="../pivotTables/pivotTable1.xml"/>
+                </Relationships>"#,
+            )
+            .unwrap();
+            zip.start_file("xl/pivotTables/pivotTable1.xml", opts)
+                .unwrap();
+            zip.write_all(
+                br#"<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="RevPivot" cacheId="1">
+                  <location ref="A1:C4" firstHeaderRow="0" firstDataRow="1" firstDataCol="1"/>
+                  <rowItems count="3">
+                    <i><x v="0"/></i>
+                    <i t="default"><x v="0"/></i>
+                    <i t="grand"><x v="0"/></i>
+                  </rowItems>
+                  <colItems count="2">
+                    <i><x v="0"/></i>
+                    <i t="grand"><x v="0"/></i>
+                  </colItems>
+                  <pivotTableStyleInfo name="PivotStyleMedium9" showRowHeaders="1" showColHeaders="1" showRowStripes="1" showLastColumn="1"/>
+                </pivotTableDefinition>"#,
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+
+        let wb = parse_xlsx_bytes(&cursor.into_inner()).expect("parse pivot & hf xlsx");
+        let pt = &wb.sheets[0].pivot_tables[0];
+        assert_eq!(pt.subtotal_row_offsets, vec![1]);
+        assert_eq!(pt.grand_total_row_offsets, vec![2]);
+        assert_eq!(pt.grand_total_col_offsets, vec![1]);
+
+        // Verify Medium style header (white bold text on solid accent), subtotal row, grand total row, grand total col
+        let hdr_style = resolve_cell_style(&wb, &wb.sheets[0], CellCoord::new(0, 0), 0);
+        assert!(hdr_style.bold && hdr_style.font_color == Rgba::WHITE);
+        let sub_style = resolve_cell_style(&wb, &wb.sheets[0], CellCoord::new(2, 1), 0);
+        assert!(sub_style.bold && sub_style.border.top.style == BorderStyleKind::Thin);
+        let grand_style = resolve_cell_style(&wb, &wb.sheets[0], CellCoord::new(3, 1), 0);
+        assert!(grand_style.bold && grand_style.border.bottom.style == BorderStyleKind::Double);
+        let grand_col = resolve_cell_style(&wb, &wb.sheets[0], CellCoord::new(1, 2), 0);
+        assert!(grand_col.bold);
+
+        // Verify rich header/footer formatting codes (&"Arial,Bold", &14, &K1E40AF, &A, &D, &T, &P+1, &N)
+        let mut fonts = FontManager::new();
+        let res = layout_workbook_print(&wb, &mut fonts);
+        let cmds = &res.scene.pages[0].cmds;
+        let left_hdr = cmds.iter().find_map(|c| match c {
+            SceneCmd::DrawText(t) if t.text == "Summary" => Some(t),
+            _ => None,
+        });
+        let lt = left_hdr.expect("left header sheet name must render");
+        assert!(lt.bold);
+        assert!((lt.size_pt - 14.0).abs() < 1e-6);
+        assert_eq!(lt.color, Rgba::rgb(0x1E, 0x40, 0xAF));
+
+        let right_hdr = cmds
+            .iter()
+            .any(|c| matches!(c, SceneCmd::DrawText(t) if t.text == "Page 2 / 1"));
+        assert!(right_hdr, "&P+1 offset must render Page 2 / 1 on page 1");
+    }
 }

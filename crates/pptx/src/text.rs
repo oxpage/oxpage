@@ -6,17 +6,19 @@
 
 use crate::geometry::{affine_rotation_deg, emu_to_pt, is_pure_translation, rot_60k_to_deg};
 use crate::model::{
-    AutoFitMode, BodyProps, BulletSpec, LaidOutChar, LaidOutTextLine, RunProps, SpacingValue,
-    TabStopAlign, TabStopDef, TextAlign, TextAnchor, TextBody, TextVert, TextWrap, ThemeData,
+    AutoFitMode, BodyProps, BulletSpec, EffectList, LaidOutChar, LaidOutTextLine, PptxFill,
+    RunProps, SpacingValue, TabStopAlign, TabStopDef, TextAlign, TextAnchor, TextBody, TextVert,
+    TextWrap, ThemeData,
 };
 use crate::theme::{
-    InheritedShapeContext, merge_run_props, resolve_color, resolve_para_props_chain,
-    resolve_theme_font_for_char,
+    InheritedShapeContext, merge_run_props, resolve_color, resolve_fill, resolve_line,
+    resolve_para_props_chain, resolve_theme_font_for_char,
 };
 use oxpage_font::{FontManager, FontOutlineOp, is_cjk_char};
 use oxpage_math::{MathBox, MathStyleLevel, layout_omml};
 use oxpage_model::{
-    Affine2D, FillStyle, PathOp, Rgba, SceneCmd, SceneText, StrokeStyle, compute_path_bbox,
+    Affine2D, FillStyle, PathOp, Rgba, SceneCmd, SceneEffect, SceneText, StrokeStyle,
+    compute_path_bbox,
 };
 use std::collections::HashMap;
 use std::f64::consts::PI;
@@ -59,6 +61,68 @@ struct ResolvedChar {
     baseline_shift_pt: f64,
     is_tab: bool,
     math_box: Option<MathBox>,
+    /// Non-zero id grouping characters from a single rich WordArt run (`gradFill` / `ln` / `effectLst`).
+    rich_run_id: u32,
+    rich_fill: Option<FillStyle>,
+    rich_outline: Option<StrokeStyle>,
+    rich_effects: Vec<SceneEffect>,
+}
+
+fn build_run_scene_effects(
+    effects: &EffectList,
+    theme: &ThemeData,
+    clr_map: &HashMap<String, String>,
+) -> Vec<SceneEffect> {
+    let mut out = Vec::new();
+    if let Some(ref shdw) = effects.outer_shadow {
+        out.push(SceneEffect::OuterShadow {
+            blur_pt: emu_to_pt(shdw.blur_rad_emu).max(0.0),
+            dist_pt: emu_to_pt(shdw.dist_emu).max(0.0),
+            dir_deg: shdw.dir_60k as f64 / 60000.0,
+            color: shdw
+                .color
+                .as_ref()
+                .map(|c| resolve_color(c, theme, clr_map))
+                .unwrap_or(Rgba::new(0, 0, 0, 102)),
+        });
+    }
+    if let Some(ref shdw) = effects.inner_shadow {
+        out.push(SceneEffect::InnerShadow {
+            blur_pt: emu_to_pt(shdw.blur_rad_emu).max(0.0),
+            dist_pt: emu_to_pt(shdw.dist_emu).max(0.0),
+            dir_deg: shdw.dir_60k as f64 / 60000.0,
+            color: shdw
+                .color
+                .as_ref()
+                .map(|c| resolve_color(c, theme, clr_map))
+                .unwrap_or(Rgba::new(0, 0, 0, 128)),
+        });
+    }
+    if let Some(ref glow) = effects.glow {
+        out.push(SceneEffect::Glow {
+            rad_pt: emu_to_pt(glow.rad_emu).max(0.0),
+            color: glow
+                .color
+                .as_ref()
+                .map(|c| resolve_color(c, theme, clr_map))
+                .unwrap_or(Rgba::new(255, 192, 0, 128)),
+        });
+    }
+    if let Some(se_emu) = effects.soft_edge_emu {
+        out.push(SceneEffect::SoftEdge {
+            rad_pt: emu_to_pt(se_emu).max(0.0),
+        });
+    }
+    if let Some(ref refl) = effects.reflection {
+        out.push(SceneEffect::Reflection {
+            blur_pt: emu_to_pt(refl.blur_rad_emu).max(0.0),
+            dist_pt: emu_to_pt(refl.dist_emu).max(0.0),
+            start_alpha: refl.start_alpha,
+            end_alpha: refl.end_alpha,
+            fade_dir_deg: refl.fade_dir_60k as f64 / 60000.0,
+        });
+    }
+    out
 }
 
 #[derive(Debug, Clone)]
@@ -277,6 +341,30 @@ fn measure_chars(
         text
     };
 
+    let rich_fill = rpr.fill.as_ref().and_then(|f| match f {
+        PptxFill::LinearGradient { .. }
+        | PptxFill::RadialGradient { .. }
+        | PptxFill::PathGradient { .. }
+        | PptxFill::Pattern { .. } => {
+            let resolved = resolve_fill(f, theme, clr_map);
+            if matches!(resolved, FillStyle::None) {
+                None
+            } else {
+                Some(resolved)
+            }
+        }
+        _ => None,
+    });
+    let rich_outline = rpr
+        .outline
+        .as_ref()
+        .and_then(|ln| resolve_line(ln, None, theme, clr_map));
+    let rich_effects = rpr
+        .effects
+        .as_ref()
+        .map(|el| build_run_scene_effects(el, theme, clr_map))
+        .unwrap_or_default();
+
     let mut out: Vec<ResolvedChar> = Vec::with_capacity(text.chars().count());
     let mut prev_font_family: Option<String> = None;
     for ch in text.chars() {
@@ -369,6 +457,10 @@ fn measure_chars(
             baseline_shift_pt,
             is_tab,
             math_box: None,
+            rich_run_id: 0,
+            rich_fill: rich_fill.clone(),
+            rich_outline: rich_outline.clone(),
+            rich_effects: rich_effects.clone(),
         });
     }
     out
@@ -462,6 +554,7 @@ fn layout_paragraphs_pass(
 ) -> (Vec<WrappedLine>, f64) {
     let mut lines: Vec<WrappedLine> = Vec::new();
     let mut autonum_counters: HashMap<usize, usize> = HashMap::new();
+    let mut next_rich_run_id: u32 = 1;
 
     for (p_idx, para) in tb.paragraphs.iter().enumerate() {
         let lvl = para.ppr.lvl.unwrap_or(0);
@@ -572,6 +665,10 @@ fn layout_paragraphs_pass(
                     baseline_shift_pt: 0.0,
                     is_tab: false,
                     math_box: Some(mbox),
+                    rich_run_id: 0,
+                    rich_fill: None,
+                    rich_outline: None,
+                    rich_effects: Vec::new(),
                 };
                 if let Some(seg) = segments.last_mut() {
                     seg.push(math_rc);
@@ -588,7 +685,16 @@ fn layout_paragraphs_pass(
             } else {
                 run.text.as_str()
             };
-            let measured = measure_chars(text_str, &rpr, font_scale, theme, clr_map, fonts);
+            let mut measured = measure_chars(text_str, &rpr, font_scale, theme, clr_map, fonts);
+            if measured.first().is_some_and(|c| {
+                c.rich_fill.is_some() || c.rich_outline.is_some() || !c.rich_effects.is_empty()
+            }) {
+                let rid = next_rich_run_id;
+                next_rich_run_id = next_rich_run_id.saturating_add(1).max(1);
+                for mc in &mut measured {
+                    mc.rich_run_id = rid;
+                }
+            }
             if let Some(seg) = segments.last_mut() {
                 seg.extend(measured);
             }
@@ -1515,7 +1621,11 @@ pub fn layout_text_body_with_slide_num(
                     }
                 };
 
+                let mut skip_until = 0usize;
                 for (char_idx, ch) in chars.iter().enumerate() {
+                    if char_idx < skip_until {
+                        continue;
+                    }
                     // 1. OMML Math inline/display box
                     if let Some(ref mbox) = ch.math_box {
                         flush_run(&mut run_text, run_start_x, run_w, &cur_style, cmds);
@@ -1863,6 +1973,168 @@ pub fn layout_text_body_with_slide_num(
                         });
                         text_buf.push(ch.ch);
                         cx += adv;
+                        continue;
+                    }
+
+                    // 3c. Rich WordArt runs (`<a:gradFill>`, `<a:ln>` outline, or `<a:effectLst>` shadow/glow)
+                    if ch.rich_run_id != 0 {
+                        flush_run(&mut run_text, run_start_x, run_w, &cur_style, cmds);
+                        run_w = 0.0;
+                        cur_style = None;
+
+                        let rid = ch.rich_run_id;
+                        let mut end_idx = char_idx + 1;
+                        while end_idx < chars.len()
+                            && chars[end_idx].rich_run_id == rid
+                            && !chars[end_idx].is_tab
+                            && chars[end_idx].math_box.is_none()
+                        {
+                            end_idx += 1;
+                        }
+
+                        let has_vector_style = ch.rich_fill.is_some() || ch.rich_outline.is_some();
+                        let mut span_ops: Vec<PathOp> = Vec::new();
+                        let mut span_text = String::new();
+                        let span_start_x = cx;
+                        let mut span_w = 0.0_f64;
+                        let mut max_asc = ch.ascent_pt;
+                        let mut max_desc = ch.descent_pt;
+
+                        for (rel_i, rc) in chars[char_idx..end_idx].iter().enumerate() {
+                            let abs_i = char_idx + rel_i;
+                            let rc_dist_gap = if abs_i + 1 < chars.len() {
+                                extra_char_gap
+                            } else {
+                                0.0
+                            };
+                            let rc_adv = rc.adv_pt
+                                + if rc.ch == ' ' { extra_space } else { 0.0 }
+                                + rc_dist_gap;
+                            let eff_y_local = y_base_local + rc.baseline_shift_pt;
+                            let (gx, gy) = final_tf.transform_point(cx, eff_y_local);
+                            meta.push(LaidOutChar {
+                                text: rc.ch.to_string(),
+                                font: rc.font.clone(),
+                                size_pt: rc.size_pt,
+                                x_pt: gx,
+                                y_baseline_pt: gy,
+                                adv_pt: rc_adv,
+                                rot_deg: line_rot_deg,
+                                color_rgb: [rc.color.r, rc.color.g, rc.color.b],
+                            });
+                            text_buf.push(rc.ch);
+                            span_text.push(rc.ch);
+                            max_asc = max_asc.max(rc.ascent_pt);
+                            max_desc = max_desc.max(rc.descent_pt);
+
+                            if has_vector_style && !rc.ch.is_whitespace() {
+                                let loaded =
+                                    fonts.resolve_for_char(&rc.font, rc.bold, rc.italic, rc.ch);
+                                let gid = loaded.base_glyph_id(rc.ch);
+                                if gid != 0
+                                    && let Some(raw_ops) =
+                                        loaded.outline_glyph(gid, rc.size_pt, cx, eff_y_local)
+                                {
+                                    for op in raw_ops {
+                                        match op {
+                                            FontOutlineOp::MoveTo(x, y) => {
+                                                let (tx, ty) = final_tf.transform_point(x, y);
+                                                span_ops.push(PathOp::MoveTo(tx, ty));
+                                            }
+                                            FontOutlineOp::LineTo(x, y) => {
+                                                let (tx, ty) = final_tf.transform_point(x, y);
+                                                span_ops.push(PathOp::LineTo(tx, ty));
+                                            }
+                                            FontOutlineOp::QuadTo(x1, y1, x, y) => {
+                                                let (tx1, ty1) = final_tf.transform_point(x1, y1);
+                                                let (tx, ty) = final_tf.transform_point(x, y);
+                                                span_ops.push(PathOp::QuadTo(tx1, ty1, tx, ty));
+                                            }
+                                            FontOutlineOp::CubicTo(x1, y1, x2, y2, x, y) => {
+                                                let (tx1, ty1) = final_tf.transform_point(x1, y1);
+                                                let (tx2, ty2) = final_tf.transform_point(x2, y2);
+                                                let (tx, ty) = final_tf.transform_point(x, y);
+                                                span_ops.push(PathOp::CubicTo(
+                                                    tx1, ty1, tx2, ty2, tx, ty,
+                                                ));
+                                            }
+                                            FontOutlineOp::Close => span_ops.push(PathOp::Close),
+                                        }
+                                    }
+                                }
+                            }
+
+                            emit_decorations(rc, cx, rc_adv, eff_y_local, cmds);
+                            span_w += rc_adv;
+                            cx += rc_adv;
+                        }
+
+                        if has_vector_style && !span_ops.is_empty() {
+                            let bb = compute_path_bbox(&span_ops);
+                            for eff in &ch.rich_effects {
+                                cmds.push(SceneCmd::PushEffectLayer {
+                                    effect: eff.clone(),
+                                    bbox_pt: bb,
+                                });
+                            }
+                            let fill = ch.rich_fill.clone().unwrap_or(FillStyle::Solid(ch.color));
+                            cmds.push(SceneCmd::FillPath {
+                                ops: span_ops.clone(),
+                                fill,
+                                bbox_pt: bb,
+                                tag: Some("wordart_text_fill".to_string()),
+                            });
+                            if let Some(ref stroke) = ch.rich_outline {
+                                cmds.push(SceneCmd::StrokePath {
+                                    ops: span_ops,
+                                    stroke: stroke.clone(),
+                                    tag: Some("wordart_text_outline".to_string()),
+                                });
+                            }
+                            for _ in &ch.rich_effects {
+                                cmds.push(SceneCmd::PopEffectLayer);
+                            }
+                        } else if !span_text.is_empty() {
+                            let eff_y_local = y_base_local + ch.baseline_shift_pt;
+                            let p0 = final_tf.transform_point(span_start_x, eff_y_local - max_asc);
+                            let p1 = final_tf
+                                .transform_point(span_start_x + span_w, eff_y_local + max_desc);
+                            let bb = [
+                                p0.0.min(p1.0),
+                                p0.1.min(p1.1),
+                                p0.0.max(p1.0),
+                                p0.1.max(p1.1),
+                            ];
+                            for eff in &ch.rich_effects {
+                                cmds.push(SceneCmd::PushEffectLayer {
+                                    effect: eff.clone(),
+                                    bbox_pt: bb,
+                                });
+                            }
+                            let (x_pt, y_baseline_pt, tf) = if pure_trans {
+                                let (sx, sy) = final_tf.transform_point(span_start_x, eff_y_local);
+                                (sx, sy, Affine2D::identity())
+                            } else {
+                                (span_start_x, eff_y_local, final_tf)
+                            };
+                            cmds.push(SceneCmd::DrawText(SceneText {
+                                text: span_text,
+                                font: ch.font.clone(),
+                                size_pt: ch.size_pt,
+                                color: ch.color,
+                                bold: ch.bold,
+                                italic: ch.italic,
+                                x_pt,
+                                y_baseline_pt,
+                                width_pt: span_w,
+                                transform: tf,
+                            }));
+                            for _ in &ch.rich_effects {
+                                cmds.push(SceneCmd::PopEffectLayer);
+                            }
+                        }
+
+                        skip_until = end_idx;
                         continue;
                     }
 

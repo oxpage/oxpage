@@ -524,14 +524,49 @@ fn apply_table_and_pivot_styling(
         let rel_r = coord.row.saturating_sub(pt.location.start.row);
         let rel_c = coord.col.saturating_sub(pt.location.start.col);
         let data_row_start = pt.first_data_row.max(1);
+        let data_col_start = pt.first_data_col.max(1);
+
+        let style_lower = pt.style_name.to_ascii_lowercase();
+        let is_dark_style = style_lower.contains("dark");
+        let is_medium_style = style_lower.contains("medium");
+        let pt_header_fill = if is_dark_style {
+            lerp_rgba(Rgba::BLACK, accent, 0.72)
+        } else if is_medium_style {
+            accent
+        } else {
+            header_tint
+        };
+        let pt_grand_fill = if is_dark_style {
+            lerp_rgba(Rgba::WHITE, accent, 0.42)
+        } else if is_medium_style {
+            lerp_rgba(Rgba::WHITE, accent, 0.28)
+        } else {
+            subtotal_tint
+        };
+        let pt_subtotal_fill = lerp_rgba(Rgba::WHITE, accent, 0.14);
+
         let is_col_header = pt.show_col_headers && rel_r < data_row_start;
-        let is_grand_total_row =
-            coord.row == pt.location.end.row && pt.location.height_rows() > data_row_start;
+        let data_r = rel_r.saturating_sub(data_row_start);
+        let data_c = rel_c.saturating_sub(data_col_start);
+        let is_grand_total_row = rel_r >= data_row_start
+            && (if pt.grand_total_row_offsets.is_empty() {
+                coord.row == pt.location.end.row && pt.location.height_rows() > data_row_start
+            } else {
+                pt.grand_total_row_offsets.contains(&data_r)
+            });
+        let is_subtotal_row = rel_r >= data_row_start && pt.subtotal_row_offsets.contains(&data_r);
+        let is_grand_total_col = rel_c >= data_col_start
+            && (pt.grand_total_col_offsets.contains(&data_c)
+                || (pt.show_last_column && coord.col == pt.location.end.col));
+        let is_subtotal_col = rel_c >= data_col_start && pt.subtotal_col_offsets.contains(&data_c);
 
         if is_col_header {
             style.bold = true;
             if matches!(style.fill, FillStyle::None) {
-                style.fill = FillStyle::Solid(header_tint);
+                style.fill = FillStyle::Solid(pt_header_fill);
+                if (is_dark_style || is_medium_style) && style.font_color == Rgba::BLACK {
+                    style.font_color = Rgba::WHITE;
+                }
             }
             if style.border.bottom.style == BorderStyleKind::None {
                 style.border.bottom = ResolvedBorderSide {
@@ -542,7 +577,7 @@ fn apply_table_and_pivot_styling(
         } else if is_grand_total_row {
             style.bold = true;
             if matches!(style.fill, FillStyle::None) {
-                style.fill = FillStyle::Solid(subtotal_tint);
+                style.fill = FillStyle::Solid(pt_grand_fill);
             }
             if style.border.top.style == BorderStyleKind::None {
                 style.border.top = ResolvedBorderSide {
@@ -556,22 +591,41 @@ fn apply_table_and_pivot_styling(
                     color: accent_border,
                 };
             }
+        } else if is_subtotal_row {
+            style.bold = true;
+            if matches!(style.fill, FillStyle::None) {
+                style.fill = FillStyle::Solid(pt_subtotal_fill);
+            }
+            if style.border.top.style == BorderStyleKind::None {
+                style.border.top = ResolvedBorderSide {
+                    style: BorderStyleKind::Thin,
+                    color: accent_border,
+                };
+            }
         } else {
-            if pt.show_row_headers && rel_c < pt.first_data_col.max(1) {
-                // Keep subtle emphasis on row header labels when cell contains text
-                if ws
+            if is_grand_total_col || is_subtotal_col {
+                style.bold = true;
+                if matches!(style.fill, FillStyle::None) {
+                    style.fill = FillStyle::Solid(if is_grand_total_col {
+                        pt_grand_fill
+                    } else {
+                        pt_subtotal_fill
+                    });
+                }
+            }
+            if pt.show_row_headers
+                && rel_c < data_col_start
+                && ws
                     .cells
                     .get_val_fast(coord.row, coord.col)
                     .is_some_and(|v| !v.is_effectively_empty())
-                    && style.border.right.style == BorderStyleKind::None
-                {
-                    style.border.right = ResolvedBorderSide {
-                        style: BorderStyleKind::Hair,
-                        color: Rgba::rgb(0xD0, 0xD7, 0xE5),
-                    };
-                }
+                && style.border.right.style == BorderStyleKind::None
+            {
+                style.border.right = ResolvedBorderSide {
+                    style: BorderStyleKind::Hair,
+                    color: Rgba::rgb(0xD0, 0xD7, 0xE5),
+                };
             }
-            let data_r = rel_r.saturating_sub(data_row_start);
             if matches!(style.fill, FillStyle::None)
                 && ((pt.show_row_stripes && data_r % 2 == 1)
                     || (pt.show_col_stripes && rel_c % 2 == 1))

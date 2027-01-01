@@ -1626,6 +1626,20 @@ pub struct PivotTableView {
     pub show_col_headers: bool,
     pub show_row_stripes: bool,
     pub show_col_stripes: bool,
+    #[serde(default)]
+    pub show_last_column: bool,
+    /// 0-based row offsets from `first_data_row` marked as subtotal rows in `<rowItems>`.
+    #[serde(default)]
+    pub subtotal_row_offsets: Vec<u32>,
+    /// 0-based row offsets from `first_data_row` marked as grand total rows (`t="grand"`) in `<rowItems>`.
+    #[serde(default)]
+    pub grand_total_row_offsets: Vec<u32>,
+    /// 0-based col offsets from `first_data_col` marked as subtotal columns in `<colItems>`.
+    #[serde(default)]
+    pub subtotal_col_offsets: Vec<u32>,
+    /// 0-based col offsets from `first_data_col` marked as grand total columns (`t="grand"`) in `<colItems>`.
+    #[serde(default)]
+    pub grand_total_col_offsets: Vec<u32>,
 }
 
 /// Excel Sparkline chart type (`x14:sparklineGroup/@type`, MS-XLSX §2.7.29).

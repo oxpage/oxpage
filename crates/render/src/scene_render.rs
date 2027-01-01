@@ -603,14 +603,86 @@ fn emit_svg_cmds(
                             c.r, c.g, c.b
                         );
                     }
-                    FillStyle::LinearGradient { stops, .. }
-                    | FillStyle::RadialGradient { stops, .. }
-                    | FillStyle::PathGradient { stops, .. } => {
-                        let c = stops.first().map(|s| s.color).unwrap_or(Rgba::BLACK);
+                    FillStyle::LinearGradient { angle_deg, stops } => {
+                        if stops.is_empty() {
+                            continue;
+                        }
+                        st.filter_id += 1;
+                        let gid = st.filter_id;
+                        let rad = angle_deg.to_radians();
+                        let dx = rad.cos() * 0.5;
+                        let dy = rad.sin() * 0.5;
+                        let x1 = (0.5 - dx) * 100.0;
+                        let y1 = (0.5 - dy) * 100.0;
+                        let x2 = (0.5 + dx) * 100.0;
+                        let y2 = (0.5 + dy) * 100.0;
+                        let _ = write!(
+                            svg,
+                            r#"  <defs><linearGradient id="lg{gid}" x1="{x1:.1}%" y1="{y1:.1}%" x2="{x2:.1}%" y2="{y2:.1}%">"#
+                        );
+                        for s in stops {
+                            let pct = (s.pos * 100.0).clamp(0.0, 100.0);
+                            let op = f64::from(s.color.a) / 255.0;
+                            let _ = write!(
+                                svg,
+                                r#"<stop offset="{pct:.1}%" stop-color="rgb({},{},{})" stop-opacity="{op:.3}"/>"#,
+                                s.color.r, s.color.g, s.color.b
+                            );
+                        }
                         let _ = writeln!(
                             svg,
-                            r#"  <path d="{d}" fill="rgb({},{},{})"/>"#,
-                            c.r, c.g, c.b
+                            r#"</linearGradient></defs><path d="{d}" fill="url(#lg{gid})"/>"#
+                        );
+                    }
+                    FillStyle::RadialGradient { cx, cy, r, stops } => {
+                        if stops.is_empty() {
+                            continue;
+                        }
+                        st.filter_id += 1;
+                        let gid = st.filter_id;
+                        let cxp = (cx * 100.0).clamp(0.0, 100.0);
+                        let cyp = (cy * 100.0).clamp(0.0, 100.0);
+                        let rp = (r * 100.0).clamp(1.0, 200.0);
+                        let _ = write!(
+                            svg,
+                            r#"  <defs><radialGradient id="rg{gid}" cx="{cxp:.1}%" cy="{cyp:.1}%" r="{rp:.1}%">"#
+                        );
+                        for s in stops {
+                            let pct = (s.pos * 100.0).clamp(0.0, 100.0);
+                            let op = f64::from(s.color.a) / 255.0;
+                            let _ = write!(
+                                svg,
+                                r#"<stop offset="{pct:.1}%" stop-color="rgb({},{},{})" stop-opacity="{op:.3}"/>"#,
+                                s.color.r, s.color.g, s.color.b
+                            );
+                        }
+                        let _ = writeln!(
+                            svg,
+                            r#"</radialGradient></defs><path d="{d}" fill="url(#rg{gid})"/>"#
+                        );
+                    }
+                    FillStyle::PathGradient { stops, .. } => {
+                        if stops.is_empty() {
+                            continue;
+                        }
+                        st.filter_id += 1;
+                        let gid = st.filter_id;
+                        let _ = write!(
+                            svg,
+                            r#"  <defs><radialGradient id="rg{gid}" cx="50%" cy="50%" r="70%">"#
+                        );
+                        for s in stops {
+                            let pct = (s.pos * 100.0).clamp(0.0, 100.0);
+                            let op = f64::from(s.color.a) / 255.0;
+                            let _ = write!(
+                                svg,
+                                r#"<stop offset="{pct:.1}%" stop-color="rgb({},{},{})" stop-opacity="{op:.3}"/>"#,
+                                s.color.r, s.color.g, s.color.b
+                            );
+                        }
+                        let _ = writeln!(
+                            svg,
+                            r#"</radialGradient></defs><path d="{d}" fill="url(#rg{gid})"/>"#
                         );
                     }
                     FillStyle::Pattern { fg, .. } => {

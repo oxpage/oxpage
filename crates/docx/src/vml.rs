@@ -88,6 +88,21 @@ fn apply_vml_css_style(style: &str, shape: &mut DocxShape) {
                     shape.behind_doc = true;
                 }
             }
+            "mso-position-horizontal" => {
+                if val.eq_ignore_ascii_case("center") {
+                    shape.h_align_center = true;
+                }
+            }
+            "mso-position-vertical" => {
+                if val.eq_ignore_ascii_case("center") {
+                    shape.v_align_center = true;
+                }
+            }
+            "layout-flow" => {
+                if val.to_ascii_lowercase().contains("vertical") {
+                    shape.text_direction = TextDirection::VerticalTbRl;
+                }
+            }
             "mso-position-horizontal-relative" => {
                 shape.rel_h = match val {
                     "page" => RelFrom::Page,
@@ -151,7 +166,7 @@ fn init_vml_shape_from_attrs(tag: &[u8], e: &BytesStart<'_>) -> DocxShape {
         if low == "none" {
             shape.fill_color = None;
         } else {
-            shape.fill_color = Some(fc);
+            shape.fill_color = Some(normalize_vml_color(&fc));
         }
     }
     if matches!(
@@ -165,7 +180,7 @@ fn init_vml_shape_from_attrs(tag: &[u8], e: &BytesStart<'_>) -> DocxShape {
         if low == "none" {
             shape.stroke_color = None;
         } else {
-            shape.stroke_color = Some(sc);
+            shape.stroke_color = Some(normalize_vml_color(&sc));
         }
     }
     if matches!(
@@ -214,8 +229,36 @@ fn apply_vml_child_attrs(tag: &[u8], e: &BytesStart<'_>, shape: &mut DocxShape) 
                 Some("f") | Some("false") | Some("0")
             ) {
                 shape.fill_color = None;
-            } else if let Some(c) = attr_str(e, b"color") {
-                shape.fill_color = Some(c);
+            } else {
+                if let Some(c) = attr_str(e, b"color") {
+                    shape.fill_color = Some(normalize_vml_color(&c));
+                }
+                if let Some(op) = attr_str(e, b"opacity").and_then(|s| parse_vml_opacity(&s)) {
+                    shape.fill_opacity = Some(op);
+                }
+            }
+        }
+        b"textpath" => {
+            if let Some(txt) = attr_str(e, b"string")
+                && !txt.trim().is_empty()
+            {
+                shape.watermark_text = Some(txt);
+                shape.behind_doc = true;
+                if shape.fill_color.is_none() {
+                    shape.fill_color = Some("C0C0C0".to_string());
+                }
+            }
+            if let Some(st) = attr_str(e, b"style") {
+                for decl in st.split(';') {
+                    if let Some((k, v)) = decl.split_once(':')
+                        && k.trim().eq_ignore_ascii_case("font-family")
+                    {
+                        let fam = v.trim().trim_matches('"').trim_matches('\'').trim();
+                        if !fam.is_empty() {
+                            shape.watermark_font = Some(fam.to_string());
+                        }
+                    }
+                }
             }
         }
         b"stroke" => {
@@ -309,7 +352,8 @@ pub(crate) fn parse_vml_pict(r: &mut Reader<&[u8]>) -> Vec<DocxShape> {
                             || sh.height_pt > 0.0
                             || sh.line_from.is_some()
                             || !sh.textbox_blocks.is_empty()
-                            || sh.rid.is_some())
+                            || sh.rid.is_some()
+                            || sh.watermark_text.is_some())
                     {
                         shapes.push(sh);
                     }
@@ -369,11 +413,15 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
     let mut flip_h = false;
     let mut flip_v = false;
     let mut group_children: Vec<DocxShape> = Vec::new();
+    let mut text_direction = TextDirection::Horizontal;
+    let mut h_align_center = false;
+    let mut v_align_center = false;
 
     let mut buf = Vec::new();
     let mut in_pos_h = false;
     let mut in_pos_v = false;
     let mut in_offset = false;
+    let mut in_align = false;
     let mut in_wrap_polygon = false;
     let mut in_sp_pr = false;
     let mut in_ln = false;
@@ -401,6 +449,12 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
                     drw.rel_v = parse_rel_from(attr_str(e, b"relativeFrom").as_deref());
                 }
                 b"posOffset" => in_offset = true,
+                b"align" if in_pos_h || in_pos_v => in_align = true,
+                b"bodyPr" => {
+                    if let Some(v) = attr_str(e, b"vert") {
+                        text_direction = parse_body_pr_vert(&v);
+                    }
+                }
                 b"wrapSquare" => drw.wrap = WrapMode::Square,
                 b"wrapTopAndBottom" => drw.wrap = WrapMode::TopAndBottom,
                 b"wrapTight" | b"wrapThrough" => drw.wrap = WrapMode::Tight,
@@ -541,21 +595,36 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
                 b"prstDash" if in_ln => {
                     stroke_dash = attr_str(e, b"val");
                 }
+                b"bodyPr" => {
+                    if let Some(v) = attr_str(e, b"vert") {
+                        text_direction = parse_body_pr_vert(&v);
+                    }
+                }
                 _ => {}
             },
-            Event::Text(ref t) if in_offset => {
-                if let Ok(s) = t.xml_content()
-                    && let Ok(v) = s.trim().parse::<i64>()
-                {
-                    if in_pos_h {
-                        drw.pos_h_emu = v;
-                    } else if in_pos_v {
-                        drw.pos_v_emu = v;
+            Event::Text(ref t) if in_offset || in_align => {
+                if let Ok(s) = t.xml_content() {
+                    let trimmed = s.trim();
+                    if in_align {
+                        if trimmed.eq_ignore_ascii_case("center") {
+                            if in_pos_h {
+                                h_align_center = true;
+                            } else if in_pos_v {
+                                v_align_center = true;
+                            }
+                        }
+                    } else if let Ok(v) = trimmed.parse::<i64>() {
+                        if in_pos_h {
+                            drw.pos_h_emu = v;
+                        } else if in_pos_v {
+                            drw.pos_v_emu = v;
+                        }
                     }
                 }
             }
             Event::End(ref e) => match local_name(e.name().as_ref()) {
                 b"posOffset" => in_offset = false,
+                b"align" => in_align = false,
                 b"positionH" => in_pos_h = false,
                 b"positionV" => in_pos_v = false,
                 b"wrapPolygon" => in_wrap_polygon = false,
@@ -644,7 +713,56 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
         flip_h,
         flip_v,
         children: group_children,
+        text_direction,
+        watermark_text: None,
+        watermark_font: None,
+        fill_opacity: None,
+        h_align_center,
+        v_align_center,
     }))
+}
+
+fn parse_body_pr_vert(val: &str) -> TextDirection {
+    match val {
+        "vert" | "eaVert" | "wordArtVert" | "wordArtVertRtl" | "mongolianVert" => {
+            TextDirection::VerticalTbRl
+        }
+        "vert270" => TextDirection::VerticalBtLr,
+        _ => TextDirection::Horizontal,
+    }
+}
+
+fn parse_vml_opacity(raw: &str) -> Option<f64> {
+    let s = raw.trim();
+    if let Some(f) = s.strip_suffix('f').or_else(|| s.strip_suffix('F')) {
+        f.trim()
+            .parse::<f64>()
+            .ok()
+            .map(|v| (v / 65536.0).clamp(0.0, 1.0))
+    } else if let Some(p) = s.strip_suffix('%') {
+        p.trim()
+            .parse::<f64>()
+            .ok()
+            .map(|v| (v / 100.0).clamp(0.0, 1.0))
+    } else {
+        s.parse::<f64>().ok().map(|v| v.clamp(0.0, 1.0))
+    }
+}
+
+fn normalize_vml_color(raw: &str) -> String {
+    let first = raw.split_whitespace().next().unwrap_or(raw).trim();
+    match first.to_ascii_lowercase().as_str() {
+        "silver" => "C0C0C0".to_string(),
+        "gray" | "grey" => "808080".to_string(),
+        "black" => "000000".to_string(),
+        "white" => "FFFFFF".to_string(),
+        "red" => "FF0000".to_string(),
+        "blue" => "0000FF".to_string(),
+        "navy" => "000080".to_string(),
+        "green" => "008000".to_string(),
+        "maroon" => "800000".to_string(),
+        _ => first.to_string(),
+    }
 }
 
 fn parse_guide_val(fmla: &str) -> Option<i64> {

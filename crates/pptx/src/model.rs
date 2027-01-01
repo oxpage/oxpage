@@ -684,6 +684,15 @@ pub struct RunProps {
     pub ea_font: Option<String>,
     pub cs_font: Option<String>,
     pub color: Option<ColorSpec>,
+    /// Optional rich text fill (`<a:gradFill>` / `<a:pattFill>`) for WordArt & gradient headings.
+    #[serde(default)]
+    pub fill: Option<PptxFill>,
+    /// Optional text glyph outline (`<a:rPr><a:ln>`) for WordArt stroked headings.
+    #[serde(default)]
+    pub outline: Option<PptxLine>,
+    /// Optional per-run text effects (`<a:rPr><a:effectLst>`: outerShdw, innerShdw, glow, softEdge, reflection).
+    #[serde(default)]
+    pub effects: Option<EffectList>,
     pub lang: Option<String>,
 }
 

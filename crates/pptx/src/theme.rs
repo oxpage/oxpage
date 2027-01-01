@@ -662,6 +662,15 @@ pub fn merge_run_props(base: &mut RunProps, overlay: &RunProps) {
     if overlay.color.is_some() {
         base.color = overlay.color.clone();
     }
+    if overlay.fill.is_some() {
+        base.fill = overlay.fill.clone();
+    }
+    if overlay.outline.is_some() {
+        base.outline = overlay.outline.clone();
+    }
+    if overlay.effects.is_some() {
+        base.effects = overlay.effects.clone();
+    }
     if overlay.lang.is_some() {
         base.lang = overlay.lang.clone();
     }

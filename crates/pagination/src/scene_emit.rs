@@ -347,15 +347,21 @@ pub(crate) fn emit_shape_frame_scene(
 
     // Real embedded image inside VML v:imagedata or DrawingML blip
     if let Some(ref rid) = shape.rid {
+        let alpha = shape.fill_opacity.unwrap_or(1.0).clamp(0.0, 1.0) as f32;
         cmds.push(SceneCmd::DrawImage {
             bbox_pt,
             transform: tf,
             crop: [0.0; 4],
-            alpha: 1.0,
+            alpha,
             grayscale: false,
             clip_ops: None,
             media_key: rid.clone(),
         });
+    }
+
+    // VML WordArt watermarks (`<v:textpath string="..."/>`) do not draw a bounding rectangle.
+    if shape.watermark_text.is_some() {
+        return;
     }
 
     let is_connector = shape.kind == ShapeKind::Line
@@ -462,6 +468,191 @@ pub(crate) fn emit_shape_frame_scene(
                 });
             }
         }
+    }
+}
+
+/// Emit a VML `<v:textpath string="..."/>` WordArt watermark (commonly stored in `word/header*.xml`
+/// with diagonal rotation such as `315°` and translucent `opacity`).
+pub(crate) fn emit_watermark_text_scene(
+    shape: &DocxShape,
+    bbox_pt: [f64; 4],
+    fonts: &mut FontManager,
+    cmds: &mut Vec<SceneCmd>,
+) {
+    let Some(ref text) = shape.watermark_text else {
+        return;
+    };
+    if text.trim().is_empty() {
+        return;
+    }
+    let w = (bbox_pt[2] - bbox_pt[0]).max(24.0);
+    let h = (bbox_pt[3] - bbox_pt[1]).max(18.0);
+    let cx = (bbox_pt[0] + bbox_pt[2]) * 0.5;
+    let cy = (bbox_pt[1] + bbox_pt[3]) * 0.5;
+
+    let has_cjk = text.chars().any(|c| (c as u32) >= 0x2E80);
+    let font_name =
+        shape
+            .watermark_font
+            .as_deref()
+            .unwrap_or(if has_cjk { "SimSun" } else { "Calibri" });
+    let prefer_cjk = has_cjk || oxpage_font::is_cjk_family_name(font_name);
+    let loaded = fonts.resolve(font_name, false, false, prefer_cjk);
+    let w100 = loaded.measure_text_pt(text, 100.0).max(1.0);
+    let size_pt = (h * 0.82).min(w * 92.0 / w100).clamp(14.0, 144.0);
+    let tw = loaded.measure_text_pt(text, size_pt);
+
+    let base_col = shape
+        .fill_color
+        .as_deref()
+        .and_then(parse_ooxml_color)
+        .unwrap_or(Rgba::rgb(0xC0, 0xC0, 0xC0));
+    let opacity = shape.fill_opacity.unwrap_or(0.5).clamp(0.05, 1.0);
+    let alpha = ((f64::from(base_col.a) * opacity).round() as u8).max(1);
+    let color = Rgba::new(base_col.r, base_col.g, base_col.b, alpha);
+
+    let tf = if shape.rot_deg.abs() > 1e-4 {
+        Affine2D::around_center(cx, cy, shape.rot_deg, false, false)
+    } else {
+        Affine2D::identity()
+    };
+
+    cmds.push(SceneCmd::DrawText(SceneText {
+        text: text.clone(),
+        font: font_name.to_string(),
+        size_pt,
+        color,
+        bold: false,
+        italic: false,
+        x_pt: cx - tw * 0.5,
+        y_baseline_pt: cy + size_pt * 0.34,
+        width_pt: tw,
+        transform: tf,
+    }));
+}
+
+fn is_vertical_upright_char(ch: char) -> bool {
+    let u = ch as u32;
+    matches!(
+        u,
+        0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF | 0x20000..=0x2FA1F
+    )
+}
+
+/// Emit vertically oriented lines (`VerticalTbRl` East-Asian top-to-bottom right-to-left columns,
+/// or `VerticalBtLr` bottom-to-top left-to-right rotated lines) inside a cell or textbox box.
+pub(crate) fn emit_vertical_lines_scene(
+    lines: &[(&LayoutLine, &[CharStyleSpan])],
+    bbox_pt: [f64; 4],
+    direction: TextDirection,
+    fonts: &mut FontManager,
+    fg_cmds: &mut Vec<SceneCmd>,
+) {
+    if lines.is_empty() {
+        return;
+    }
+    let pad = 3.0_f64;
+    let x0 = bbox_pt[0] + pad;
+    let y0 = bbox_pt[1] + pad;
+    let w = (bbox_pt[2] - bbox_pt[0] - 2.0 * pad).max(8.0);
+    let h = (bbox_pt[3] - bbox_pt[1] - 2.0 * pad).max(8.0);
+
+    match direction {
+        TextDirection::VerticalTbRl => {
+            let default_col_step = lines
+                .first()
+                .map(|(l, _)| l.box_height_pt.max(12.0))
+                .unwrap_or(14.0);
+            let mut col_cx = x0 + w - default_col_step * 0.5;
+            for (line, styles) in lines {
+                if line.chars.is_empty() {
+                    col_cx -= line.box_height_pt.max(default_col_step);
+                    continue;
+                }
+                let col_step = line.box_height_pt.max(12.0);
+                let mut cur_y = y0;
+                for (ci, ch) in line.chars.iter().enumerate() {
+                    let st = styles.get(ci).cloned().unwrap_or_default();
+                    let first_char = ch.text.chars().next().unwrap_or(' ');
+                    let upright = is_vertical_upright_char(first_char);
+                    let step = if upright {
+                        ch.size_pt * 1.06
+                    } else {
+                        ch.adv_pt.max(ch.size_pt * 0.55)
+                    };
+                    if cur_y + step > y0 + h + 0.5 && cur_y > y0 + 0.5 {
+                        col_cx -= col_step;
+                        cur_y = y0;
+                    }
+                    let prefer_cjk = upright || oxpage_font::is_cjk_family_name(&ch.font);
+                    let glyph_w = fonts
+                        .resolve(&ch.font, ch.bold, ch.italic, prefer_cjk)
+                        .measure_text_pt(&ch.text, ch.size_pt)
+                        .max(ch.adv_pt);
+                    if upright {
+                        fg_cmds.push(SceneCmd::DrawText(SceneText {
+                            text: ch.text.clone(),
+                            font: ch.font.clone(),
+                            size_pt: ch.size_pt,
+                            color: st.color,
+                            bold: ch.bold,
+                            italic: ch.italic,
+                            x_pt: col_cx - glyph_w * 0.5,
+                            y_baseline_pt: cur_y + ch.size_pt * 0.85,
+                            width_pt: glyph_w,
+                            transform: Affine2D::identity(),
+                        }));
+                    } else {
+                        let gx = col_cx - glyph_w * 0.5;
+                        let gy = cur_y + step * 0.5 + ch.size_pt * 0.3;
+                        let tf =
+                            Affine2D::around_center(col_cx, cur_y + step * 0.5, 90.0, false, false);
+                        fg_cmds.push(SceneCmd::DrawText(SceneText {
+                            text: ch.text.clone(),
+                            font: ch.font.clone(),
+                            size_pt: ch.size_pt,
+                            color: st.color,
+                            bold: ch.bold,
+                            italic: ch.italic,
+                            x_pt: gx,
+                            y_baseline_pt: gy,
+                            width_pt: glyph_w,
+                            transform: tf,
+                        }));
+                    }
+                    cur_y += step;
+                }
+                col_cx -= col_step;
+            }
+        }
+        TextDirection::VerticalBtLr => {
+            let mut col_x = x0;
+            for (line, styles) in lines {
+                let col_step = line.box_height_pt.max(12.0);
+                let base_x = col_x + col_step * 0.78;
+                let base_y = y0 + h;
+                let tf = Affine2D::around_center(base_x, base_y, -90.0, false, false);
+                let mut dx = 0.0;
+                for (ci, ch) in line.chars.iter().enumerate() {
+                    let st = styles.get(ci).cloned().unwrap_or_default();
+                    fg_cmds.push(SceneCmd::DrawText(SceneText {
+                        text: ch.text.clone(),
+                        font: ch.font.clone(),
+                        size_pt: ch.size_pt,
+                        color: st.color,
+                        bold: ch.bold,
+                        italic: ch.italic,
+                        x_pt: base_x + dx,
+                        y_baseline_pt: base_y,
+                        width_pt: ch.adv_pt,
+                        transform: tf,
+                    }));
+                    dx += ch.adv_pt;
+                }
+                col_x += col_step;
+            }
+        }
+        TextDirection::Horizontal => {}
     }
 }
 

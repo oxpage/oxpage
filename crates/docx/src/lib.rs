@@ -114,11 +114,15 @@ pub fn parse_docx_bytes_with_limits(
         };
         if target.contains("header") {
             if let Some(s) = read_optional_string(&mut zip, &norm)? {
-                doc.headers.insert(rid.clone(), parse_blocks_fragment(&s));
+                let mut blocks = parse_blocks_fragment(&s);
+                load_hf_part_media(&mut zip, &norm, rid, &mut blocks, &mut doc.media)?;
+                doc.headers.insert(rid.clone(), blocks);
             }
         } else if target.contains("footer") {
             if let Some(s) = read_optional_string(&mut zip, &norm)? {
-                doc.footers.insert(rid.clone(), parse_blocks_fragment(&s));
+                let mut blocks = parse_blocks_fragment(&s);
+                load_hf_part_media(&mut zip, &norm, rid, &mut blocks, &mut doc.media)?;
+                doc.footers.insert(rid.clone(), blocks);
             }
         } else if target.contains("media/")
             && let Some(raw) = read_optional_bytes(&mut zip, &norm)?
@@ -501,6 +505,88 @@ fn parse_rels(xml: &str) -> HashMap<String, String> {
         buf.clear();
     }
     out
+}
+
+/// Load `word/_rels/header*.xml.rels` or `word/_rels/footer*.xml.rels` image media into
+/// `doc.media` under a namespaced key `"{hf_rid}:{local_rid}"` (preventing collisions with
+/// `document.xml`'s `rId1`) and rewrite any `Drawing` / `DocxShape` `rid` references inside `blocks`.
+fn load_hf_part_media(
+    zip: &mut ZipArchive<Cursor<&[u8]>>,
+    part_path: &str,
+    hf_rid: &str,
+    blocks: &mut [Block],
+    media_out: &mut HashMap<String, Vec<u8>>,
+) -> Result<(), DocxError> {
+    let part_name = part_path.rsplit('/').next().unwrap_or(part_path);
+    let rels_path = format!("word/_rels/{part_name}.rels");
+    let Some(rels_xml) = read_optional_string(zip, &rels_path)? else {
+        return Ok(());
+    };
+    let local_rels = parse_rels(&rels_xml);
+    let mut remap: HashMap<String, String> = HashMap::new();
+    for (local_rid, target) in local_rels {
+        if target.contains("media/") {
+            let norm = if target.starts_with("word/") {
+                target
+            } else if let Some(rest) = target.strip_prefix("../") {
+                format!("word/{rest}")
+            } else {
+                format!("word/{}", target.trim_start_matches('/'))
+            };
+            if let Some(raw) = read_optional_bytes(zip, &norm)? {
+                let ns_key = format!("{hf_rid}:{local_rid}");
+                media_out.insert(ns_key.clone(), raw);
+                remap.insert(local_rid, ns_key);
+            }
+        }
+    }
+    if !remap.is_empty() {
+        rewrite_blocks_media_rids(blocks, &remap);
+    }
+    Ok(())
+}
+
+fn rewrite_shape_media_rids(shape: &mut DocxShape, remap: &HashMap<String, String>) {
+    if let Some(ref mut rid) = shape.rid
+        && let Some(new_key) = remap.get(rid.as_str())
+    {
+        *rid = new_key.clone();
+    }
+    rewrite_blocks_media_rids(&mut shape.textbox_blocks, remap);
+    for child in &mut shape.children {
+        rewrite_shape_media_rids(child, remap);
+    }
+}
+
+fn rewrite_blocks_media_rids(blocks: &mut [Block], remap: &HashMap<String, String>) {
+    for blk in blocks {
+        match blk {
+            Block::Paragraph(p) => {
+                for item in &mut p.items {
+                    if let ParaItem::Run(r) = item {
+                        match r.content {
+                            RunContent::Drawing(ref mut drw) => {
+                                if let Some(ref mut rid) = drw.rid
+                                    && let Some(new_key) = remap.get(rid.as_str())
+                                {
+                                    *rid = new_key.clone();
+                                }
+                            }
+                            RunContent::Shape(ref mut sh) => rewrite_shape_media_rids(sh, remap),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            Block::Table(t) => {
+                for row in &mut t.rows {
+                    for cell in &mut row.cells {
+                        rewrite_blocks_media_rids(&mut cell.blocks, remap);
+                    }
+                }
+            }
+        }
+    }
 }
 
 const CHAR_SPACING_CONTROL_KEY: &str = "__ooxml_char_spacing_control__";
@@ -2390,6 +2476,13 @@ fn parse_table_cell(r: &mut Reader<&[u8]>) -> TableCell {
                         Some("center") => CellVAlign::Center,
                         Some("bottom") => CellVAlign::Bottom,
                         _ => CellVAlign::Top,
+                    };
+                }
+                b"textDirection" => {
+                    cell.text_direction = match attr_str(e, b"val").as_deref() {
+                        Some("tbRl") | Some("tbRlV") | Some("lrV") => TextDirection::VerticalTbRl,
+                        Some("btLr") | Some("lrTbV") => TextDirection::VerticalBtLr,
+                        _ => TextDirection::Horizontal,
                     };
                 }
                 b"shd" if !in_tc_borders => {

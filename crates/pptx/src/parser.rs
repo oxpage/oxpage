@@ -2136,6 +2136,19 @@ fn parse_run_props(rpr: &XmlNode) -> RunProps {
             .or_else(|| parse_color_in_node(uf))
     });
 
+    let empty_rels: HashMap<String, RelEntry> = HashMap::new();
+    let fill = if rpr.child("gradFill").is_some() || rpr.child("pattFill").is_some() {
+        parse_fill_in_node(rpr, &empty_rels)
+    } else {
+        None
+    };
+    let outline = rpr.child("ln").map(|ln| parse_line(ln, &empty_rels));
+    let effects = if rpr.child("effectLst").is_some() {
+        Some(parse_effects(rpr))
+    } else {
+        None
+    };
+
     RunProps {
         size_hundredths_pt: rpr.attr_i32("sz"),
         bold: rpr.attr_bool("b"),
@@ -2152,6 +2165,9 @@ fn parse_run_props(rpr: &XmlNode) -> RunProps {
         ea_font,
         cs_font,
         color,
+        fill,
+        outline,
+        effects,
         lang: rpr.attr("lang").map(String::from),
     }
 }

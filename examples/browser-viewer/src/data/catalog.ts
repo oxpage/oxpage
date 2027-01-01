@@ -233,6 +233,25 @@ export const SHOWCASE_CATALOG: ShowcaseItem[] = [
     },
   },
   {
+    id: "oxpage-modern-showcase",
+    kind: "pptx",
+    edition: "all",
+    file: "oxpage-modern-showcase.pptx",
+    initialPage: 0,
+    thumb: "./oxpage-assets/preview-modern-showcase.png",
+    pagesLabel: { en: "2 slides · 7.1 KB", zh: "2 页 · 7.1 KB" },
+    en: {
+      catLabel: "PPTX · ChartEx",
+      title: "ChartEx Waterfall/Treemap, WordArt & SmartArt",
+      desc: "Office 2016+ ChartEx waterfall & 2-level treemap, gradient WordArt with outline & shadow, uncached SmartArt org chart, and 187 preset shapes.",
+    },
+    zh: {
+      catLabel: "PPTX · 矢量特效",
+      title: "ChartEx 瀑布图/树状图、渐变艺术字与无缓存 SmartArt",
+      desc: "展示 Office 2016+ 瀑布图与多级树状图、渐变描边艺术字阴影特效、无缓存 SmartArt 自动布局及 187 预设图形。",
+    },
+  },
+  {
     id: "csv",
     kind: "csv",
     edition: "all",
