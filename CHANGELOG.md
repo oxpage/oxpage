@@ -5,6 +5,16 @@ All notable changes to `oxpage` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] - 2027-01-02
+
+### Added
+- **GEO (Generative Engine Optimization) Site Infrastructure (`oxpage.cc`)**:
+  - Published `llms.txt`, `llms-full.txt`, AI-crawler-friendly `robots.txt`, expanded `sitemap.xml`, and four zero-JS static crawlable landing/comparison pages (`/docs/`, `/compare/libreoffice-alternative/`, `/compare/onlyoffice-alternative/`, `/guides/frontend-office-preview/`).
+  - Upgraded JSON-LD to `@graph` (`SoftwareApplication` + `SoftwareSourceCode` + `FAQPage`), enriched `<noscript>` fallbacks, expanded npm discovery keywords, and added bilingual FAQ sections to `README.md` / `README.zh-CN.md`.
+
+### Fixed
+- **Worker Client Node.js 22 Timeout Lifecycle (`oxpage`)**: Removed `.unref()` on active awaited RPC request timeout timers so Node 22 `node:test` never prematurely ends the event loop while waiting on worker initialization timeout, and marked failed init workers dead immediately so `dispose()` closes cleanly without extra wait.
+
 ## [0.9.0] - 2027-01-02
 
 ### Added

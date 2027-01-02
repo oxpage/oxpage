@@ -28,7 +28,7 @@
 
 No LibreOffice. No headless Chrome. No external daemon processes. **Live Browser Playground & Docs:** [https://oxpage.cc/](https://oxpage.cc/)
 
-> **Supported Inputs → Outputs at a Glance (`v0.9.0`)**
+> **Supported Inputs → Outputs at a Glance (`v0.9.1`)**
 > - **OOXML & Data Input**: `.docx` · `.pptx` · `.xlsx` · `.xlsm` · `.csv` · `.tsv` (UTF-8 / GBK auto-detect) · Encrypted OOXML & Legacy Office (AES / RC4)
 > - **WPS, Legacy & Open Formats**: `.wps` · `.et` · `.dps` (OOXML & OLE2 auto-routing) · Binary Office 97–2003 (`.doc` · `.xls` · `.ppt`) · `.rtf` · `.odt` · `.ods` · `.odp`
 > - **Unified Output**: **SVG** (embedded media) · **PNG** (`tiny-skia`, 36–300 DPI) · **Vector PDF 1.7** (`pdf-writer`, `/Outlines` bookmarks, clickable external URI & internal `#anchor` GoTo links) · **Streaming First-Page Pagination** & **XLSX Virtual Viewport**

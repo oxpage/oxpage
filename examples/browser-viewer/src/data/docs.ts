@@ -56,7 +56,7 @@ export const DOCS_CONTENT: Record<Lang, DocsBundle> = {
           {
             id: "rust-install",
             title: "Rust (3 Lines)",
-            paragraphs: ["Install oxpage v0.9.0 from crates.io (cargo add oxpage) to parse, stream first pages, and export with automatic font loading:"],
+            paragraphs: ["Install oxpage v0.9.1 from crates.io (cargo add oxpage) to parse, stream first pages, and export with automatic font loading:"],
             codeTabs: [
               {
                 label: "Rust",
@@ -113,7 +113,7 @@ for path in ["report.docx", "deck.pptx", "model.xlsx"] {
         badge: "16 Input · 3 Output",
         shortTitle: "Supported Formats",
         title: "Supported Formats",
-        lead: "Input containers, output backends, and explicit non-goals in oxpage v0.9.0.",
+        lead: "Input containers, output backends, and explicit non-goals in oxpage v0.9.1.",
         sections: [
           {
             id: "input-matrix",
@@ -286,7 +286,7 @@ export default defineConfig({
             id: "react-nextjs",
             title: "Official React SDK (`oxpage/react`) & Next.js",
             paragraphs: [
-              "oxpage v0.9.0 ships first-party React 18/19 bindings under oxpage/react — drop in <OxPageViewer /> for instant pagination, zoom, sheet switching, encrypted password unlock, and PDF/PNG export, or compose your own UI with the headless useOxPageDocument hook. StrictMode- and SSR-safe out of the box.",
+              "oxpage v0.9.1 ships first-party React 18/19 bindings under oxpage/react — drop in <OxPageViewer /> for instant pagination, zoom, sheet switching, encrypted password unlock, and PDF/PNG export, or compose your own UI with the headless useOxPageDocument hook. StrictMode- and SSR-safe out of the box.",
             ],
             codeTabs: [
               {
@@ -621,7 +621,7 @@ oxpage render examples/samples/oxpage-whitepaper-en.docx -o ./out.pdf --format p
           {
             id: "rust-install",
             title: "Rust 3 行接入",
-            paragraphs: ["从 crates.io 引入 oxpage v0.9.0（cargo add oxpage），支持自动字体加载与流式首屏逐页渲染："],
+            paragraphs: ["从 crates.io 引入 oxpage v0.9.1（cargo add oxpage），支持自动字体加载与流式首屏逐页渲染："],
             codeTabs: [
               {
                 label: "Rust",
@@ -678,7 +678,7 @@ for path in ["report.docx", "deck.pptx", "model.xlsx"] {
         badge: "16 种输入 · 3 种输出",
         shortTitle: "支持格式清单",
         title: "支持格式清单",
-        lead: "oxpage v0.9.0 输入容器、输出后端与能力边界一览。",
+        lead: "oxpage v0.9.1 输入容器、输出后端与能力边界一览。",
         sections: [
           {
             id: "input-matrix",
@@ -851,7 +851,7 @@ export default defineConfig({
             id: "react-nextjs",
             title: "官方 React SDK（`oxpage/react`）与 Next.js",
             paragraphs: [
-              "oxpage v0.9.0 在同一个 npm 包中内置了官方 React 18/19 SDK：开箱即用 <OxPageViewer /> 组件（内置分页、缩放、Sheet 切换、加密文档本地密码解锁与 PDF/PNG 导出），也提供无头 Hook useOxPageDocument 自定义 UI，天然兼容 StrictMode 与 Next.js SSR。",
+              "oxpage v0.9.1 在同一个 npm 包中内置了官方 React 18/19 SDK：开箱即用 <OxPageViewer /> 组件（内置分页、缩放、Sheet 切换、加密文档本地密码解锁与 PDF/PNG 导出），也提供无头 Hook useOxPageDocument 自定义 UI，天然兼容 StrictMode 与 Next.js SSR。",
             ],
             codeTabs: [
               {

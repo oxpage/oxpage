@@ -26,7 +26,7 @@
 
 **oxpage** 是一个纯 Rust、内存安全、零 AGPL 依赖的跨平台 Office 文档排版与渲染引擎。无需安装 LibreOffice、无需无头浏览器，单二进制或浏览器 WebAssembly 即可将主流办公文档高保真渲染为 **SVG、PNG（`tiny-skia`）与纯 Rust 矢量 PDF 1.7**。**在线演示与文档：** [https://oxpage.cc/zh-CN/](https://oxpage.cc/zh-CN/)
 
-> **支持格式一览（`v0.9.0` 输入 → 输出）**
+> **支持格式一览（`v0.9.1` 输入 → 输出）**
 > - **OOXML 与数据输入**：`.docx` · `.pptx` · `.xlsx` · `.xlsm` · `.csv` · `.tsv`（自动识别 UTF-8 / GBK）· 密码加密 OOXML 与旧版 Office（AES / RC4）
 > - **WPS、旧版与开放格式**：`.wps` · `.et` · `.dps`（自动识别 OOXML / OLE2 容器）· 二进制 Office 97–2003（`.doc` · `.xls` · `.ppt`）· `.rtf` · `.odt` · `.ods` · `.odp`
 > - **统一输出后端**：**SVG**（内嵌图片矢量预览）· **PNG**（`tiny-skia`，36–300 DPI）· **矢量 PDF 1.7**（`pdf-writer`，含 `/Outlines` 书签目录树、可点击外链 URL 与内部 `#anchor` GoTo 跳转）· **流式首屏逐页渲染**与 **XLSX 虚拟视口**

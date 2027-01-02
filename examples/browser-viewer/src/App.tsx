@@ -844,7 +844,7 @@ export function App() {
         <footer className="mt-10 border-t border-border bg-[#fafbfd] py-6 text-[12.5px] text-slate-500 sm:mt-12">
           <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-3 px-4 sm:px-6">
             <div>
-              © 2026–2027 <strong className="text-foreground">oxpage</strong> · v0.9.0 · {c.footerCopy}
+              © 2026–2027 <strong className="text-foreground">oxpage</strong> · v0.9.1 · {c.footerCopy}
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:gap-5">
               <button type="button" onClick={() => navigate("playground")} className="cursor-pointer hover:text-foreground">
