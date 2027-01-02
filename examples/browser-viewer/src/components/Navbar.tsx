@@ -78,11 +78,11 @@ export function Navbar({ activeView, lang, onSelectView, onChangeLang }: NavbarP
         <div className="inline-flex shrink-0 items-center gap-1.5 sm:gap-2.5">
           <Tabs value={lang} onValueChange={(v) => onChangeLang(v as Lang)}>
             <TabsList className="h-8">
-              <TabsTrigger value="en" className="h-6.5 px-2 text-xs sm:px-2.5">
-                EN
-              </TabsTrigger>
               <TabsTrigger value="zh" className="h-6.5 px-2 text-xs sm:px-2.5">
                 中文
+              </TabsTrigger>
+              <TabsTrigger value="en" className="h-6.5 px-2 text-xs sm:px-2.5">
+                EN
               </TabsTrigger>
             </TabsList>
           </Tabs>

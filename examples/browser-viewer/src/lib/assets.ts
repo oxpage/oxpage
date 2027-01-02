@@ -25,8 +25,8 @@ export function assetUrl(relativePath: string): string {
 }
 
 export function buildLocalizedUrl(lang: Lang, hash: string): string {
-  const base = lang === "zh" ? new URL("zh-CN/", SITE_ROOT_URL) : new URL("./", SITE_ROOT_URL);
-  return `${base.pathname}${hash}`;
+  const root = new URL("./", SITE_ROOT_URL);
+  return lang === "en" ? `${root.pathname}?lang=en${hash}` : `${root.pathname}${hash}`;
 }
 
 export interface SeoMetaPayload {
@@ -43,7 +43,7 @@ export interface SeoMetaPayload {
 export function syncDocumentSeo({ lang, title, description }: SeoMetaPayload): void {
   if (typeof document === "undefined") return;
   const htmlLang = lang === "zh" ? "zh-CN" : "en";
-  const canonicalUrl = lang === "zh" ? `${SITE_ORIGIN}/zh-CN/` : `${SITE_ORIGIN}/`;
+  const canonicalUrl = lang === "en" ? `${SITE_ORIGIN}/?lang=en` : `${SITE_ORIGIN}/`;
   const ogImage = `${SITE_ORIGIN}/oxpage-assets/social-preview.png`;
 
   document.documentElement.lang = htmlLang;

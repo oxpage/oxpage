@@ -3,18 +3,18 @@ import { isZhCnPathname } from "@/lib/assets";
 export type Lang = "en" | "zh";
 
 export function detectInitialLang(): Lang {
-  if (typeof window === "undefined") return "en";
-  if (isZhCnPathname(window.location.pathname)) return "zh";
+  if (typeof window === "undefined") return "zh";
   const q = new URLSearchParams(window.location.search).get("lang");
+  if (q === "en" || q === "en-US" || q === "en-us") return "en";
   if (q === "zh" || q === "zh-CN" || q === "zh-cn") return "zh";
-  if (q === "en" || q === "en-US") return "en";
+  if (isZhCnPathname(window.location.pathname)) return "zh";
   try {
     const saved = localStorage.getItem("oxpage_lang");
     if (saved === "zh" || saved === "en") return saved;
   } catch {
     // ignore restricted storage
   }
-  return (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en";
+  return "zh";
 }
 
 export const UI_COPY = {
