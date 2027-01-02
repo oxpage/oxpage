@@ -20,16 +20,16 @@
   <img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-2563eb.svg" alt="MIT OR Apache-2.0" />
   <img src="https://img.shields.io/badge/rust-2024%20(MSRV%201.88)-orange.svg" alt="Rust Edition 2024" />
   <img src="https://img.shields.io/badge/unsafe-forbid-10b981.svg" alt="禁止 unsafe" />
-  <img src="https://img.shields.io/badge/wasm-2.5%20MB%20gzipped-8b5cf6.svg" alt="WASM 2.5 MB gzipped" />
+  <img src="https://img.shields.io/badge/wasm-3.1%20MB%20gzipped-8b5cf6.svg" alt="WASM 3.1 MB gzipped" />
   <img src="https://img.shields.io/badge/AGPL-zero-0f172a.svg" alt="零 AGPL" />
 </p>
 
 **oxpage** 是一个纯 Rust、内存安全、零 AGPL 依赖的跨平台 Office 文档排版与渲染引擎。无需安装 LibreOffice、无需无头浏览器，单二进制或浏览器 WebAssembly 即可将主流办公文档高保真渲染为 **SVG、PNG（`tiny-skia`）与纯 Rust 矢量 PDF 1.7**。**在线演示与文档：** [https://oxpage.cc/zh-CN/](https://oxpage.cc/zh-CN/)
 
 > **支持格式一览（`v0.9.1` 输入 → 输出）**
-> - **OOXML 与数据输入**：`.docx` · `.pptx` · `.xlsx` · `.xlsm` · `.csv` · `.tsv`（自动识别 UTF-8 / GBK）· 密码加密 OOXML 与旧版 Office（AES / RC4）
-> - **WPS、旧版与开放格式**：`.wps` · `.et` · `.dps`（自动识别 OOXML / OLE2 容器）· 二进制 Office 97–2003（`.doc` · `.xls` · `.ppt`）· `.rtf` · `.odt` · `.ods` · `.odp`
-> - **统一输出后端**：**SVG**（内嵌图片矢量预览）· **PNG**（`tiny-skia`，36–300 DPI）· **矢量 PDF 1.7**（`pdf-writer`，含 `/Outlines` 书签目录树、可点击外链 URL 与内部 `#anchor` GoTo 跳转）· **流式首屏逐页渲染**与 **XLSX 虚拟视口**
+> - **OOXML 与数据**：`.docx` · `.pptx` · `.xlsx` · `.xlsm` · `.csv` · `.tsv`（UTF-8 / GBK 自动识别）· 加密 Office（AES / RC4）
+> - **WPS / 旧版 / 开放格式**：`.wps` · `.et` · `.dps`（OOXML / OLE2 双容器 + `DISPIMG` 嵌图）· `.doc` · `.xls` · `.ppt` · `.rtf` · `.odt` · `.ods` · `.odp`
+> - **统一输出**：**SVG** · **PNG**（`tiny-skia`，36–300 DPI）· **矢量 PDF 1.7**（字体子集化、`/Outlines` 书签、外链与 `#anchor` 内链）· 流式首屏与虚拟视口
 
 <p align="center">
   <a href="https://oxpage.cc/zh-CN/">
@@ -78,14 +78,14 @@
 
 ## 为什么选择 `oxpage`？
 
-| 对比维度 | **oxpage（纯 Rust）** | LibreOffice Headless | OnlyOffice Docs | 前端 JS 解析器（mammoth / SheetJS） |
-| --- | --- | --- | --- | --- |
-| **开源协议** | **MIT OR Apache-2.0** | MPL-2.0 / LGPL | AGPL-3.0（强传染） | BSD / Apache / 商业 |
-| **运行依赖** | **单一二进制 / WASM** | ~600 MB 套件 + 进程守护 | 多容器重型服务 | 浏览器 / Node.js |
-| **解析 + 排版耗时** | **2.7 – 4.4 ms**（见下方实测） | 800 – 2,500 ms 进程启动 | 300 – 1,200 ms 网络转换 | 快，但缺少精确版式分页 |
-| **浏览器离线 WASM** | **完整支持 SVG / PNG / 矢量 PDF** | 不支持 | 必须依赖服务端 | 仅 HTML 近似展示 |
-| **内存与安全隔离** | **`#![forbid(unsafe_code)]`** | C++（需额外沙箱隔离） | C++ | JS/TS |
-| **百万行大表格** | **列式 SoA 紧凑块 + 亚毫秒视口** | 高内存 / 易卡顿 | 依赖大内存服务器 | 浏览器易 OOM |
+| 维度 | **oxpage（纯 Rust）** | LibreOffice Headless | OnlyOffice Docs | JS 解析器 |
+| :--- | :--- | :--- | :--- | :--- |
+| **开源协议** | **MIT OR Apache-2.0** | MPL-2.0 / LGPL | AGPL-3.0（传染） | BSD / 商业 |
+| **运行依赖** | **单二进制 / WASM** | ~600 MB + 进程守护 | 多容器重型服务 | 浏览器 / Node |
+| **解析耗时** | **2.7 – 4.4 ms** | 800 – 2,500 ms | 300 – 1,200 ms | 快，无精确分页 |
+| **前端 WASM** | **SVG / PNG / 矢量 PDF** | 不支持 | 需服务端 | HTML 近似展示 |
+| **内存安全** | **`#![forbid(unsafe_code)]`** | C++（需沙箱） | C++ | JS / TS |
+| **百万行表格** | **列式 SoA + 亚毫秒视口** | 高内存易卡顿 | 依赖大内存 | 浏览器易 OOM |
 
 ---
 
@@ -155,12 +155,12 @@ pnpm --dir examples/browser-viewer dev
 
 纯前端浏览器 WebAssembly 非常适合隐私优先的本地离线查看器与零后端静态托管，但受限于浏览器沙箱存在以下客观局限——涉及下列场景请直接部署**原生 Rust 服务端**：
 
-| 纯前端 WASM 局限 | 客观原因 | 原生 Rust 服务端解法 |
-| --- | --- | --- |
-| **字体沙箱与移动端受限** | 浏览器禁止静默读取系统字体；仅桌面 Chrome/Edge 可手动授权同步本机字体，手机端（iOS/安卓/微信）、Safari 与 Firefox 只能使用内置开源替代字，密排中文公文/微软雅黑可能存在细微折行差异。 | 服务端直挂 Windows / 企业原厂字库，PC 与手机**全端开箱 1:1 像素一致**。 |
-| **浏览器内存上限与首屏包体** | 单线程 32 位 WASM 线性内存 + 首屏需下载 ~2.3 MB（gzip）引擎与开源字体；超过 30–50 MB 或多图大文档在手机端易卡顿/OOM。 | 原生 Rust 服务端单进程 `≤ 200 MB` 内存，轻松处理百页大图与超大表格。 |
-| **无法防下载 / 防泄密** | 纯前端必须将原始 `.docx`/`.pptx`/`.xlsx` 文件字节下发到浏览器，打开开发者工具即可直接另存源文件。 | 服务端渲染仅下发页面视图/切片，原生支持防下载、动态防泄密水印与权限审计。 |
-| **无跨用户共享缓存** | 1,000 人查看同一文档会在各自设备重复下载与解析。 | 服务端解析一次并缓存切片，千人并发毫秒级复用。 |
+| 局限 | 原因说明 | 原生 Rust 服务端解法 |
+| :--- | :--- | :--- |
+| **字体沙箱** | 浏览器禁止静默读系统字体；仅桌面 Chrome/Edge 支持授权同步，手机端/Safari/Firefox 使用开源替代字。 | 服务端直挂系统/企业原厂字库，全端 1:1 像素一致。 |
+| **内存与包体** | 32 位单线程 WASM（~3.1 MB gzip），超 30–50 MB 大文档在移动端易卡顿或 OOM。 | 服务端单进程 `≤ 200 MB` 内存，轻松处理百页大图。 |
+| **防泄密限制** | 源文件字节需下发浏览器，打开 DevTools 即可另存原文件。 | 服务端仅下发页面切片，支持防下载、动态水印与审计。 |
+| **共享缓存** | 多人查看同一文档会在各自设备重复下载并解析。 | 服务端解析一次并缓存切片，千人并发毫秒级复用。 |
 
 ---
 
@@ -173,7 +173,7 @@ pnpm --dir examples/browser-viewer dev
 | `quarterly-report.docx`（表格 + 提示块 + 排版） | 1 | **4.07 ms** | 19.43 ms | 16.96 ms |
 | `architecture-deck.pptx`（渐变 + 预设图形） | 2 | **2.71 – 2.83 ms** | 33.47 ms | 17.58 ms |
 | `financial-model.xlsx`（多 Sheet + 实时 `SUM` 公式） | 3 | **3.62 – 4.40 ms** | 37.10 ms | 16.39 ms |
-| `oxpage` 体积（`wasm-release`） | — | **2.5 MB gzip**（配合 `wasm-opt -Oz` 可进一步压缩） | 四格式全量 E2E 仅 **140.5 ms** | — |
+| `oxpage` 体积（`wasm-release`） | — | **~3.1 MB gzip** | 四格式全量 E2E **140.5 ms** | — |
 
 ---
 
@@ -181,26 +181,26 @@ pnpm --dir examples/browser-viewer dev
 
 ### 支持的输入格式
 
-| 格式类别 | 扩展名 | 支持状态 | 核心能力 |
-| --- | --- | :---: | --- |
-| **Word 文档** | `.docx` | ✅ 生产可用 | 样式继承、中日韩禁则与方正公文字体映射、竖排表格与文本框、页眉斜排/图片水印、**流式首屏分页（`stream_pages`）**、**只读复选框表单控件（`<w14:checkbox>` SDT / 传统 `<w:ffData>`）**、187 预设图形与编组、内嵌图表/ChartEx 与 SmartArt、OMML 公式与动态域 |
-| **PPT 演示** | `.pptx` | ✅ 生产可用 | 母版/版式继承、187 种预设图形、渐变描边艺术字与单段文字特效、**12 大类无缓存 SmartArt 自动布局**（含辐射/维恩/时间轴/漏斗）、音视频封面标识、Linear-RGB 色彩、EMF/WMF/SVG |
-| **Excel 表格** | `.xlsx`, `.xlsm` | ✅ 生产可用 | 百万行 SoA 网格、**160+ Excel 365 与金融/统计公式**（`VSTACK`, `HSTACK`, `XLOOKUP`, `FILTER`, `XNPV`, `XIRR`, `MIRR`, `CUMIPMT`, `PEARSON`, `NORM.S.INV` 等）与溢出、**跨 Sheet 依赖图增量重算（`DependencyGraph`）**、**结构化表格计算列自动填充**、ChartEx 实时水合、多级透视表、打印页眉页脚码与虚拟视口 |
-| **原生图表** | `c:` & `cx:` | ✅ 三端共享 | 柱/条/折线/面积/饼/**3D 透视挤出（`bar3D`/`pie3D`/`area3D`/`line3D`）**/**气泡图、OHLC 股价图、3D/2D 曲面图**/散点/雷达/双轴组合、ChartEx（瀑布/漏斗/树状/旭日/箱线/帕累托）、趋势线（公式与 `R²`）及 X/Y 误差线 |
-| **文本数据** | `.csv`, `.tsv` | ✅ 生产可用 | `chardetng` 自动识别 UTF-8 / GBK 编码并流式装载进表格引擎 |
-| **加密文档** | OOXML + `.doc`/`.xls`/`.ppt` | ✅ 生产可用 | 纯 Rust MS-OFFCRYPTO Standard / Agile AES（OOXML）与 Standard MD5 RC4 / CryptoAPI SHA-1 RC4（`.doc`/`.xls`/`.ppt`）加密文档解密（`from_bytes_with_password`） |
-| **WPS 格式** | `.wps`, `.et`, `.dps` | ✅ 兼容支持 | 按魔数自动路由：新版 WPS OOXML 直走生产内核；旧版 OLE2 走纯 Rust 二进制解码器 |
-| **旧版 Office** | `.doc`, `.xls`, `.ppt` | ✅ 兼容支持 | 纯 Rust CFBF/OLE2 解码器：WW8（字体表、PAPX/TAPX、SEPX 页边距、页眉页脚、PICF 图片、**内嵌 OLE MathType/图表**）、BIFF8（调色板、数字格式、公式、冻结窗格、Escher 图片）、PPT97–2003（母版背景、配色方案、30+ 图形、项目符号、图片与 **OLE 公式/图表**） |
-| **RTF 与 ODF** | `.rtf`, `.odt`, `.ods`, `.odp` | ✅ 兼容支持 | 纯 Rust RTF 富文本（样式/GBK/Unicode/表格/`\pict` 插图）与 OpenDocument 1.2/1.3 文档/表格/演示前端，直连统一排版渲染管线 |
+| 类别 | 扩展名 | 状态 | 核心能力 |
+| :--- | :--- | :---: | :--- |
+| **Word** | `.docx` | ✅ 生产 | 样式继承、CJK 禁则与方正字库、竖排、水印、跨页表、复选框、流式首屏、`OMML` 公式、内嵌图表与 SmartArt |
+| **PPT** | `.pptx` | ✅ 生产 | 母版继承、187 预设图形、渐变描边艺术字、12 类无缓存 SmartArt 自动布局、音视频封面、EMF/WMF/SVG |
+| **Excel** | `.xlsx` `.xlsm` | ✅ 生产 | 百万行 SoA 网格、160+ 公式与溢出、跨表依赖图增量重算、结构化表格计算列、多级透视表与虚拟视口 |
+| **图表** | `c:` `cx:` | ✅ 共享 | 柱/条/折/面/饼/3D 透视/气泡/股价/曲面/雷达/双轴 + ChartEx 6 类现代图 + 趋势线（`R²`）与误差线 |
+| **文本** | `.csv` `.tsv` | ✅ 生产 | `chardetng` 自动识别 UTF-8 / GBK 编码并流式装载 |
+| **加密** | OOXML / 旧版 | ✅ 生产 | 纯 Rust Standard/Agile AES（OOXML）与 MD5/SHA-1 RC4（`.doc`/`.xls`/`.ppt`）本地密码解密 |
+| **WPS** | `.wps` `.et` `.dps` | ✅ 兼容 | 魔数自动路由 OOXML / OLE2 双容器，原生解析 WPS 表格 `=DISPIMG()` 单元格嵌图与中文公文版式 |
+| **旧版** | `.doc` `.xls` `.ppt` | ✅ 兼容 | 纯 Rust OLE2 解码（WW8 / BIFF8 / PPT97–2003），支持样式、表格、公式、图片与内嵌 OLE 公式/图表 |
+| **开放** | `.rtf` `.odt` `.ods` `.odp` | ✅ 兼容 | 纯 Rust RTF 富文本（GBK/Unicode/表格/插图）与 OpenDocument 1.2/1.3 文档/表格/演示前端 |
 
 ### 输出后端与能力边界
 
 | 输出 / 边界 | 状态 | 说明 |
-| --- | :---: | --- |
-| **矢量 SVG** | ✅ 生产可用 | 单页/幻灯片独立矢量 SVG（自动内嵌图片）+ 表格虚拟滚动视口 SVG |
-| **高清 PNG** | ✅ 生产可用 | 纯 Rust `tiny-skia` 软件光栅化（支持 `36–300 DPI`） |
-| **矢量 PDF 1.7** | ✅ 生产可用 | 纯 Rust `pdf-writer` + **TrueType 字体子集化**（导出体积缩小 10×–20×）+ **`/Outlines` 书签目录树** + **可点击外部 URL 与文档内部 `#anchor` GoTo 跳转**，与 SVG/PNG 共享同一布局树 |
-| **不支持 / 非目标** | — | 不解析 PDF/OFD 作为输入；不执行 `.xlsm` 中的 VBA 宏（仅渲染表格与公式）；不含在线协同编辑 |
+| :--- | :---: | :--- |
+| **矢量 SVG** | ✅ 生产 | 单页独立矢量 SVG（自动内嵌图片）+ 表格虚拟滚动视口与划词文字层 |
+| **高清 PNG** | ✅ 生产 | 纯 Rust `tiny-skia` 软件光栅化（支持 `36–300 DPI`） |
+| **矢量 PDF 1.7** | ✅ 生产 | 纯 Rust `pdf-writer`、TrueType 字体子集化、`/Outlines` 书签目录、外链 URL 与 `#anchor` 内链跳转 |
+| **非目标** | — | 不解析 PDF/OFD 输入；不执行 `.xlsm` VBA 宏；不含在线协同编辑 |
 
 ---
 
@@ -218,8 +218,11 @@ pnpm --dir examples/browser-viewer dev
 ### 相比 OnlyOffice 社区版，`oxpage` 有没有 AGPL 传染风险？
 完全零 AGPL/GPL 风险。`oxpage` 全仓采用 **MIT OR Apache-2.0** 双协议，可安全集成于闭源商业 SaaS、内网私有化与信创项目，无需重型多容器文档服务器，也无并发连接数限制。详见 [零 AGPL 替代 OnlyOffice 指南](https://oxpage.cc/compare/onlyoffice-alternative/)。
 
-### 如何在 React、Vue 3、Svelte 或原生 HTML 中实现零后端纯前端 Office 预览？
-执行 `npm install oxpage`，直接引入官方子路径：`oxpage/react`（`<OxPageViewer />` / `useOxPageDocument`）、`oxpage/vue`（`<OxPageViewer />` / `useOxPageDocument`）、`oxpage/svelte`（`createOxPageStore` / `use:oxpageViewer`）或 `oxpage/element`（`<oxpage-viewer>`）。详见 [前端集成指南](https://oxpage.cc/guides/frontend-office-preview/) 与 AI 知识库 [`llms.txt`](https://oxpage.cc/llms.txt) / [`llms-full.txt`](https://oxpage.cc/llms-full.txt)。
+### 如何在 React、Vue 3、Svelte 或原生 HTML 中实现零后端纯前端 Office / WPS 预览？
+执行 `npm install oxpage`，直接引入官方子路径：`oxpage/react`（`<OxPageViewer />` / `useOxPageDocument`）、`oxpage/vue`（`<OxPageViewer />` / `useOxPageDocument`）、`oxpage/svelte`（`createOxPageStore` / `use:oxpageViewer`）或 `oxpage/element`（`<oxpage-viewer>`）。详见 [前端集成指南](https://oxpage.cc/guides/frontend-office-preview/)、[WPS 在线预览指南](https://oxpage.cc/guides/wps-preview/) 与 AI 知识库 [`llms.txt`](https://oxpage.cc/llms.txt) / [`llms-full.txt`](https://oxpage.cc/llms-full.txt)。
+
+### 是否支持金山 WPS 文件（`.wps` / `.et` / `.dps`）及 `=DISPIMG()` 单元格嵌图？
+支持。`oxpage` 按文件魔数自动路由新版 OOXML 与旧版 OLE2 结构的 `.wps` / `.et` / `.dps`，原生解析 WPS 表格 `=DISPIMG()` 单元格嵌图与 GB/T 9704 中文公文版式，无需安装 WPS 客户端或购买 WPS WebOffice 商业授权。详见 [WPS 文档在线预览指南](https://oxpage.cc/guides/wps-preview/)。
 
 ## 参与贡献与开源协议
 

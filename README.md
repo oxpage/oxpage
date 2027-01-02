@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-2563eb.svg" alt="License: MIT OR Apache-2.0" />
   <img src="https://img.shields.io/badge/rust-2024%20(MSRV%201.88)-orange.svg" alt="Rust Edition 2024" />
   <img src="https://img.shields.io/badge/unsafe-forbid-10b981.svg" alt="unsafe_code forbid" />
-  <img src="https://img.shields.io/badge/wasm-2.5%20MB%20gzipped-8b5cf6.svg" alt="WASM 2.5 MB gzipped" />
+  <img src="https://img.shields.io/badge/wasm-3.1%20MB%20gzipped-8b5cf6.svg" alt="WASM 3.1 MB gzipped" />
   <img src="https://img.shields.io/badge/AGPL-zero-0f172a.svg" alt="Zero AGPL" />
 </p>
 
@@ -80,14 +80,14 @@ Every image below is rendered directly from the original showcase documents in [
 
 ## Why `oxpage`?
 
-| Dimension | **oxpage (Pure Rust)** | LibreOffice Headless | OnlyOffice Docs | JS Parsers (`mammoth` / `SheetJS`) |
-| --- | --- | --- | --- | --- |
-| **License** | **MIT OR Apache-2.0** | MPL-2.0 / LGPL | AGPL-3.0 (Copyleft) | BSD / Apache / Commercial |
-| **Runtime Dependencies** | **Single binary / WASM** | ~600 MB suite + X11/headless daemon | Multi-container server | Browser / Node.js |
-| **Parse + Layout Latency** | **2.7 – 4.4 ms** (measured below) | 800 – 2,500 ms process spawn | 300 – 1,200 ms HTTP + convert | Fast, but no faithful page layout |
-| **Browser / WASM Support** | **Full DOCX/PPTX/XLSX → SVG/PNG/PDF** | No | Requires server | HTML approximations only |
-| **Memory Safety** | **`#![forbid(unsafe_code)]`** | C++ (external process isolation needed) | C++ | JS/TS |
-| **1M-Row Spreadsheets** | **Columnar SoA grid + sub-ms viewport** | High RAM / slow | Server RAM | Browser OOM |
+| Dimension | **oxpage (Rust)** | LibreOffice | OnlyOffice Docs | JS Parsers |
+| :--- | :--- | :--- | :--- | :--- |
+| **License** | **MIT OR Apache-2.0** | MPL-2.0 / LGPL | AGPL-3.0 (Copyleft) | BSD / Commercial |
+| **Footprint** | **Single binary / WASM** | ~600 MB + daemon | Multi-container | Browser / Node |
+| **Layout Latency** | **2.7 – 4.4 ms** | 800 – 2,500 ms | 300 – 1,200 ms | Fast, no pagination |
+| **Browser WASM** | **SVG / PNG / Vector PDF** | No | Server required | HTML approx only |
+| **Memory Safety** | **`#![forbid(unsafe_code)]`** | C++ (needs sandbox) | C++ | JS / TS |
+| **1M-Row Sheets** | **SoA grid + sub-ms viewport** | High RAM / slow | Server RAM | Browser OOM |
 
 ---
 
@@ -157,12 +157,12 @@ pnpm --dir examples/browser-viewer dev
 
 Pure browser WebAssembly is great for privacy-first offline viewers and static hosting, but has inherent browser-sandbox limitations — **use the native Rust crate/CLI on a backend** when you hit these boundaries:
 
-| Limitation (Pure WASM) | Why | Native Rust Server Solution |
-| --- | --- | --- |
-| **Font sandbox & mobile limits** | Browsers block silent OS font access; only desktop Chrome/Edge support opt-in Local Font Access API. Mobile (iOS/Android/WeChat), Safari, and Firefox rely on bundled open-source fonts. | Mount full OS / corporate fonts directly on the server for **1:1 typography on every device**. |
-| **32-bit memory & cold-load size** | Single-threaded WASM heap + ~2.3 MB gzipped bundle + font downloads; > 30–50 MB files can lag or OOM on phones. | Native Rust worker (`≤ 200 MB` RAM) handles large multi-hundred-page files effortlessly. |
-| **No anti-download / DRM** | Raw `.docx`/`.pptx`/`.xlsx` bytes are sent to the browser and can be saved via DevTools Network. | Server-side rendering streams only rendered pages/tiles with dynamic watermarks & access control. |
-| **No cross-user cache** | Every viewer downloads and re-parses the same file independently. | Parse once, cache rendered pages in Redis/Valkey + object storage, serve thousands in ms. |
+| Limitation | Why | Native Rust Server Solution |
+| :--- | :--- | :--- |
+| **Font sandbox** | Browsers block silent OS font reads; only desktop Chrome/Edge support opt-in `queryLocalFonts()`. Mobile/Safari/Firefox use bundled open-source fonts. | Mount OS / corporate fonts directly for **1:1 typography on every device**. |
+| **RAM & bundle** | 32-bit single-threaded WASM (~3.1 MB gzip) + font downloads; > 30–50 MB files can lag on mobile. | Native Rust worker (`≤ 200 MB` RAM) handles large multi-hundred-page docs. |
+| **No DRM** | Raw file bytes reach browser memory and can be saved via DevTools. | Server streams rendered pages/tiles with dynamic watermarks & access control. |
+| **No shared cache** | Every viewer downloads and re-parses the same file independently. | Parse once, cache in Valkey/Redis + S3, serve thousands in ms. |
 
 ---
 
@@ -175,7 +175,7 @@ Measured on Linux x86_64 with `bash scripts/bench.sh` (`target/release/oxpage`, 
 | `quarterly-report.docx` (table + callout + styling) | 1 | **4.07 ms** | 19.43 ms | 16.96 ms |
 | `architecture-deck.pptx` (gradient + preset shapes) | 2 | **2.71 – 2.83 ms** | 33.47 ms | 17.58 ms |
 | `financial-model.xlsx` (2 sheets + live `SUM` formulas) | 3 | **3.62 – 4.40 ms** | 37.10 ms | 16.39 ms |
-| `oxpage` release bundle (`wasm-release`) | — | **2.5 MB gzipped** (further reducible via `wasm-opt -Oz`) | **140.5 ms** 4-format E2E | — |
+| `oxpage` release bundle (`wasm-release`) | — | **~3.1 MB gzipped** | **140.5 ms** 4-format E2E | — |
 
 ---
 
@@ -184,25 +184,25 @@ Measured on Linux x86_64 with `bash scripts/bench.sh` (`target/release/oxpage`, 
 ### Input Formats
 
 | Format | Extensions | Status | Engine Capabilities |
-| --- | --- | :---: | --- |
-| **Word** | `.docx` | ✅ Production | Style inheritance, `rustybuzz` shaping, CJK kinsoku & Founder fonts, vertical cells/textboxes, header watermarks & logos, cross-page tables, **streaming first-page pagination (`stream_pages`)**, **read-only checkboxes (`<w14:checkbox>` SDT & legacy `<w:ffData>`)**, 187 shapes & groups, Charts/ChartEx, SmartArt, OMML math, dynamic fields |
-| **Slides** | `.pptx` | ✅ Production | Master/Layout inheritance, 187 preset shapes, gradient WordArt + outlines + per-run effects, **12-family uncached SmartArt auto-layout** (incl. Radial, Venn, Timeline, Funnel), video/audio poster badges, linear-RGB colors, `tableStyles`, EMF/WMF/SVG |
-| **Sheets** | `.xlsx`, `.xlsm` | ✅ Production | 1M-row columnar SoA grid, **160+ Excel 365 & financial/statistical formulas** (`VSTACK`, `HSTACK`, `XLOOKUP`, `FILTER`, `LET`, `XNPV`, `XIRR`, `MIRR`, `CUMIPMT`, `PEARSON`, `NORM.S.INV`) + spill, **multi-sheet `DependencyGraph` incremental recalculation**, **structured table `<calculatedColumnFormula>` autofill**, ChartEx live hydration, multi-level PivotTables, print header/footer codes, virtual viewport |
-| **Charts** | `c:` & `cx:` | ✅ Shared | Column, bar, line, area, pie, **3D extruded perspective (`bar3D`/`pie3D`/`area3D`/`line3D`)**, **Bubble, OHLC/HLC Stock, 3D/2D Surface**, scatter, radar, dual-axis combo, ChartEx (Waterfall, Funnel, Treemap, Sunburst, Box & Whisker, Pareto), trendlines (Eq & `R²`), and X/Y error bars across DOCX/PPTX/XLSX |
-| **CSV / TSV** | `.csv`, `.tsv` | ✅ Production | Automatic UTF-8 / GBK detection via `chardetng` + streaming columnar loader |
-| **Encrypted** | OOXML + `.doc`/`.xls`/`.ppt` | ✅ Production | Pure-Rust MS-OFFCRYPTO Standard & Agile AES (OOXML) + Standard MD5 RC4 & CryptoAPI SHA-1 RC4 (`.doc`/`.xls`/`.ppt`) decryption (`from_bytes_with_password`) |
-| **WPS** | `.wps`, `.et`, `.dps` | ✅ Supported | Auto magic-byte routing: modern WPS OOXML runs on the full production engine; legacy OLE2 falls back to pure-Rust binary decoders |
-| **Legacy Office** | `.doc`, `.xls`, `.ppt` | ✅ Supported | Pure-Rust CFBF/OLE2 decoders: WW8 (fonts, PAPX/TAPX, SEPX, headers/footers, PICF images, **OLE MathType & charts**), BIFF8 (palette, formats, formulas, panes, Escher images), PPT97–2003 (master bg, color schemes, 30+ shapes, bullets, pictures, **OLE equations/charts**) |
-| **RTF & ODF** | `.rtf`, `.odt`, `.ods`, `.odp` | ✅ Supported | Pure-Rust RTF 1.5–1.9 (styles, GBK/Unicode, tables, `\pict` images) and OpenDocument 1.2/1.3 Writer/Calc/Impress frontends sharing the unified `ScenePage` pipeline |
+| :--- | :--- | :---: | :--- |
+| **Word** | `.docx` | ✅ Prod | Styles, `rustybuzz` shaping, CJK kinsoku & Founder fonts, vertical text, watermarks, checkboxes, streaming pagination, OMML math, charts & SmartArt |
+| **Slides** | `.pptx` | ✅ Prod | Master/Layout inheritance, 187 shapes, gradient WordArt, 12-family uncached SmartArt auto-layout, media posters, linear-RGB, EMF/WMF/SVG |
+| **Sheets** | `.xlsx` `.xlsm` | ✅ Prod | 1M-row SoA grid, 160+ formulas + spill, cross-sheet `DependencyGraph` incremental recalc, table autofill, PivotTables & virtual viewport |
+| **Charts** | `c:` `cx:` | ✅ Shared | Classic + 3D extruded + Bubble/Stock/Surface + ChartEx (Waterfall, Funnel, Treemap, Sunburst, Box, Pareto) + trendlines (`R²`) & error bars |
+| **Data** | `.csv` `.tsv` | ✅ Prod | Auto UTF-8 / GBK detection (`chardetng`) + streaming columnar loader |
+| **Encrypted** | OOXML / Legacy | ✅ Prod | Pure-Rust Standard/Agile AES (OOXML) & MD5/SHA-1 RC4 (`.doc`/`.xls`/`.ppt`) decryption |
+| **WPS** | `.wps` `.et` `.dps` | ✅ Ready | Auto OOXML / OLE2 routing + native WPS `=DISPIMG()` cell image rendering & CJK official layout |
+| **Legacy** | `.doc` `.xls` `.ppt` | ✅ Ready | Pure-Rust OLE2 decoders (WW8 / BIFF8 / PPT97–2003): styles, tables, formulas, pictures & OLE equations/charts |
+| **Open** | `.rtf` `.odt` `.ods` `.odp` | ✅ Ready | Pure-Rust RTF 1.5–1.9 (GBK/Unicode, tables, `\pict`) & OpenDocument 1.2/1.3 Writer/Calc/Impress frontends |
 
 ### Output Backends & Boundaries
 
 | Output / Scope | Status | Details |
-| --- | :---: | --- |
-| **Standalone SVG** | ✅ Production | Vector page/slide SVG with embedded base64 images + sub-ms spreadsheet virtual viewport |
-| **PNG Raster** | ✅ Production | Pure-Rust `tiny-skia` software rasterizer (configurable `36–300 DPI`) |
-| **Vector PDF 1.7** | ✅ Production | Pure-Rust `pdf-writer` with **TrueType font subsetting** (10×–20× smaller PDFs), **`/Outlines` bookmark tree**, and **clickable external URI & internal `#anchor` GoTo links** sharing the exact same `ScenePage` layout tree |
-| **Not Supported / Out of Scope** | — | PDF/OFD input parsing, VBA macro execution (`.xlsm` renders sheets/formulas without executing macros), and real-time collaborative editing |
+| :--- | :---: | :--- |
+| **Vector SVG** | ✅ Prod | Standalone page/slide SVG (embedded base64 images) + spreadsheet virtual viewport & text layer |
+| **PNG Raster** | ✅ Prod | Pure-Rust `tiny-skia` software rasterizer (`36–300 DPI`) |
+| **Vector PDF 1.7** | ✅ Prod | Pure-Rust `pdf-writer`, TrueType font subsetting, `/Outlines` bookmarks, clickable external URI & `#anchor` GoTo links |
+| **Out of Scope** | — | PDF/OFD input parsing, `.xlsm` VBA macro execution, and real-time collaborative editing |
 
 ---
 
@@ -247,8 +247,11 @@ Yes. For modern OOXML (`.docx`, `.pptx`, `.xlsx`, `.xlsm`), CSV/TSV, encrypted O
 ### Is `oxpage` a zero-AGPL alternative to OnlyOffice Docs?
 Yes. Every crate in `oxpage` is dual-licensed under **MIT OR Apache-2.0** with zero AGPL/GPL dependencies, no concurrent user caps, and no Document Server container required for preview or PDF export. See the [Zero-AGPL OnlyOffice Alternative guide](https://oxpage.cc/compare/onlyoffice-alternative/).
 
-### How do I preview DOCX, PPTX, and XLSX in React, Vue 3, Svelte, or plain HTML without a backend?
-Install `npm install oxpage` and import the official framework entrypoints: `oxpage/react` (`<OxPageViewer />` / `useOxPageDocument`), `oxpage/vue` (`<OxPageViewer />` / `useOxPageDocument`), `oxpage/svelte` (`createOxPageStore` / `use:oxpageViewer`), or `oxpage/element` (`<oxpage-viewer>`). See the [Frontend Office Preview Guide](https://oxpage.cc/guides/frontend-office-preview/) or machine-readable [`llms.txt`](https://oxpage.cc/llms.txt) / [`llms-full.txt`](https://oxpage.cc/llms-full.txt).
+### How do I preview DOCX, PPTX, XLSX, and WPS in React, Vue 3, Svelte, or plain HTML without a backend?
+Install `npm install oxpage` and import the official framework entrypoints: `oxpage/react` (`<OxPageViewer />` / `useOxPageDocument`), `oxpage/vue` (`<OxPageViewer />` / `useOxPageDocument`), `oxpage/svelte` (`createOxPageStore` / `use:oxpageViewer`), or `oxpage/element` (`<oxpage-viewer>`). See the [Frontend Office Preview Guide](https://oxpage.cc/guides/frontend-office-preview/), [WPS Preview Guide](https://oxpage.cc/guides/wps-preview/), or machine-readable [`llms.txt`](https://oxpage.cc/llms.txt) / [`llms-full.txt`](https://oxpage.cc/llms-full.txt).
+
+### Does `oxpage` support Kingsoft WPS Office (`.wps`, `.et`, `.dps`) and `=DISPIMG()` cell images?
+Yes. `oxpage` automatically routes modern OOXML ZIP and legacy OLE2 WPS containers, natively resolves WPS `=DISPIMG()` embedded spreadsheet pictures and GB/T 9704 CJK typography, and renders to SVG, PNG, and vector PDF 1.7 with no WPS client or commercial WPS WebOffice license. See the [WPS Preview Guide](https://oxpage.cc/guides/wps-preview/).
 
 ## Contributing & License
 
