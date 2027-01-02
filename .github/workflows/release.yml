@@ -6,6 +6,10 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
+      release_tag:
+        description: "Optional existing git tag (e.g. v0.9.1) to build & upload CLI release assets"
+        type: string
+        default: ""
       publish_npm:
         description: "Publish oxpage to npm (requires NPM_TOKEN secret)"
         type: boolean
@@ -60,7 +64,7 @@ jobs:
   build-cli:
     name: Build oxpage CLI (${{ matrix.target }})
     needs: [preflight]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -70,7 +74,7 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             ext: ""
-          - os: macos-14
+          - os: macos-latest
             target: aarch64-apple-darwin
             ext: ""
           - os: windows-latest
@@ -78,6 +82,8 @@ jobs:
             ext: ".exe"
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref || format('refs/tags/{0}', github.event.inputs.release_tag) }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -87,7 +93,7 @@ jobs:
       - name: Package archive (Unix)
         if: runner.os != 'Windows'
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || github.event.inputs.release_tag }}
           TARGET: ${{ matrix.target }}
         run: |
           mkdir -p dist
@@ -97,7 +103,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || github.event.inputs.release_tag }}
           TARGET: ${{ matrix.target }}
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
@@ -106,9 +112,10 @@ jobs:
       - name: Upload release asset
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || github.event.inputs.release_tag }}
           files: |
-            oxpage-${{ github.ref_name }}-${{ matrix.target }}.tar.gz
-            oxpage-${{ github.ref_name }}-${{ matrix.target }}.zip
+            oxpage-${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || github.event.inputs.release_tag }}-${{ matrix.target }}.tar.gz
+            oxpage-${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || github.event.inputs.release_tag }}-${{ matrix.target }}.zip
 
   publish-npm:
     name: Publish oxpage (npm)
