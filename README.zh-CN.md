@@ -243,10 +243,10 @@ pnpm --dir examples/browser-viewer dev
 <table>
   <thead>
     <tr>
-      <th align="left" width="40%">测试样例</th>
+      <th align="left" width="38%">测试样例</th>
       <th align="center" width="10%">页数</th>
       <th align="right" width="18%">解析排版</th>
-      <th align="right" width="17%">PNG (150 DPI)</th>
+      <th align="right" width="19%">150 DPI PNG</th>
       <th align="right" width="15%">矢量 PDF</th>
     </tr>
   </thead>

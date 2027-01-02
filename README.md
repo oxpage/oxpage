@@ -245,10 +245,10 @@ Measured on Linux x86_64 with `bash scripts/bench.sh` (`target/release/oxpage`, 
 <table>
   <thead>
     <tr>
-      <th align="left" width="40%">Sample Document</th>
+      <th align="left" width="38%">Sample Document</th>
       <th align="center" width="10%">Pages</th>
       <th align="right" width="17%">Parse + Layout</th>
-      <th align="right" width="17%">PNG (150 DPI)</th>
+      <th align="right" width="19%">150 DPI PNG</th>
       <th align="right" width="16%">Vector PDF</th>
     </tr>
   </thead>
