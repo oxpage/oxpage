@@ -80,14 +80,61 @@ Every image below is rendered directly from the original showcase documents in [
 
 ## Why `oxpage`?
 
-| Dimension | **oxpage (Rust)** | LibreOffice | OnlyOffice Docs | JS Parsers |
-| :--- | :--- | :--- | :--- | :--- |
-| **License** | **MIT OR Apache-2.0** | MPL-2.0 / LGPL | AGPL-3.0 (Copyleft) | BSD / Commercial |
-| **Footprint** | **Single binary / WASM** | ~600 MB + daemon | Multi-container | Browser / Node |
-| **Layout Latency** | **2.7 – 4.4 ms** | 800 – 2,500 ms | 300 – 1,200 ms | Fast, no pagination |
-| **Browser WASM** | **SVG / PNG / Vector PDF** | No | Server required | HTML approx only |
-| **Memory Safety** | **`#![forbid(unsafe_code)]`** | C++ (needs sandbox) | C++ | JS / TS |
-| **1M-Row Sheets** | **SoA grid + sub-ms viewport** | High RAM / slow | Server RAM | Browser OOM |
+<table>
+  <thead>
+    <tr>
+      <th align="left" width="17%">Dimension</th>
+      <th align="left" width="24%">oxpage (Rust)</th>
+      <th align="left" width="20%">LibreOffice</th>
+      <th align="left" width="19%">OnlyOffice</th>
+      <th align="left" width="20%">JS Parsers</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>License</strong></td>
+      <td><strong>MIT OR Apache-2.0</strong></td>
+      <td>MPL-2.0 / LGPL</td>
+      <td>AGPL-3.0</td>
+      <td>BSD / Commercial</td>
+    </tr>
+    <tr>
+      <td><strong>Footprint</strong></td>
+      <td><strong>Single binary / WASM</strong></td>
+      <td>~600 MB + daemon</td>
+      <td>Multi-container</td>
+      <td>Browser / Node</td>
+    </tr>
+    <tr>
+      <td><strong>Layout Latency</strong></td>
+      <td><strong>2.7 – 4.4 ms</strong></td>
+      <td>800 – 2,500 ms</td>
+      <td>300 – 1,200 ms</td>
+      <td>Fast, no pagination</td>
+    </tr>
+    <tr>
+      <td><strong>Browser WASM</strong></td>
+      <td><strong>SVG / PNG / Vector PDF</strong></td>
+      <td>No</td>
+      <td>Server required</td>
+      <td>HTML approx only</td>
+    </tr>
+    <tr>
+      <td><strong>Memory Safety</strong></td>
+      <td><code>#![forbid(unsafe_code)]</code></td>
+      <td>C++ (sandbox)</td>
+      <td>C++</td>
+      <td>JS / TS</td>
+    </tr>
+    <tr>
+      <td><strong>1M-Row Sheets</strong></td>
+      <td><strong>SoA grid + sub-ms</strong></td>
+      <td>High RAM / slow</td>
+      <td>Server RAM</td>
+      <td>Browser OOM</td>
+    </tr>
+  </tbody>
+</table>
 
 ---
 
@@ -157,12 +204,37 @@ pnpm --dir examples/browser-viewer dev
 
 Pure browser WebAssembly is great for privacy-first offline viewers and static hosting, but has inherent browser-sandbox limitations — **use the native Rust crate/CLI on a backend** when you hit these boundaries:
 
-| Limitation | Why | Native Rust Server Solution |
-| :--- | :--- | :--- |
-| **Font sandbox** | Browsers block silent OS font reads; only desktop Chrome/Edge support opt-in `queryLocalFonts()`. Mobile/Safari/Firefox use bundled open-source fonts. | Mount OS / corporate fonts directly for **1:1 typography on every device**. |
-| **RAM & bundle** | 32-bit single-threaded WASM (~3.1 MB gzip) + font downloads; > 30–50 MB files can lag on mobile. | Native Rust worker (`≤ 200 MB` RAM) handles large multi-hundred-page docs. |
-| **No DRM** | Raw file bytes reach browser memory and can be saved via DevTools. | Server streams rendered pages/tiles with dynamic watermarks & access control. |
-| **No shared cache** | Every viewer downloads and re-parses the same file independently. | Parse once, cache in Valkey/Redis + S3, serve thousands in ms. |
+<table>
+  <thead>
+    <tr>
+      <th align="left" width="16%">Limitation</th>
+      <th align="left" width="46%">Why</th>
+      <th align="left" width="38%">Native Rust Server Solution</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Font sandbox</strong></td>
+      <td>Browsers block silent OS font reads; only desktop Chrome/Edge support opt-in <code>queryLocalFonts()</code>. Mobile/Safari/Firefox use bundled open-source fonts.</td>
+      <td>Mount OS / corporate fonts directly for <strong>1:1 typography on every device</strong>.</td>
+    </tr>
+    <tr>
+      <td><strong>RAM &amp; bundle</strong></td>
+      <td>32-bit single-threaded WASM (~3.1 MB gzip) + font downloads; &gt; 30–50 MB files can lag on mobile.</td>
+      <td>Native Rust worker (<code>≤ 200 MB</code> RAM) handles large multi-hundred-page docs.</td>
+    </tr>
+    <tr>
+      <td><strong>No DRM</strong></td>
+      <td>Raw file bytes reach browser memory and can be saved via DevTools.</td>
+      <td>Server streams rendered pages/tiles with dynamic watermarks &amp; access control.</td>
+    </tr>
+    <tr>
+      <td><strong>No shared cache</strong></td>
+      <td>Every viewer downloads and re-parses the same file independently.</td>
+      <td>Parse once, cache in Valkey/Redis + S3, serve thousands in ms.</td>
+    </tr>
+  </tbody>
+</table>
 
 ---
 
@@ -170,12 +242,47 @@ Pure browser WebAssembly is great for privacy-first offline viewers and static h
 
 Measured on Linux x86_64 with `bash scripts/bench.sh` (`target/release/oxpage`, warm font cache via `SharedFontManager`):
 
-| Sample Document | Pages | Parse + Layout | 150 DPI PNG Export | Vector PDF 1.7 Export |
-| --- | ---: | ---: | ---: | ---: |
-| `quarterly-report.docx` (table + callout + styling) | 1 | **4.07 ms** | 19.43 ms | 16.96 ms |
-| `architecture-deck.pptx` (gradient + preset shapes) | 2 | **2.71 – 2.83 ms** | 33.47 ms | 17.58 ms |
-| `financial-model.xlsx` (2 sheets + live `SUM` formulas) | 3 | **3.62 – 4.40 ms** | 37.10 ms | 16.39 ms |
-| `oxpage` release bundle (`wasm-release`) | — | **~3.1 MB gzipped** | **140.5 ms** 4-format E2E | — |
+<table>
+  <thead>
+    <tr>
+      <th align="left" width="40%">Sample Document</th>
+      <th align="center" width="10%">Pages</th>
+      <th align="right" width="17%">Parse + Layout</th>
+      <th align="right" width="17%">PNG (150 DPI)</th>
+      <th align="right" width="16%">Vector PDF</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>quarterly-report.docx</code> (table + callout)</td>
+      <td align="center">1</td>
+      <td align="right"><strong>4.07 ms</strong></td>
+      <td align="right">19.43 ms</td>
+      <td align="right">16.96 ms</td>
+    </tr>
+    <tr>
+      <td><code>architecture-deck.pptx</code> (gradient + shapes)</td>
+      <td align="center">2</td>
+      <td align="right"><strong>2.71–2.83 ms</strong></td>
+      <td align="right">33.47 ms</td>
+      <td align="right">17.58 ms</td>
+    </tr>
+    <tr>
+      <td><code>financial-model.xlsx</code> (2 sheets + <code>SUM</code>)</td>
+      <td align="center">3</td>
+      <td align="right"><strong>3.62–4.40 ms</strong></td>
+      <td align="right">37.10 ms</td>
+      <td align="right">16.39 ms</td>
+    </tr>
+    <tr>
+      <td><code>oxpage</code> WASM bundle (<code>wasm-release</code>)</td>
+      <td align="center">—</td>
+      <td align="right"><strong>~3.1 MB gzip</strong></td>
+      <td align="right">4-format E2E <strong>140.5 ms</strong></td>
+      <td align="right">—</td>
+    </tr>
+  </tbody>
+</table>
 
 ---
 
@@ -183,26 +290,106 @@ Measured on Linux x86_64 with `bash scripts/bench.sh` (`target/release/oxpage`, 
 
 ### Input Formats
 
-| Format | Extensions | Status | Engine Capabilities |
-| :--- | :--- | :---: | :--- |
-| **Word** | `.docx` | ✅ Prod | Styles, `rustybuzz` shaping, CJK kinsoku & Founder fonts, vertical text, watermarks, checkboxes, streaming pagination, OMML math, charts & SmartArt |
-| **Slides** | `.pptx` | ✅ Prod | Master/Layout inheritance, 187 shapes, gradient WordArt, 12-family uncached SmartArt auto-layout, media posters, linear-RGB, EMF/WMF/SVG |
-| **Sheets** | `.xlsx` `.xlsm` | ✅ Prod | 1M-row SoA grid, 160+ formulas + spill, cross-sheet `DependencyGraph` incremental recalc, table autofill, PivotTables & virtual viewport |
-| **Charts** | `c:` `cx:` | ✅ Shared | Classic + 3D extruded + Bubble/Stock/Surface + ChartEx (Waterfall, Funnel, Treemap, Sunburst, Box, Pareto) + trendlines (`R²`) & error bars |
-| **Data** | `.csv` `.tsv` | ✅ Prod | Auto UTF-8 / GBK detection (`chardetng`) + streaming columnar loader |
-| **Encrypted** | OOXML / Legacy | ✅ Prod | Pure-Rust Standard/Agile AES (OOXML) & MD5/SHA-1 RC4 (`.doc`/`.xls`/`.ppt`) decryption |
-| **WPS** | `.wps` `.et` `.dps` | ✅ Ready | Auto OOXML / OLE2 routing + native WPS `=DISPIMG()` cell image rendering & CJK official layout |
-| **Legacy** | `.doc` `.xls` `.ppt` | ✅ Ready | Pure-Rust OLE2 decoders (WW8 / BIFF8 / PPT97–2003): styles, tables, formulas, pictures & OLE equations/charts |
-| **Open** | `.rtf` `.odt` `.ods` `.odp` | ✅ Ready | Pure-Rust RTF 1.5–1.9 (GBK/Unicode, tables, `\pict`) & OpenDocument 1.2/1.3 Writer/Calc/Impress frontends |
+<table>
+  <thead>
+    <tr>
+      <th align="left" width="12%">Format</th>
+      <th align="left" width="19%">Extensions</th>
+      <th align="center" width="13%">Status</th>
+      <th align="left" width="56%">Engine Capabilities</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Word</strong></td>
+      <td><code>.docx</code></td>
+      <td align="center">✅ Prod</td>
+      <td>Styles, <code>rustybuzz</code> shaping, CJK kinsoku &amp; Founder fonts, vertical text, watermarks, checkboxes, streaming pagination, OMML math, charts &amp; SmartArt</td>
+    </tr>
+    <tr>
+      <td><strong>Slides</strong></td>
+      <td><code>.pptx</code></td>
+      <td align="center">✅ Prod</td>
+      <td>Master/Layout inheritance, 187 shapes, gradient WordArt, 12-family uncached SmartArt auto-layout, media posters, linear-RGB, EMF/WMF/SVG</td>
+    </tr>
+    <tr>
+      <td><strong>Sheets</strong></td>
+      <td><code>.xlsx</code> <code>.xlsm</code></td>
+      <td align="center">✅ Prod</td>
+      <td>1M-row SoA grid, 160+ formulas + spill, cross-sheet <code>DependencyGraph</code> incremental recalc, table autofill, PivotTables &amp; virtual viewport</td>
+    </tr>
+    <tr>
+      <td><strong>Charts</strong></td>
+      <td><code>c:</code> <code>cx:</code></td>
+      <td align="center">✅ Shared</td>
+      <td>Classic + 3D extruded + Bubble/Stock/Surface + ChartEx (Waterfall, Funnel, Treemap, Sunburst, Box, Pareto) + trendlines (<code>R²</code>) &amp; error bars</td>
+    </tr>
+    <tr>
+      <td><strong>Data</strong></td>
+      <td><code>.csv</code> <code>.tsv</code></td>
+      <td align="center">✅ Prod</td>
+      <td>Auto UTF-8 / GBK detection (<code>chardetng</code>) + streaming columnar loader</td>
+    </tr>
+    <tr>
+      <td><strong>Encrypted</strong></td>
+      <td>OOXML / Legacy</td>
+      <td align="center">✅ Prod</td>
+      <td>Pure-Rust Standard/Agile AES (OOXML) &amp; MD5/SHA-1 RC4 (<code>.doc</code>/<code>.xls</code>/<code>.ppt</code>) decryption</td>
+    </tr>
+    <tr>
+      <td><strong>WPS</strong></td>
+      <td><code>.wps</code> <code>.et</code> <code>.dps</code></td>
+      <td align="center">✅ Ready</td>
+      <td>Auto OOXML / OLE2 routing + native WPS <code>=DISPIMG()</code> cell image rendering &amp; CJK official layout</td>
+    </tr>
+    <tr>
+      <td><strong>Legacy</strong></td>
+      <td><code>.doc</code> <code>.xls</code> <code>.ppt</code></td>
+      <td align="center">✅ Ready</td>
+      <td>Pure-Rust OLE2 decoders (WW8 / BIFF8 / PPT97–2003): styles, tables, formulas, pictures &amp; OLE equations/charts</td>
+    </tr>
+    <tr>
+      <td><strong>Open</strong></td>
+      <td><code>.rtf</code> <code>.odt</code> <code>.ods</code> <code>.odp</code></td>
+      <td align="center">✅ Ready</td>
+      <td>Pure-Rust RTF 1.5–1.9 (GBK/Unicode, tables, <code>\pict</code>) &amp; OpenDocument 1.2/1.3 Writer/Calc/Impress frontends</td>
+    </tr>
+  </tbody>
+</table>
 
 ### Output Backends & Boundaries
 
-| Output / Scope | Status | Details |
-| :--- | :---: | :--- |
-| **Vector SVG** | ✅ Prod | Standalone page/slide SVG (embedded base64 images) + spreadsheet virtual viewport & text layer |
-| **PNG Raster** | ✅ Prod | Pure-Rust `tiny-skia` software rasterizer (`36–300 DPI`) |
-| **Vector PDF 1.7** | ✅ Prod | Pure-Rust `pdf-writer`, TrueType font subsetting, `/Outlines` bookmarks, clickable external URI & `#anchor` GoTo links |
-| **Out of Scope** | — | PDF/OFD input parsing, `.xlsm` VBA macro execution, and real-time collaborative editing |
+<table>
+  <thead>
+    <tr>
+      <th align="left" width="18%">Output / Scope</th>
+      <th align="center" width="13%">Status</th>
+      <th align="left" width="69%">Details</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Vector SVG</strong></td>
+      <td align="center">✅ Prod</td>
+      <td>Standalone page/slide SVG (embedded base64 images) + spreadsheet virtual viewport &amp; text layer</td>
+    </tr>
+    <tr>
+      <td><strong>PNG Raster</strong></td>
+      <td align="center">✅ Prod</td>
+      <td>Pure-Rust <code>tiny-skia</code> software rasterizer (<code>36–300 DPI</code>)</td>
+    </tr>
+    <tr>
+      <td><strong>Vector PDF 1.7</strong></td>
+      <td align="center">✅ Prod</td>
+      <td>Pure-Rust <code>pdf-writer</code>, TrueType font subsetting, <code>/Outlines</code> bookmarks, clickable external URI &amp; <code>#anchor</code> GoTo links</td>
+    </tr>
+    <tr>
+      <td><strong>Out of Scope</strong></td>
+      <td align="center">—</td>
+      <td>PDF/OFD input parsing, <code>.xlsm</code> VBA macro execution, and real-time collaborative editing</td>
+    </tr>
+  </tbody>
+</table>
 
 ---
 

@@ -78,14 +78,61 @@
 
 ## 为什么选择 `oxpage`？
 
-| 维度 | **oxpage（纯 Rust）** | LibreOffice Headless | OnlyOffice Docs | JS 解析器 |
-| :--- | :--- | :--- | :--- | :--- |
-| **开源协议** | **MIT OR Apache-2.0** | MPL-2.0 / LGPL | AGPL-3.0（传染） | BSD / 商业 |
-| **运行依赖** | **单二进制 / WASM** | ~600 MB + 进程守护 | 多容器重型服务 | 浏览器 / Node |
-| **解析耗时** | **2.7 – 4.4 ms** | 800 – 2,500 ms | 300 – 1,200 ms | 快，无精确分页 |
-| **前端 WASM** | **SVG / PNG / 矢量 PDF** | 不支持 | 需服务端 | HTML 近似展示 |
-| **内存安全** | **`#![forbid(unsafe_code)]`** | C++（需沙箱） | C++ | JS / TS |
-| **百万行表格** | **列式 SoA + 亚毫秒视口** | 高内存易卡顿 | 依赖大内存 | 浏览器易 OOM |
+<table>
+  <thead>
+    <tr>
+      <th align="left" width="14%">维度</th>
+      <th align="left" width="24%">oxpage（纯 Rust）</th>
+      <th align="left" width="22%">LibreOffice</th>
+      <th align="left" width="20%">OnlyOffice</th>
+      <th align="left" width="20%">JS 解析器</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>开源协议</strong></td>
+      <td><strong>MIT OR Apache-2.0</strong></td>
+      <td>MPL-2.0 / LGPL</td>
+      <td>AGPL-3.0（传染）</td>
+      <td>BSD / 商业</td>
+    </tr>
+    <tr>
+      <td><strong>运行依赖</strong></td>
+      <td><strong>单二进制 / WASM</strong></td>
+      <td>~600 MB + 守护进程</td>
+      <td>多容器重型服务</td>
+      <td>浏览器 / Node</td>
+    </tr>
+    <tr>
+      <td><strong>解析耗时</strong></td>
+      <td><strong>2.7 – 4.4 ms</strong></td>
+      <td>800 – 2,500 ms</td>
+      <td>300 – 1,200 ms</td>
+      <td>快，无精确分页</td>
+    </tr>
+    <tr>
+      <td><strong>前端 WASM</strong></td>
+      <td><strong>SVG / PNG / 矢量 PDF</strong></td>
+      <td>不支持</td>
+      <td>需服务端</td>
+      <td>HTML 近似展示</td>
+    </tr>
+    <tr>
+      <td><strong>内存安全</strong></td>
+      <td><code>#![forbid(unsafe_code)]</code></td>
+      <td>C++（需沙箱）</td>
+      <td>C++</td>
+      <td>JS / TS</td>
+    </tr>
+    <tr>
+      <td><strong>百万行表格</strong></td>
+      <td><strong>列式 SoA + 亚毫秒视口</strong></td>
+      <td>高内存易卡顿</td>
+      <td>依赖大内存</td>
+      <td>浏览器易 OOM</td>
+    </tr>
+  </tbody>
+</table>
 
 ---
 
@@ -155,12 +202,37 @@ pnpm --dir examples/browser-viewer dev
 
 纯前端浏览器 WebAssembly 非常适合隐私优先的本地离线查看器与零后端静态托管，但受限于浏览器沙箱存在以下客观局限——涉及下列场景请直接部署**原生 Rust 服务端**：
 
-| 局限 | 原因说明 | 原生 Rust 服务端解法 |
-| :--- | :--- | :--- |
-| **字体沙箱** | 浏览器禁止静默读系统字体；仅桌面 Chrome/Edge 支持授权同步，手机端/Safari/Firefox 使用开源替代字。 | 服务端直挂系统/企业原厂字库，全端 1:1 像素一致。 |
-| **内存与包体** | 32 位单线程 WASM（~3.1 MB gzip），超 30–50 MB 大文档在移动端易卡顿或 OOM。 | 服务端单进程 `≤ 200 MB` 内存，轻松处理百页大图。 |
-| **防泄密限制** | 源文件字节需下发浏览器，打开 DevTools 即可另存原文件。 | 服务端仅下发页面切片，支持防下载、动态水印与审计。 |
-| **共享缓存** | 多人查看同一文档会在各自设备重复下载并解析。 | 服务端解析一次并缓存切片，千人并发毫秒级复用。 |
+<table>
+  <thead>
+    <tr>
+      <th align="left" width="15%">局限</th>
+      <th align="left" width="46%">原因说明</th>
+      <th align="left" width="39%">原生 Rust 服务端解法</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>字体沙箱</strong></td>
+      <td>浏览器禁止静默读系统字体；仅桌面 Chrome/Edge 支持授权同步，手机端/Safari/Firefox 使用开源替代字。</td>
+      <td>服务端直挂系统/企业原厂字库，全端 1:1 像素一致。</td>
+    </tr>
+    <tr>
+      <td><strong>内存与包体</strong></td>
+      <td>32 位单线程 WASM（~3.1 MB gzip），超 30–50 MB 大文档在移动端易卡顿或 OOM。</td>
+      <td>服务端单进程 <code>≤ 200 MB</code> 内存，轻松处理百页大图。</td>
+    </tr>
+    <tr>
+      <td><strong>防泄密限制</strong></td>
+      <td>源文件字节需下发浏览器，打开 DevTools 即可另存原文件。</td>
+      <td>服务端仅下发页面切片，支持防下载、动态水印与审计。</td>
+    </tr>
+    <tr>
+      <td><strong>共享缓存</strong></td>
+      <td>多人查看同一文档会在各自设备重复下载并解析。</td>
+      <td>服务端解析一次并缓存切片，千人并发毫秒级复用。</td>
+    </tr>
+  </tbody>
+</table>
 
 ---
 
@@ -168,12 +240,47 @@ pnpm --dir examples/browser-viewer dev
 
 在 Linux x86_64 环境下直接运行 `bash scripts/bench.sh` 实测（`target/release/oxpage`，`SharedFontManager` 复用字体缓存）：
 
-| 测试样例 | 页数 | 解析 + 排版 | 150 DPI PNG 导出 | 纯 Rust 矢量 PDF 导出 |
-| --- | ---: | ---: | ---: | ---: |
-| `quarterly-report.docx`（表格 + 提示块 + 排版） | 1 | **4.07 ms** | 19.43 ms | 16.96 ms |
-| `architecture-deck.pptx`（渐变 + 预设图形） | 2 | **2.71 – 2.83 ms** | 33.47 ms | 17.58 ms |
-| `financial-model.xlsx`（多 Sheet + 实时 `SUM` 公式） | 3 | **3.62 – 4.40 ms** | 37.10 ms | 16.39 ms |
-| `oxpage` 体积（`wasm-release`） | — | **~3.1 MB gzip** | 四格式全量 E2E **140.5 ms** | — |
+<table>
+  <thead>
+    <tr>
+      <th align="left" width="40%">测试样例</th>
+      <th align="center" width="10%">页数</th>
+      <th align="right" width="18%">解析排版</th>
+      <th align="right" width="17%">PNG (150 DPI)</th>
+      <th align="right" width="15%">矢量 PDF</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>quarterly-report.docx</code>（表格 + 排版）</td>
+      <td align="center">1</td>
+      <td align="right"><strong>4.07 ms</strong></td>
+      <td align="right">19.43 ms</td>
+      <td align="right">16.96 ms</td>
+    </tr>
+    <tr>
+      <td><code>architecture-deck.pptx</code>（渐变 + 图形）</td>
+      <td align="center">2</td>
+      <td align="right"><strong>2.71–2.83 ms</strong></td>
+      <td align="right">33.47 ms</td>
+      <td align="right">17.58 ms</td>
+    </tr>
+    <tr>
+      <td><code>financial-model.xlsx</code>（多表 + 公式）</td>
+      <td align="center">3</td>
+      <td align="right"><strong>3.62–4.40 ms</strong></td>
+      <td align="right">37.10 ms</td>
+      <td align="right">16.39 ms</td>
+    </tr>
+    <tr>
+      <td><code>oxpage</code> WASM 包体（<code>wasm-release</code>）</td>
+      <td align="center">—</td>
+      <td align="right"><strong>~3.1 MB gzip</strong></td>
+      <td align="right">4 格式 E2E <strong>140.5 ms</strong></td>
+      <td align="right">—</td>
+    </tr>
+  </tbody>
+</table>
 
 ---
 
@@ -181,26 +288,106 @@ pnpm --dir examples/browser-viewer dev
 
 ### 支持的输入格式
 
-| 类别 | 扩展名 | 状态 | 核心能力 |
-| :--- | :--- | :---: | :--- |
-| **Word** | `.docx` | ✅ 生产 | 样式继承、CJK 禁则与方正字库、竖排、水印、跨页表、复选框、流式首屏、`OMML` 公式、内嵌图表与 SmartArt |
-| **PPT** | `.pptx` | ✅ 生产 | 母版继承、187 预设图形、渐变描边艺术字、12 类无缓存 SmartArt 自动布局、音视频封面、EMF/WMF/SVG |
-| **Excel** | `.xlsx` `.xlsm` | ✅ 生产 | 百万行 SoA 网格、160+ 公式与溢出、跨表依赖图增量重算、结构化表格计算列、多级透视表与虚拟视口 |
-| **图表** | `c:` `cx:` | ✅ 共享 | 柱/条/折/面/饼/3D 透视/气泡/股价/曲面/雷达/双轴 + ChartEx 6 类现代图 + 趋势线（`R²`）与误差线 |
-| **文本** | `.csv` `.tsv` | ✅ 生产 | `chardetng` 自动识别 UTF-8 / GBK 编码并流式装载 |
-| **加密** | OOXML / 旧版 | ✅ 生产 | 纯 Rust Standard/Agile AES（OOXML）与 MD5/SHA-1 RC4（`.doc`/`.xls`/`.ppt`）本地密码解密 |
-| **WPS** | `.wps` `.et` `.dps` | ✅ 兼容 | 魔数自动路由 OOXML / OLE2 双容器，原生解析 WPS 表格 `=DISPIMG()` 单元格嵌图与中文公文版式 |
-| **旧版** | `.doc` `.xls` `.ppt` | ✅ 兼容 | 纯 Rust OLE2 解码（WW8 / BIFF8 / PPT97–2003），支持样式、表格、公式、图片与内嵌 OLE 公式/图表 |
-| **开放** | `.rtf` `.odt` `.ods` `.odp` | ✅ 兼容 | 纯 Rust RTF 富文本（GBK/Unicode/表格/插图）与 OpenDocument 1.2/1.3 文档/表格/演示前端 |
+<table>
+  <thead>
+    <tr>
+      <th align="left" width="10%">类别</th>
+      <th align="left" width="19%">扩展名</th>
+      <th align="center" width="13%">状态</th>
+      <th align="left" width="58%">核心能力</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Word</strong></td>
+      <td><code>.docx</code></td>
+      <td align="center">✅ 生产</td>
+      <td>样式继承、CJK 禁则与方正字库、竖排、水印、跨页表、复选框、流式首屏、<code>OMML</code> 公式、内嵌图表与 SmartArt</td>
+    </tr>
+    <tr>
+      <td><strong>PPT</strong></td>
+      <td><code>.pptx</code></td>
+      <td align="center">✅ 生产</td>
+      <td>母版继承、187 预设图形、渐变描边艺术字、12 类无缓存 SmartArt 自动布局、音视频封面、EMF/WMF/SVG</td>
+    </tr>
+    <tr>
+      <td><strong>Excel</strong></td>
+      <td><code>.xlsx</code> <code>.xlsm</code></td>
+      <td align="center">✅ 生产</td>
+      <td>百万行 SoA 网格、160+ 公式与溢出、跨表依赖图增量重算、结构化表格计算列、多级透视表与虚拟视口</td>
+    </tr>
+    <tr>
+      <td><strong>图表</strong></td>
+      <td><code>c:</code> <code>cx:</code></td>
+      <td align="center">✅ 共享</td>
+      <td>柱/条/折/面/饼/3D 透视/气泡/股价/曲面/雷达/双轴 + ChartEx 6 类现代图 + 趋势线（<code>R²</code>）与误差线</td>
+    </tr>
+    <tr>
+      <td><strong>文本</strong></td>
+      <td><code>.csv</code> <code>.tsv</code></td>
+      <td align="center">✅ 生产</td>
+      <td><code>chardetng</code> 自动识别 UTF-8 / GBK 编码并流式装载</td>
+    </tr>
+    <tr>
+      <td><strong>加密</strong></td>
+      <td>OOXML / 旧版</td>
+      <td align="center">✅ 生产</td>
+      <td>纯 Rust Standard/Agile AES（OOXML）与 MD5/SHA-1 RC4（<code>.doc</code>/<code>.xls</code>/<code>.ppt</code>）本地密码解密</td>
+    </tr>
+    <tr>
+      <td><strong>WPS</strong></td>
+      <td><code>.wps</code> <code>.et</code> <code>.dps</code></td>
+      <td align="center">✅ 兼容</td>
+      <td>魔数自动路由 OOXML / OLE2 双容器，原生解析 WPS 表格 <code>=DISPIMG()</code> 单元格嵌图与中文公文版式</td>
+    </tr>
+    <tr>
+      <td><strong>旧版</strong></td>
+      <td><code>.doc</code> <code>.xls</code> <code>.ppt</code></td>
+      <td align="center">✅ 兼容</td>
+      <td>纯 Rust OLE2 解码（WW8 / BIFF8 / PPT97–2003），支持样式、表格、公式、图片与内嵌 OLE 公式/图表</td>
+    </tr>
+    <tr>
+      <td><strong>开放</strong></td>
+      <td><code>.rtf</code> <code>.odt</code> <code>.ods</code> <code>.odp</code></td>
+      <td align="center">✅ 兼容</td>
+      <td>纯 Rust RTF 富文本（GBK/Unicode/表格/插图）与 OpenDocument 1.2/1.3 文档/表格/演示前端</td>
+    </tr>
+  </tbody>
+</table>
 
 ### 输出后端与能力边界
 
-| 输出 / 边界 | 状态 | 说明 |
-| :--- | :---: | :--- |
-| **矢量 SVG** | ✅ 生产 | 单页独立矢量 SVG（自动内嵌图片）+ 表格虚拟滚动视口与划词文字层 |
-| **高清 PNG** | ✅ 生产 | 纯 Rust `tiny-skia` 软件光栅化（支持 `36–300 DPI`） |
-| **矢量 PDF 1.7** | ✅ 生产 | 纯 Rust `pdf-writer`、TrueType 字体子集化、`/Outlines` 书签目录、外链 URL 与 `#anchor` 内链跳转 |
-| **非目标** | — | 不解析 PDF/OFD 输入；不执行 `.xlsm` VBA 宏；不含在线协同编辑 |
+<table>
+  <thead>
+    <tr>
+      <th align="left" width="17%">输出 / 边界</th>
+      <th align="center" width="13%">状态</th>
+      <th align="left" width="70%">说明</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>矢量 SVG</strong></td>
+      <td align="center">✅ 生产</td>
+      <td>单页独立矢量 SVG（自动内嵌图片）+ 表格虚拟滚动视口与划词文字层</td>
+    </tr>
+    <tr>
+      <td><strong>高清 PNG</strong></td>
+      <td align="center">✅ 生产</td>
+      <td>纯 Rust <code>tiny-skia</code> 软件光栅化（支持 <code>36–300 DPI</code>）</td>
+    </tr>
+    <tr>
+      <td><strong>矢量 PDF 1.7</strong></td>
+      <td align="center">✅ 生产</td>
+      <td>纯 Rust <code>pdf-writer</code>、TrueType 字体子集化、<code>/Outlines</code> 书签目录、外链 URL 与 <code>#anchor</code> 内链跳转</td>
+    </tr>
+    <tr>
+      <td><strong>非目标</strong></td>
+      <td align="center">—</td>
+      <td>不解析 PDF/OFD 输入；不执行 <code>.xlsm</code> VBA 宏；不含在线协同编辑</td>
+    </tr>
+  </tbody>
+</table>
 
 ---
 
