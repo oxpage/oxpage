@@ -646,19 +646,28 @@ fn paginate_and_compile_sheet(
         &manual_col_breaks,
     );
 
-    // Order pages by DownThenOver vs OverThenDown
-    let mut tile_order: Vec<(usize, usize)> = Vec::with_capacity(row_bands.len() * col_bands.len());
+    // Order pages by DownThenOver vs OverThenDown (bounded by SecurityLimits::max_pages)
+    let max_sheet_pages = oxpage_model::SecurityLimits::default().max_pages.max(1);
+    let raw_tiles = row_bands.len().saturating_mul(col_bands.len());
+    let capped_tiles = raw_tiles.min(max_sheet_pages);
+    let mut tile_order: Vec<(usize, usize)> = Vec::with_capacity(capped_tiles);
     match ws.page_setup.page_order {
         PageOrder::DownThenOver => {
-            for ci in 0..col_bands.len() {
+            'outer_d: for ci in 0..col_bands.len() {
                 for ri in 0..row_bands.len() {
+                    if tile_order.len() >= capped_tiles {
+                        break 'outer_d;
+                    }
                     tile_order.push((ri, ci));
                 }
             }
         }
         PageOrder::OverThenDown => {
-            for ri in 0..row_bands.len() {
+            'outer_o: for ri in 0..row_bands.len() {
                 for ci in 0..col_bands.len() {
+                    if tile_order.len() >= capped_tiles {
+                        break 'outer_o;
+                    }
                     tile_order.push((ri, ci));
                 }
             }

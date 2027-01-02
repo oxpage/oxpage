@@ -136,8 +136,7 @@ fn decode_general_ref(e: &quick_xml::events::BytesRef<'_>) -> String {
     }
 }
 
-fn parse_xml_tree(xml: &[u8]) -> Result<XmlNode, PptxError> {
-    let limits = SecurityLimits::default();
+fn parse_xml_tree(xml: &[u8], limits: &SecurityLimits) -> Result<XmlNode, PptxError> {
     let mut reader = Reader::from_reader(xml);
     // Preserve whitespace inside <a:t> runs!
     reader.config_mut().trim_text(false);
@@ -166,7 +165,7 @@ fn parse_xml_tree(xml: &[u8]) -> Result<XmlNode, PptxError> {
                     text: String::new(),
                     children: Vec::new(),
                 });
-                validate_xml_depth(stack.len(), &limits)
+                validate_xml_depth(stack.len(), limits)
                     .map_err(|e| PptxError::Xml(e.to_string()))?;
             }
             Ok(Event::Empty(e)) => {
@@ -278,13 +277,17 @@ fn rels_path_for(part_path: &str) -> String {
     }
 }
 
-fn parse_rels(files: &HashMap<String, Vec<u8>>, part_path: &str) -> HashMap<String, RelEntry> {
+fn parse_rels(
+    files: &HashMap<String, Vec<u8>>,
+    part_path: &str,
+    limits: &SecurityLimits,
+) -> HashMap<String, RelEntry> {
     let mut map = HashMap::new();
     let rp = rels_path_for(part_path);
     let Some(bytes) = files.get(&rp) else {
         return map;
     };
-    let Ok(root) = parse_xml_tree(bytes) else {
+    let Ok(root) = parse_xml_tree(bytes, limits) else {
         return map;
     };
     for rel in root.children_by("Relationship") {
@@ -356,8 +359,8 @@ pub fn parse_pptx_bytes_with_limits(
     let pres_bytes = files
         .get(pres_path)
         .ok_or_else(|| PptxError::MissingPart(pres_path.to_string()))?;
-    let pres_root = parse_xml_tree(pres_bytes)?;
-    let pres_rels = parse_rels(&files, pres_path);
+    let pres_root = parse_xml_tree(pres_bytes, limits)?;
+    let pres_rels = parse_rels(&files, pres_path, limits);
 
     let (slide_width_emu, slide_height_emu) = pres_root
         .child("sldSz")
@@ -382,7 +385,7 @@ pub fn parse_pptx_bytes_with_limits(
         .unwrap_or_else(|| "ppt/tableStyles.xml".to_string());
     let table_styles = files
         .get(&table_styles_path)
-        .and_then(|b| parse_xml_tree(b).ok())
+        .and_then(|b| parse_xml_tree(b, limits).ok())
         .map(|root| parse_table_styles(&root, &pres_rels))
         .unwrap_or_default();
 
@@ -395,9 +398,8 @@ pub fn parse_pptx_bytes_with_limits(
         .collect();
     theme_paths.sort();
     for tp in &theme_paths {
-        if let Some(tb) = files.get(tp)
-            && let Ok(root) = parse_xml_tree(tb)
-        {
+        if let Some(tb) = files.get(tp) {
+            let root = parse_xml_tree(tb, limits)?;
             themes.insert(tp.clone(), parse_theme(&root));
         }
     }
@@ -416,11 +418,10 @@ pub fn parse_pptx_bytes_with_limits(
         .collect();
     master_paths.sort();
     for mp in &master_paths {
-        if let Some(mb) = files.get(mp)
-            && let Ok(root) = parse_xml_tree(mb)
-        {
-            let mrels = parse_rels(&files, mp);
-            let master = parse_slide_master(mp, &root, &mrels, &files);
+        if let Some(mb) = files.get(mp) {
+            let root = parse_xml_tree(mb, limits)?;
+            let mrels = parse_rels(&files, mp, limits);
+            let master = parse_slide_master(mp, &root, &mrels, &files, limits);
             masters.insert(mp.clone(), master);
         }
     }
@@ -434,11 +435,10 @@ pub fn parse_pptx_bytes_with_limits(
         .collect();
     layout_paths.sort();
     for lp in &layout_paths {
-        if let Some(lb) = files.get(lp)
-            && let Ok(root) = parse_xml_tree(lb)
-        {
-            let lrels = parse_rels(&files, lp);
-            let layout = parse_slide_layout(lp, &root, &lrels, &files);
+        if let Some(lb) = files.get(lp) {
+            let root = parse_xml_tree(lb, limits)?;
+            let lrels = parse_rels(&files, lp, limits);
+            let layout = parse_slide_layout(lp, &root, &lrels, &files, limits);
             layouts.insert(lp.clone(), layout);
         }
     }
@@ -472,9 +472,9 @@ pub fn parse_pptx_bytes_with_limits(
     let mut slides: Vec<Slide> = Vec::with_capacity(slide_refs.len());
     for (idx, (sid, spath)) in slide_refs.into_iter().enumerate() {
         if let Some(sbytes) = files.get(&spath) {
-            let sroot = parse_xml_tree(sbytes)?;
-            let srels = parse_rels(&files, &spath);
-            let slide = parse_slide(idx, sid, &spath, &sroot, &srels, &files);
+            let sroot = parse_xml_tree(sbytes, limits)?;
+            let srels = parse_rels(&files, &spath, limits);
+            let slide = parse_slide(idx, sid, &spath, &sroot, &srels, &files, limits);
             slides.push(slide);
         }
     }
@@ -715,6 +715,7 @@ fn parse_slide_master(
     root: &XmlNode,
     rels: &HashMap<String, RelEntry>,
     files: &HashMap<String, Vec<u8>>,
+    limits: &SecurityLimits,
 ) -> SlideMaster {
     let mut master = SlideMaster {
         path: path.to_string(),
@@ -738,7 +739,7 @@ fn parse_slide_master(
     if let Some(c_sld) = root.child("cSld") {
         master.background = c_sld.child("bg").map(|b| parse_background(b, rels));
         if let Some(sp_tree) = c_sld.child("spTree") {
-            master.shapes = parse_sp_tree(sp_tree, rels, files);
+            master.shapes = parse_sp_tree(sp_tree, rels, files, limits);
         }
     }
 
@@ -762,6 +763,7 @@ fn parse_slide_layout(
     root: &XmlNode,
     rels: &HashMap<String, RelEntry>,
     files: &HashMap<String, Vec<u8>>,
+    limits: &SecurityLimits,
 ) -> SlideLayout {
     let mut layout = SlideLayout {
         path: path.to_string(),
@@ -782,7 +784,7 @@ fn parse_slide_layout(
         }
         layout.background = c_sld.child("bg").map(|b| parse_background(b, rels));
         if let Some(sp_tree) = c_sld.child("spTree") {
-            layout.shapes = parse_sp_tree(sp_tree, rels, files);
+            layout.shapes = parse_sp_tree(sp_tree, rels, files, limits);
         }
     }
 
@@ -796,6 +798,7 @@ fn parse_slide(
     root: &XmlNode,
     rels: &HashMap<String, RelEntry>,
     files: &HashMap<String, Vec<u8>>,
+    limits: &SecurityLimits,
 ) -> Slide {
     let hidden = root.attr_bool("show") == Some(false);
     let show_master_sp = root.attr_bool("showMasterSp").unwrap_or(true);
@@ -813,7 +816,7 @@ fn parse_slide(
     if let Some(c_sld) = root.child("cSld") {
         background = c_sld.child("bg").map(|b| parse_background(b, rels));
         if let Some(sp_tree) = c_sld.child("spTree") {
-            elements = parse_sp_tree(sp_tree, rels, files);
+            elements = parse_sp_tree(sp_tree, rels, files, limits);
         }
     }
 
@@ -846,10 +849,11 @@ fn parse_sp_tree(
     sp_tree: &XmlNode,
     rels: &HashMap<String, RelEntry>,
     files: &HashMap<String, Vec<u8>>,
+    limits: &SecurityLimits,
 ) -> Vec<SlideElement> {
     let mut out = Vec::new();
     for child in &sp_tree.children {
-        parse_tree_child(child, rels, files, &mut out);
+        parse_tree_child(child, rels, files, limits, &mut out);
     }
     out
 }
@@ -858,6 +862,7 @@ fn parse_tree_child(
     node: &XmlNode,
     rels: &HashMap<String, RelEntry>,
     files: &HashMap<String, Vec<u8>>,
+    limits: &SecurityLimits,
     out: &mut Vec<SlideElement>,
 ) {
     match node.tag.as_str() {
@@ -871,10 +876,10 @@ fn parse_tree_child(
             }
         }
         "grpSp" => out.push(SlideElement::Group(Box::new(parse_group_node(
-            node, rels, files,
+            node, rels, files, limits,
         )))),
         "graphicFrame" => {
-            if let Some(el) = parse_graphic_frame(node, rels, files) {
+            if let Some(el) = parse_graphic_frame(node, rels, files, limits) {
                 out.push(el);
             }
         }
@@ -886,7 +891,7 @@ fn parse_tree_child(
             for choice in node.children_by("Choice") {
                 if is_mc_choice_supported(choice.attr("Requires")) {
                     for c in &choice.children {
-                        parse_tree_child(c, rels, files, out);
+                        parse_tree_child(c, rels, files, limits, out);
                     }
                     if out.len() > before {
                         break;
@@ -897,7 +902,7 @@ fn parse_tree_child(
                 && let Some(fallback) = node.child("Fallback")
             {
                 for c in &fallback.children {
-                    parse_tree_child(c, rels, files, out);
+                    parse_tree_child(c, rels, files, limits, out);
                 }
             }
         }
@@ -1183,6 +1188,7 @@ fn parse_group_node(
     node: &XmlNode,
     rels: &HashMap<String, RelEntry>,
     files: &HashMap<String, Vec<u8>>,
+    limits: &SecurityLimits,
 ) -> GroupNode {
     let (id, name, _, hidden) = parse_nv_common(node.child("nvGrpSpPr"));
     let xfrm = node
@@ -1194,7 +1200,7 @@ fn parse_group_node(
     let mut children = Vec::new();
     for c in &node.children {
         if c.tag != "nvGrpSpPr" && c.tag != "grpSpPr" {
-            parse_tree_child(c, rels, files, &mut children);
+            parse_tree_child(c, rels, files, limits, &mut children);
         }
     }
 
@@ -1211,6 +1217,7 @@ fn parse_graphic_frame(
     node: &XmlNode,
     rels: &HashMap<String, RelEntry>,
     files: &HashMap<String, Vec<u8>>,
+    limits: &SecurityLimits,
 ) -> Option<SlideElement> {
     let (id, name, _, hidden) = parse_nv_common(node.child("nvGraphicFramePr"));
     let xfrm = node.child("xfrm").map(parse_xfrm).unwrap_or_default();
@@ -1231,7 +1238,7 @@ fn parse_graphic_frame(
         && let Ok(model) = oxpage_chart::parse_chart_xml(chart_xml)
     {
         let bg_image_path = model.bg_image_rid.as_deref().and_then(|bg_rid| {
-            let chart_rels = parse_rels(files, &entry.target);
+            let chart_rels = parse_rels(files, &entry.target, limits);
             chart_rels.get(bg_rid).map(|r| r.target.clone())
         });
         return Some(SlideElement::Chart(Box::new(ChartNode {
@@ -1265,14 +1272,14 @@ fn parse_graphic_frame(
 
         // First try resolving via dataModel (`r:dm` -> data*.xml -> `<dsp:dataModelExt relId="..."/>`)
         if let (Some(dm_b), Some(dm_tgt)) = (dm_bytes, dm_target)
-            && let Ok(dm_root) = parse_xml_tree(dm_b)
+            && let Ok(dm_root) = parse_xml_tree(dm_b, limits)
             && let Some(ext) = dm_root.find_descendant("dataModelExt")
             && let Some(drw_rid) = ext.attr("relId")
         {
             if let Some(drw_entry) = rels.get(drw_rid) {
                 drawing_path = Some(drw_entry.target.clone());
             } else {
-                let dm_rels = parse_rels(files, dm_tgt);
+                let dm_rels = parse_rels(files, dm_tgt, limits);
                 if let Some(drw_entry) = dm_rels.get(drw_rid) {
                     drawing_path = Some(drw_entry.target.clone());
                 }
@@ -1294,11 +1301,11 @@ fn parse_graphic_frame(
         let mut fallback_elements = Vec::new();
         if let Some(ref dp) = drawing_path
             && let Some(dbytes) = files.get(dp)
-            && let Ok(droot) = parse_xml_tree(dbytes)
+            && let Ok(droot) = parse_xml_tree(dbytes, limits)
         {
-            let drels = parse_rels(files, dp);
+            let drels = parse_rels(files, dp, limits);
             if let Some(sp_tree) = droot.find_descendant("spTree") {
-                fallback_elements = parse_sp_tree(sp_tree, &drels, files);
+                fallback_elements = parse_sp_tree(sp_tree, &drels, files, limits);
             }
         }
 

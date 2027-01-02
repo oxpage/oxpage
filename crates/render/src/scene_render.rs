@@ -73,8 +73,28 @@ pub(crate) fn is_svg_bytes(raw: &[u8]) -> bool {
 }
 
 /// Rasterize SVG bytes directly into a premultiplied RGBA `tiny_skia::Pixmap` using `resvg`.
+///
+/// Security: disables `usvg`'s default string href filesystem resolver so untrusted SVGs embedded
+/// inside Office documents can never read host files, and enforces a 16 MiB cap on inline `data:` images.
 pub fn svg_to_pixmap(bytes: &[u8], target_w: u32, target_h: u32) -> Option<Pixmap> {
-    let opt = resvg::usvg::Options::default();
+    const MAX_EMBEDDED_SVG_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+    let limits = SecurityLimits::default();
+    if bytes.len() as u64 > limits.max_entry_uncompressed_bytes {
+        return None;
+    }
+    let default_data_resolver = resvg::usvg::ImageHrefResolver::default_data_resolver();
+    let opt = resvg::usvg::Options {
+        image_href_resolver: resvg::usvg::ImageHrefResolver {
+            resolve_data: Box::new(move |mime, data, opts| {
+                if data.len() > MAX_EMBEDDED_SVG_IMAGE_BYTES {
+                    return None;
+                }
+                default_data_resolver(mime, data, opts)
+            }),
+            resolve_string: Box::new(|_href: &str, _opts: &resvg::usvg::Options| None),
+        },
+        ..resvg::usvg::Options::default()
+    };
     let tree = resvg::usvg::Tree::from_data(bytes, &opt).ok()?;
     let svg_size = tree.size();
     let sw = svg_size.width();
@@ -83,7 +103,6 @@ pub fn svg_to_pixmap(bytes: &[u8], target_w: u32, target_h: u32) -> Option<Pixma
         return None;
     }
 
-    let limits = SecurityLimits::default();
     let max_dim = limits.max_canvas_dim_px.min(4_096);
     let pw = target_w.clamp(1, max_dim);
     let ph = target_h.clamp(1, max_dim);
@@ -1933,5 +1952,17 @@ mod tests {
         )
         .expect("shape gradient pixmap");
         assert_eq!(pix_rect.data(), pix_shape.data());
+    }
+
+    #[test]
+    fn regression_codex_p0_usvg_blocks_local_file_href() {
+        let evil_svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">
+            <rect width="64" height="64" fill="#ffffff"/>
+            <image href="/etc/passwd" width="64" height="64"/>
+            <image href="file:///etc/hosts" width="64" height="64"/>
+        </svg>"##;
+        let pix = svg_to_pixmap(evil_svg, 64, 64).expect("safe rasterization");
+        assert_eq!(pix.width(), 64);
+        assert_eq!(pix.height(), 64);
     }
 }

@@ -18,7 +18,8 @@ use crate::model::{
 };
 use oxpage_chart::{ChartKind, parse_chart_xml};
 use oxpage_model::{
-    Rgba, SecurityLimits, safe_read_bounded, validate_archive_entry_path, validate_zip_entry_budget,
+    Rgba, SecurityLimits, safe_read_bounded, validate_archive_entry_path, validate_cell_count,
+    validate_zip_entry_budget,
 };
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -69,7 +70,7 @@ pub fn parse_xlsx_bytes_with_limits(
     let mut wb = Workbook::default();
 
     // 1. Parse xl/_rels/workbook.xml.rels
-    let wb_rels = read_rels_if_present(&mut archive, "xl/_rels/workbook.xml.rels")?;
+    let wb_rels = read_rels_if_present(&mut archive, "xl/_rels/workbook.xml.rels", limits)?;
 
     // 2. Parse xl/theme/theme*.xml (if linked or at default path)
     let theme_path = wb_rels
@@ -77,7 +78,7 @@ pub fn parse_xlsx_bytes_with_limits(
         .find(|r| r.rel_type.ends_with("/theme"))
         .map(|r| resolve_zip_path("xl", &r.target))
         .unwrap_or_else(|| "xl/theme/theme1.xml".to_string());
-    if let Some(theme_bytes) = read_zip_bytes_opt(&mut archive, &theme_path)? {
+    if let Some(theme_bytes) = read_zip_bytes_opt(&mut archive, &theme_path, limits)? {
         wb.theme = parse_theme_xml(&theme_bytes)?;
     }
 
@@ -87,11 +88,11 @@ pub fn parse_xlsx_bytes_with_limits(
         .find(|r| r.rel_type.ends_with("/styles"))
         .map(|r| resolve_zip_path("xl", &r.target))
         .unwrap_or_else(|| "xl/styles.xml".to_string());
-    if let Some(styles_bytes) = read_zip_bytes_opt(&mut archive, &styles_path)? {
+    if let Some(styles_bytes) = read_zip_bytes_opt(&mut archive, &styles_path, limits)? {
         wb.styles = parse_styles_xml(&styles_bytes)?;
     }
 
-    // 4. Stream xl/sharedStrings.xml directly from ZIP entry
+    // 4. Stream xl/sharedStrings.xml directly from ZIP entry (bounded by limits)
     let sst_path = wb_rels
         .values()
         .find(|r| r.rel_type.ends_with("/sharedStrings"))
@@ -101,11 +102,12 @@ pub fn parse_xlsx_bytes_with_limits(
         let entry = archive
             .by_name(&actual_sst)
             .map_err(|e| XlsxError::Zip(e.to_string()))?;
-        wb.shared_strings = parse_shared_strings_stream(BufReader::new(entry))?;
+        let bounded = BoundedRead::new(entry, limits.max_entry_uncompressed_bytes);
+        wb.shared_strings = parse_shared_strings_stream(BufReader::new(bounded))?;
     }
 
     // 5. Parse xl/workbook.xml
-    let wb_bytes = read_zip_bytes_opt(&mut archive, "xl/workbook.xml")?
+    let wb_bytes = read_zip_bytes_opt(&mut archive, "xl/workbook.xml", limits)?
         .ok_or_else(|| XlsxError::MissingPart("xl/workbook.xml".to_string()))?;
     let wb_meta = parse_workbook_xml(&wb_bytes)?;
     wb.date1904 = wb_meta.date1904;
@@ -120,8 +122,8 @@ pub fn parse_xlsx_bytes_with_limits(
         .find(|r| r.target.to_ascii_lowercase().ends_with("cellimages.xml"))
         .map(|r| resolve_zip_path("xl", &r.target))
         .unwrap_or_else(|| "xl/cellimages.xml".to_string());
-    if let Some(ci_bytes) = read_zip_bytes_opt(&mut archive, &cellimages_path)? {
-        let ci_rels = read_rels_if_present(&mut archive, &rels_path_for(&cellimages_path))?;
+    if let Some(ci_bytes) = read_zip_bytes_opt(&mut archive, &cellimages_path, limits)? {
+        let ci_rels = read_rels_if_present(&mut archive, &rels_path_for(&cellimages_path), limits)?;
         let ci_dir = parent_dir(&cellimages_path);
         parse_cellimages_xml(
             &ci_bytes,
@@ -129,6 +131,7 @@ pub fn parse_xlsx_bytes_with_limits(
             &ci_dir,
             &ci_rels,
             &mut archive,
+            limits,
             &mut wb.disp_images,
             &mut wb.media,
         )?;
@@ -144,7 +147,7 @@ pub fn parse_xlsx_bytes_with_limits(
             .map(|sheet_meta| {
                 let mut local_arch = ZipArchive::new(Cursor::new(bytes))
                     .map_err(|e| XlsxError::Zip(e.to_string()))?;
-                parse_single_sheet_from_archive(&mut local_arch, &wb_rels, sheet_meta)
+                parse_single_sheet_from_archive(&mut local_arch, &wb_rels, sheet_meta, limits)
             })
             .collect();
         for res in parsed_results {
@@ -161,7 +164,7 @@ pub fn parse_xlsx_bytes_with_limits(
         }
     } else if let Some(sheet_meta) = wb_meta.sheets.first()
         && let Some((ws, local_media, chart_refs)) =
-            parse_single_sheet_from_archive(&mut archive, &wb_rels, sheet_meta)?
+            parse_single_sheet_from_archive(&mut archive, &wb_rels, sheet_meta, limits)?
     {
         let sheet_idx = wb.sheets.len();
         wb.sheets.push(ws);
@@ -173,9 +176,11 @@ pub fn parse_xlsx_bytes_with_limits(
         }
     }
 
+    // Enforce workbook-wide cell budget across all parsed sheets.
+    let total_cells: usize = wb.sheets.iter().map(|s| s.cells.len()).sum();
+    validate_cell_count(total_cells, limits).map_err(|e| XlsxError::Zip(e.to_string()))?;
     // Only materialize & eagerly compute display_text when total cell count <= 50,000;
     // large workbooks (> 50,000 cells) stay in compact SoA chunks (~19 B/cell) and format lazily!
-    let total_cells: usize = wb.sheets.iter().map(|s| s.cells.len()).sum();
     if total_cells <= EAGER_DISPLAY_TEXT_THRESHOLD {
         for ws in &mut wb.sheets {
             ws.cells.materialize_compact_to_rows();
@@ -208,6 +213,7 @@ fn parse_single_sheet_from_archive(
     archive: &mut ZipArchive<Cursor<&[u8]>>,
     wb_rels: &HashMap<String, RelEntry>,
     sheet_meta: &SheetEntryMeta,
+    limits: &SecurityLimits,
 ) -> ParsedSheetResult {
     let sheet_path = wb_rels
         .get(&sheet_meta.rid)
@@ -219,17 +225,19 @@ fn parse_single_sheet_from_archive(
     };
 
     let sheet_rels_path = rels_path_for(&actual_sheet_path);
-    let sheet_rels = read_rels_if_present(archive, &sheet_rels_path)?;
+    let sheet_rels = read_rels_if_present(archive, &sheet_rels_path, limits)?;
 
     let (mut ws, drawing_rids, table_rids) = {
         let entry = archive
             .by_name(&actual_sheet_path)
             .map_err(|e| XlsxError::Zip(e.to_string()))?;
+        let bounded = BoundedRead::new(entry, limits.max_entry_uncompressed_bytes);
         parse_worksheet_stream(
-            BufReader::new(entry),
+            BufReader::new(bounded),
             &actual_sheet_path,
             sheet_meta,
             &sheet_rels,
+            limits,
         )?
     };
 
@@ -241,8 +249,9 @@ fn parse_single_sheet_from_archive(
     for d_rid in drawing_rids {
         if let Some(rel) = sheet_rels.get(&d_rid) {
             let drawing_path = resolve_zip_path(&sheet_dir, &rel.target);
-            if let Some(d_bytes) = read_zip_bytes_opt(archive, &drawing_path)? {
-                let drawing_rels = read_rels_if_present(archive, &rels_path_for(&drawing_path))?;
+            if let Some(d_bytes) = read_zip_bytes_opt(archive, &drawing_path, limits)? {
+                let drawing_rels =
+                    read_rels_if_present(archive, &rels_path_for(&drawing_path), limits)?;
                 let drawing_dir = parent_dir(&drawing_path);
                 let base_idx = ws.drawings.len();
                 let (objs, chart_refs) = parse_drawing_xml(
@@ -251,6 +260,7 @@ fn parse_single_sheet_from_archive(
                     &drawing_dir,
                     &drawing_rels,
                     archive,
+                    limits,
                     &mut local_media,
                 )?;
                 ws.drawings.extend(objs);
@@ -265,7 +275,7 @@ fn parse_single_sheet_from_archive(
     for t_rid in table_rids {
         if let Some(rel) = sheet_rels.get(&t_rid) {
             let table_path = resolve_zip_path(&sheet_dir, &rel.target);
-            if let Some(t_bytes) = read_zip_bytes_opt(archive, &table_path)?
+            if let Some(t_bytes) = read_zip_bytes_opt(archive, &table_path, limits)?
                 && let Some(tbl) = parse_table_xml(&t_bytes, &table_path)?
             {
                 ws.tables.push(tbl);
@@ -279,14 +289,14 @@ fn parse_single_sheet_from_archive(
     for (_, rel) in rel_entries {
         if rel.rel_type.ends_with("/pivotTable") {
             let pt_path = resolve_zip_path(&sheet_dir, &rel.target);
-            if let Some(pt_bytes) = read_zip_bytes_opt(archive, &pt_path)?
+            if let Some(pt_bytes) = read_zip_bytes_opt(archive, &pt_path, limits)?
                 && let Some(pt) = parse_pivot_table_xml(&pt_bytes, &pt_path)?
             {
                 ws.pivot_tables.push(pt);
             }
         } else if rel.rel_type.ends_with("/comments") {
             let c_path = resolve_zip_path(&sheet_dir, &rel.target);
-            if let Some(c_bytes) = read_zip_bytes_opt(archive, &c_path)? {
+            if let Some(c_bytes) = read_zip_bytes_opt(archive, &c_path, limits)? {
                 parse_comments_xml(&c_bytes, &c_path, &mut ws.comments)?;
             }
         }
@@ -321,9 +331,45 @@ fn resolve_zip_entry_name(archive: &ZipArchive<Cursor<&[u8]>>, path: &str) -> Op
     None
 }
 
+/// Streaming byte-budget wrapper so malformed ZIP entries whose real decompressed stream
+/// exceeds their header size cannot bypass `SecurityLimits::max_entry_uncompressed_bytes`.
+struct BoundedRead<R> {
+    inner: R,
+    read_bytes: u64,
+    max_bytes: u64,
+}
+
+impl<R> BoundedRead<R> {
+    fn new(inner: R, max_bytes: u64) -> Self {
+        Self {
+            inner,
+            read_bytes: 0,
+            max_bytes,
+        }
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for BoundedRead<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.read_bytes = self.read_bytes.saturating_add(n as u64);
+        if self.read_bytes > self.max_bytes {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "ZIP entry decompressed size exceeds limit ({} bytes)",
+                    self.max_bytes
+                ),
+            ));
+        }
+        Ok(n)
+    }
+}
+
 fn read_zip_bytes_opt(
     archive: &mut ZipArchive<Cursor<&[u8]>>,
     path: &str,
+    limits: &SecurityLimits,
 ) -> Result<Option<Vec<u8>>, XlsxError> {
     let norm = path.trim_start_matches('/');
     validate_archive_entry_path(norm).map_err(|e| XlsxError::Zip(e.to_string()))?;
@@ -333,7 +379,6 @@ fn read_zip_bytes_opt(
     let file = archive
         .by_name(&actual)
         .map_err(|e| XlsxError::Zip(e.to_string()))?;
-    let limits = SecurityLimits::default();
     let out = safe_read_bounded(file, limits.max_entry_uncompressed_bytes)
         .map_err(|e| XlsxError::Zip(e.to_string()))?;
     Ok(Some(out))
@@ -424,8 +469,9 @@ fn decode_general_ref(e: &quick_xml::events::BytesRef<'_>) -> String {
 fn read_rels_if_present(
     archive: &mut ZipArchive<Cursor<&[u8]>>,
     path: &str,
+    limits: &SecurityLimits,
 ) -> Result<HashMap<String, RelEntry>, XlsxError> {
-    let Some(bytes) = read_zip_bytes_opt(archive, path)? else {
+    let Some(bytes) = read_zip_bytes_opt(archive, path, limits)? else {
         return Ok(HashMap::new());
     };
     let mut reader = Reader::from_reader(bytes.as_slice());
@@ -1467,6 +1513,7 @@ fn parse_worksheet_stream<R: std::io::BufRead>(
     part_path: &str,
     meta: &SheetEntryMeta,
     sheet_rels: &HashMap<String, RelEntry>,
+    limits: &SecurityLimits,
 ) -> Result<(Worksheet, Vec<String>, Vec<String>), XlsxError> {
     let mut reader = Reader::from_reader(reader_src);
     reader.config_mut().trim_text(false);
@@ -1735,6 +1782,10 @@ fn parse_worksheet_stream<R: std::io::BufRead>(
                                 style_id,
                                 CellRawValue::Empty,
                             );
+                            if ws.cells.len() > limits.max_cells {
+                                validate_cell_count(ws.cells.len(), limits)
+                                    .map_err(|e| XlsxError::Zip(e.to_string()))?;
+                            }
                         }
                     }
                     b"row" => {
@@ -1953,6 +2004,10 @@ fn parse_worksheet_stream<R: std::io::BufRead>(
                     b"c" => {
                         if let Some(cell) = cur_cell.take() {
                             finalize_cell(cell, &v_buf, &mut ws);
+                            if ws.cells.len() > limits.max_cells {
+                                validate_cell_count(ws.cells.len(), limits)
+                                    .map_err(|e| XlsxError::Zip(e.to_string()))?;
+                            }
                         }
                     }
                     b"f" if in_sp_f => in_sp_f = false,
@@ -2441,6 +2496,7 @@ fn parse_drawing_xml(
     drawing_dir: &str,
     drawing_rels: &HashMap<String, RelEntry>,
     archive: &mut ZipArchive<Cursor<&[u8]>>,
+    limits: &SecurityLimits,
     media_out: &mut HashMap<String, Vec<u8>>,
 ) -> Result<(Vec<DrawingObject>, SheetChartRefs), XlsxError> {
     let mut reader = Reader::from_reader(bytes);
@@ -2851,6 +2907,7 @@ fn parse_drawing_xml(
                                 drawing_dir,
                                 drawing_rels,
                                 archive,
+                                limits,
                                 media_out,
                             )?
                         {
@@ -2886,6 +2943,7 @@ fn finalize_drawing_object(
     drawing_dir: &str,
     drawing_rels: &HashMap<String, RelEntry>,
     archive: &mut ZipArchive<Cursor<&[u8]>>,
+    limits: &SecurityLimits,
     media_out: &mut HashMap<String, Vec<u8>>,
 ) -> Result<Option<FinalizedDrawing>, XlsxError> {
     let anchor = match ab.kind {
@@ -2920,7 +2978,7 @@ fn finalize_drawing_object(
         && let Some(rel) = drawing_rels.get(&chart_rid)
     {
         let chart_path = resolve_zip_path(drawing_dir, &rel.target);
-        if let Some(chart_bytes) = read_zip_bytes_opt(archive, &chart_path)?
+        if let Some(chart_bytes) = read_zip_bytes_opt(archive, &chart_path, limits)?
             && let Ok(mut chart) = parse_chart_xml(&chart_bytes)
         {
             // OOXML §21.2.2.162: When `<scatterChart>` omits `<scatterStyle>` (e.g. openpyxl),
@@ -2975,7 +3033,7 @@ fn finalize_drawing_object(
     {
         let media_path = resolve_zip_path(drawing_dir, &rel.target);
         if !media_out.contains_key(&media_path)
-            && let Some(img_bytes) = read_zip_bytes_opt(archive, &media_path)?
+            && let Some(img_bytes) = read_zip_bytes_opt(archive, &media_path, limits)?
         {
             media_out.insert(media_path.clone(), img_bytes);
         }
@@ -3523,12 +3581,14 @@ fn resolve_pending_chart_refs(wb: &mut Workbook, pending: &[(usize, usize, Vec<C
 // 7. Office DISPIMG (`xl/cellimages.xml`), Tables, PivotTables & Cell Comments
 // ============================================================================
 
+#[allow(clippy::too_many_arguments)]
 fn parse_cellimages_xml(
     bytes: &[u8],
     part_path: &str,
     ci_dir: &str,
     ci_rels: &HashMap<String, RelEntry>,
     archive: &mut ZipArchive<Cursor<&[u8]>>,
+    limits: &SecurityLimits,
     disp_out: &mut HashMap<String, String>,
     media_out: &mut HashMap<String, Vec<u8>>,
 ) -> Result<(), XlsxError> {
@@ -3584,7 +3644,8 @@ fn parse_cellimages_xml(
                     {
                         let media_path = resolve_zip_path(ci_dir, &rel.target);
                         if !media_out.contains_key(&media_path)
-                            && let Some(img_bytes) = read_zip_bytes_opt(archive, &media_path)?
+                            && let Some(img_bytes) =
+                                read_zip_bytes_opt(archive, &media_path, limits)?
                         {
                             media_out.insert(media_path.clone(), img_bytes);
                         }
@@ -3695,6 +3756,9 @@ fn parse_table_xml(bytes: &[u8], part_path: &str) -> Result<Option<WorksheetTabl
                 if let Ok(t) = e.decode() {
                     calc_buf.push_str(&t);
                 }
+            }
+            Ok(Event::GeneralRef(e)) if in_calc_formula => {
+                calc_buf.push_str(&decode_general_ref(&e));
             }
             Ok(Event::End(e)) => match local_name_bytes(e.name().as_ref()) {
                 b"calculatedColumnFormula" => {

@@ -161,12 +161,15 @@ impl PageBuilder {
         self.eff_bottom_pt - self.footnote_height_pt
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn emit_image_scene(
         &mut self,
         doc: &Document,
         im: &LayoutImage,
-        crop_left: f64,
+        crop: [f64; 4],
         rot_deg: f64,
+        flip_h: bool,
+        flip_v: bool,
         fonts: &mut FontManager,
     ) {
         if !self.build_scene {
@@ -219,15 +222,15 @@ impl PageBuilder {
 
         let cx = 0.5 * (im.bbox_pt[0] + im.bbox_pt[2]);
         let cy = 0.5 * (im.bbox_pt[1] + im.bbox_pt[3]);
-        let transform = if rot_deg.abs() > 1e-4 {
-            Affine2D::around_center(cx, cy, rot_deg, false, false)
+        let transform = if rot_deg.abs() > 1e-4 || flip_h || flip_v {
+            Affine2D::around_center(cx, cy, rot_deg, flip_h, flip_v)
         } else {
             Affine2D::identity()
         };
         let cmd = SceneCmd::DrawImage {
             bbox_pt: im.bbox_pt,
             transform,
-            crop: [crop_left, 0.0, 0.0, 0.0],
+            crop,
             alpha: 1.0,
             grayscale: false,
             clip_ops: None,
@@ -288,7 +291,15 @@ impl PageBuilder {
                 im.bbox_pt[2] + x_shift,
                 im.bbox_pt[3] + y_base,
             ];
-            self.emit_image_scene(doc, &copy, 0.0, 0.0, fonts);
+            self.emit_image_scene(
+                doc,
+                &copy,
+                copy.crop,
+                copy.rot_deg,
+                copy.flip_h,
+                copy.flip_v,
+                fonts,
+            );
             self.images.push(copy);
         }
         for &(cid, ax) in &pl.comment_anchors {
@@ -323,6 +334,36 @@ impl PageBuilder {
                 &mut self.scene_bg,
                 &mut self.scene_fg,
             );
+
+            // Emit exact per-glyph-span hyperlink annotations directly on this line's page
+            let n = ll.chars.len().min(pl.char_styles.len());
+            let mut idx = 0usize;
+            while idx < n {
+                let Some(ref hrid) = pl.char_styles[idx].hyperlink_rid else {
+                    idx += 1;
+                    continue;
+                };
+                let mut end = idx + 1;
+                while end < n && pl.char_styles[end].hyperlink_rid.as_deref() == Some(hrid.as_str())
+                {
+                    end += 1;
+                }
+                let resolved_uri = if hrid.starts_with('#') {
+                    Some(hrid.clone())
+                } else {
+                    doc.hyperlinks.get(hrid).cloned()
+                };
+                if let Some(uri) = resolved_uri {
+                    let x0 = ll.chars[idx].x_pt;
+                    let last_c = &ll.chars[end - 1];
+                    let x1 = (last_c.x_pt + last_c.adv_pt.max(2.0)).max(x0 + 4.0);
+                    self.scene_fg.push(SceneCmd::LinkAnnotation {
+                        bbox_pt: [x0, ll.y_top_pt, x1, ll.y_top_pt + ll.box_height_pt.max(8.0)],
+                        uri,
+                    });
+                }
+                idx = end;
+            }
         }
 
         if !ll.chars.is_empty() {
@@ -814,6 +855,9 @@ impl<'a, 'b> PaginationEnv<'a, 'b> {
         tracker: Option<&mut PassTracker>,
         fonts: &mut FontManager,
     ) {
+        if self.stopped {
+            return;
+        }
         if page.col_idx + 1 < page.cols_num {
             page.col_idx += 1;
             page.cursor_y = page.eff_top_pt;
@@ -1086,7 +1130,90 @@ fn run_single_pass_streaming(
                         layout_opts,
                     );
 
-                    // Register floating drawings & shapes anchored to this paragraph
+                    if lp.page_break_before && page.col_has_content {
+                        env.finish_page(&mut page, tracker.as_deref_mut(), fonts);
+                        if env.stopped {
+                            break;
+                        }
+                        lp = layout_paragraph_with_options(
+                            doc,
+                            para,
+                            &sec.props,
+                            page.col_left_pt(),
+                            page.col_width_pt,
+                            lbl.clone(),
+                            &page.floats,
+                            page.cursor_y,
+                            fonts,
+                            layout_opts,
+                        );
+                    }
+
+                    let gap_before = compute_para_gap(&page, &lp, env.finished_pages.is_empty());
+
+                    // Check keepNext chain lookahead BEFORE committing anchored floats so they
+                    // move with the paragraph to the continuation column/page instead of being stranded.
+                    if lp.keep_next && page.col_has_content {
+                        let chain_h = estimate_keep_next_chain_height(
+                            doc,
+                            &blocks_ref[idx..],
+                            &sec.props,
+                            page.col_width_pt,
+                            layout_opts,
+                            fonts,
+                        );
+                        let avail_h = page.avail_bottom_pt() - page.eff_top_pt;
+                        if chain_h <= avail_h + 0.01
+                            && page.cursor_y + gap_before + chain_h > page.avail_bottom_pt() + 0.01
+                        {
+                            env.advance_column_or_page(&mut page, tracker.as_deref_mut(), fonts);
+                            if env.stopped {
+                                break;
+                            }
+                            lp = layout_paragraph_with_options(
+                                doc,
+                                para,
+                                &sec.props,
+                                page.col_left_pt(),
+                                page.col_width_pt,
+                                lbl.clone(),
+                                &page.floats,
+                                page.cursor_y,
+                                fonts,
+                                layout_opts,
+                            );
+                        }
+                    }
+
+                    // Also honor keepLines before committing anchored floats so floats land on
+                    // the same page/column as the kept-together paragraph.
+                    if lp.keep_lines && page.col_has_content {
+                        let kl_gap = compute_para_gap(&page, &lp, env.finished_pages.is_empty());
+                        let total_para_h: f64 = lp.lines.iter().map(|l| l.box_height_pt).sum();
+                        let avail_col_h = page.avail_bottom_pt() - page.eff_top_pt;
+                        if total_para_h <= avail_col_h + 0.01
+                            && page.cursor_y + kl_gap + total_para_h > page.avail_bottom_pt() + 0.01
+                        {
+                            env.advance_column_or_page(&mut page, tracker.as_deref_mut(), fonts);
+                            if env.stopped {
+                                break;
+                            }
+                            lp = layout_paragraph_with_options(
+                                doc,
+                                para,
+                                &sec.props,
+                                page.col_left_pt(),
+                                page.col_width_pt,
+                                lbl.clone(),
+                                &page.floats,
+                                page.cursor_y,
+                                fonts,
+                                layout_opts,
+                            );
+                        }
+                    }
+
+                    // Register floating drawings & shapes anchored to this paragraph on its final page
                     let mut deferred_textboxes: Vec<(DocxShape, [f64; 4])> = Vec::new();
                     if !lp.floating_drawings.is_empty() || !lp.floating_shapes.is_empty() {
                         let mut need_relayout = false;
@@ -1105,7 +1232,15 @@ fn run_single_pass_streaming(
                                 twips_to_pt(sec.props.margin_top),
                                 para_top,
                             );
-                            page.emit_image_scene(doc, &img, drw.crop_left, drw.rot_deg, fonts);
+                            page.emit_image_scene(
+                                doc,
+                                &img,
+                                drw.crop_rect(),
+                                drw.rot_deg,
+                                drw.flip_h,
+                                drw.flip_v,
+                                fonts,
+                            );
                             page.images.push(img);
                             if let Some(z) = zone {
                                 page.floats.push(z);
@@ -1194,57 +1329,8 @@ fn run_single_pass_streaming(
                         }
                     }
 
-                    if lp.page_break_before && page.col_has_content {
-                        env.finish_page(&mut page, tracker.as_deref_mut(), fonts);
-                        lp = layout_paragraph_with_options(
-                            doc,
-                            para,
-                            &sec.props,
-                            page.col_left_pt(),
-                            page.col_width_pt,
-                            lbl.clone(),
-                            &page.floats,
-                            page.cursor_y,
-                            fonts,
-                            layout_opts,
-                        );
-                    }
-
-                    let gap_before = compute_para_gap(&page, &lp, env.finished_pages.is_empty());
-
-                    // Check keepNext chain lookahead
-                    if lp.keep_next && page.col_has_content {
-                        let chain_h = estimate_keep_next_chain_height(
-                            doc,
-                            &blocks_ref[idx..],
-                            &sec.props,
-                            page.col_width_pt,
-                            layout_opts,
-                            fonts,
-                        );
-                        let avail_h = page.avail_bottom_pt() - page.eff_top_pt;
-                        if chain_h <= avail_h + 0.01
-                            && page.cursor_y + gap_before + chain_h > page.avail_bottom_pt() + 0.01
-                        {
-                            env.advance_column_or_page(&mut page, tracker.as_deref_mut(), fonts);
-                            lp = layout_paragraph_with_options(
-                                doc,
-                                para,
-                                &sec.props,
-                                page.col_left_pt(),
-                                page.col_width_pt,
-                                lbl.clone(),
-                                &page.floats,
-                                page.cursor_y,
-                                fonts,
-                                layout_opts,
-                            );
-                        }
-                    }
-
                     // Place paragraph lines with keepLines & widowControl backtracking
-                    let lines_before_para = page.lines.len();
-                    let first_placed_page = place_paragraph_with_constraints(
+                    let (first_placed_page, first_placed_y_pt) = place_paragraph_with_constraints(
                         &lp,
                         Some(para),
                         &mut env,
@@ -1253,114 +1339,51 @@ fn run_single_pass_streaming(
                         fonts,
                     );
 
-                    // Emit PDF outline bookmark for headings & interactive link annotations for hyperlinks
+                    // Emit PDF outline bookmark for headings & named anchors on the exact first page/Y
                     if page.build_scene {
+                        let target_idx = first_placed_page.saturating_sub(1);
+                        let push_to_first_page =
+                            |cmd: SceneCmd,
+                             env: &mut PaginationEnv<'_, '_>,
+                             page: &mut PageBuilder| {
+                                if target_idx < env.finished_pages.len() {
+                                    if let Some(ref mut sp) = env.finished_pages[target_idx].scene {
+                                        sp.cmds.push(cmd.clone());
+                                    }
+                                    if let Some(sp) = env.finished_scenes.get_mut(target_idx) {
+                                        sp.cmds.push(cmd);
+                                    }
+                                } else {
+                                    page.scene_fg.push(cmd);
+                                }
+                            };
+
                         if let Some(lvl) = extract_heading_level(doc, para) {
                             let title = extract_paragraph_plain_text(para, false);
                             let trimmed = title.trim();
                             if !trimmed.is_empty() {
-                                let y_pt = page
-                                    .lines
-                                    .get(lines_before_para)
-                                    .map(|l| l.y_top_pt)
-                                    .unwrap_or(page.eff_top_pt);
                                 let bm_cmd = SceneCmd::OutlineBookmark {
                                     title: trimmed.chars().take(120).collect(),
                                     level: lvl.clamp(1, 6),
-                                    y_pt,
+                                    y_pt: first_placed_y_pt,
                                 };
-                                let target_idx = first_placed_page.saturating_sub(1);
-                                if target_idx < env.finished_pages.len() {
-                                    if let Some(ref mut sp) = env.finished_pages[target_idx].scene {
-                                        sp.cmds.push(bm_cmd.clone());
-                                    }
-                                    if let Some(sp) = env.finished_scenes.get_mut(target_idx) {
-                                        sp.cmds.push(bm_cmd);
-                                    }
-                                } else {
-                                    page.scene_fg.push(bm_cmd);
-                                }
+                                push_to_first_page(bm_cmd, &mut env, &mut page);
                             }
                         }
 
                         // Emit named PDF anchors for paragraph bookmarks (<w:bookmarkStart/>)
                         if !para.bookmarks.is_empty() {
-                            let anchor_y = page
-                                .lines
-                                .get(lines_before_para)
-                                .map(|l| l.y_top_pt)
-                                .unwrap_or(page.eff_top_pt);
                             for bm in &para.bookmarks {
                                 let name = bm.trim();
                                 if !name.is_empty() && !name.starts_with("_GoBack") {
-                                    page.scene_fg.push(SceneCmd::NamedAnchor {
-                                        name: name.to_string(),
-                                        y_pt: anchor_y,
-                                    });
-                                }
-                            }
-                        }
-
-                        {
-                            let mut para_links: Vec<(String, String)> = Vec::new();
-                            for item in &para.items {
-                                if let ParaItem::Run(run) = item
-                                    && let Some(ref hrid) = run.rpr.hyperlink_rid
-                                    && let RunContent::Text(ref txt) = run.content
-                                {
-                                    let resolved_uri = if hrid.starts_with('#') {
-                                        Some(hrid.clone())
-                                    } else {
-                                        doc.hyperlinks.get(hrid).cloned()
-                                    };
-                                    if let Some(uri) = resolved_uri {
-                                        let t = txt.trim();
-                                        if !t.is_empty() {
-                                            para_links.push((t.to_string(), uri));
-                                        }
-                                    }
-                                }
-                            }
-                            if !para_links.is_empty() && page.lines.len() > lines_before_para {
-                                for line in &page.lines[lines_before_para..] {
-                                    let mut matched_any = false;
-                                    for (needle, uri) in &para_links {
-                                        if let Some(byte_pos) = line.text.find(needle.as_str()) {
-                                            let char_start = line.text[..byte_pos].chars().count();
-                                            let char_len = needle.chars().count();
-                                            let char_end =
-                                                (char_start + char_len).min(line.chars.len());
-                                            if char_start < char_end {
-                                                let x0 = line.chars[char_start].x_pt;
-                                                let last_c = &line.chars[char_end - 1];
-                                                let x1 = last_c.x_pt + last_c.adv_pt.max(2.0);
-                                                page.scene_fg.push(SceneCmd::LinkAnnotation {
-                                                    bbox_pt: [
-                                                        x0,
-                                                        line.y_top_pt,
-                                                        x1.max(x0 + 4.0),
-                                                        line.y_top_pt + line.box_height_pt.max(8.0),
-                                                    ],
-                                                    uri: uri.clone(),
-                                                });
-                                                matched_any = true;
-                                            }
-                                        }
-                                    }
-                                    if !matched_any
-                                        && para_links.len() == 1
-                                        && line.x_end_pt > line.x_start_pt + 1.0
-                                    {
-                                        page.scene_fg.push(SceneCmd::LinkAnnotation {
-                                            bbox_pt: [
-                                                line.x_start_pt,
-                                                line.y_top_pt,
-                                                line.x_end_pt,
-                                                line.y_top_pt + line.box_height_pt.max(8.0),
-                                            ],
-                                            uri: para_links[0].1.clone(),
-                                        });
-                                    }
+                                    push_to_first_page(
+                                        SceneCmd::NamedAnchor {
+                                            name: name.to_string(),
+                                            y_pt: first_placed_y_pt,
+                                        },
+                                        &mut env,
+                                        &mut page,
+                                    );
                                 }
                             }
                         }
@@ -1420,6 +1443,9 @@ fn run_single_pass_streaming(
 
                     // Render any floating textboxes anchored to this paragraph (splitting across pages if tall!)
                     for (tb_shape, tb_bbox) in deferred_textboxes {
+                        if env.stopped {
+                            break;
+                        }
                         place_textbox_with_splitting(
                             &tb_shape,
                             tb_bbox,
@@ -1466,6 +1492,9 @@ fn run_single_pass_streaming(
                             && (row.cant_split || row.height_pt <= avail_fresh + 0.01)
                         {
                             env.advance_column_or_page(&mut page, tracker.as_deref_mut(), fonts);
+                            if env.stopped {
+                                break;
+                            }
                             // Repeat tblHeader rows on continuation page
                             if r_idx >= body_start {
                                 for hr in &headers {
@@ -1682,8 +1711,20 @@ fn emit_non_textbox_shape(
             height_pt: (bbox_pt[3] - bbox_pt[1]).max(0.0),
             rid: Some(rid.clone()),
             behind_doc: shape.behind_doc,
+            crop: shape.crop,
+            rot_deg: shape.rot_deg,
+            flip_h: shape.flip_h,
+            flip_v: shape.flip_v,
         };
-        page.emit_image_scene(doc, &img, 0.0, shape.rot_deg, fonts);
+        page.emit_image_scene(
+            doc,
+            &img,
+            shape.crop,
+            shape.rot_deg,
+            shape.flip_h,
+            shape.flip_v,
+            fonts,
+        );
         page.images.push(img);
         return;
     } else if shape.kind == ShapeKind::Line {
@@ -1952,7 +1993,7 @@ fn place_textbox_with_splitting(
     let mut cur_y0 = bbox_pt[1].max(page.eff_top_pt);
     let declared_h = (bbox_pt[3] - bbox_pt[1]).max(16.0);
 
-    while cur_idx < tb_lines.len() {
+    while cur_idx < tb_lines.len() && !env.stopped {
         let avail_h = (page.avail_bottom_pt() - cur_y0 - 2.0 * pad).max(12.0);
         let mut take = 0usize;
         let mut used_h = 0.0_f64;
@@ -1984,6 +2025,9 @@ fn place_textbox_with_splitting(
         cur_idx += take;
         if cur_idx < tb_lines.len() {
             env.finish_page(page, tracker.as_deref_mut(), fonts);
+            if env.stopped {
+                break;
+            }
             cur_y0 = page.eff_top_pt;
         }
     }
@@ -2087,7 +2131,15 @@ fn emit_table_row(
         let mut copy = im.clone();
         copy.bbox_pt[1] += y0;
         copy.bbox_pt[3] += y0;
-        page.emit_image_scene(doc, &copy, 0.0, 0.0, fonts);
+        page.emit_image_scene(
+            doc,
+            &copy,
+            copy.crop,
+            copy.rot_deg,
+            copy.flip_h,
+            copy.flip_v,
+            fonts,
+        );
         page.images.push(copy);
     }
     for (sh, bb) in &row.shapes {
@@ -2110,7 +2162,7 @@ fn emit_split_table_row(
     fonts: &mut FontManager,
 ) {
     let mut slice_start_y = 0.0_f64;
-    while slice_start_y < row.height_pt - 0.01 {
+    while slice_start_y < row.height_pt - 0.01 && !env.stopped {
         let avail = (page.avail_bottom_pt() - page.cursor_y).max(16.0);
         let remaining = row.height_pt - slice_start_y;
         let slice_h = remaining.min(avail);
@@ -2221,6 +2273,9 @@ fn emit_split_table_row(
 
         if slice_start_y < row.height_pt - 0.01 {
             env.advance_column_or_page(page, tracker.as_deref_mut(), fonts);
+            if env.stopped {
+                break;
+            }
             for hr in headers {
                 emit_table_row(env.doc, page, hr, fonts);
             }
@@ -2239,6 +2294,9 @@ fn emit_document_endnotes(
     let layout_opts = env.layout_opts();
 
     for eid in ids {
+        if env.stopped {
+            break;
+        }
         let Some(paras) = env.doc.endnotes.get(&eid) else {
             continue;
         };
@@ -2246,6 +2304,9 @@ fn emit_document_endnotes(
             emitted_sep = true;
             if page.cursor_y + 24.0 > page.avail_bottom_pt() {
                 env.finish_page(page, tracker.as_deref_mut(), fonts);
+                if env.stopped {
+                    break;
+                }
             }
             page.cursor_y += 12.0;
             let sep_x0 = page.margin_left_pt;
@@ -2274,6 +2335,9 @@ fn emit_document_endnotes(
         }
 
         for (pi, ep) in paras.iter().enumerate() {
+            if env.stopped {
+                break;
+            }
             let mut p_copy = ep.clone();
             if pi == 0 {
                 p_copy.items.insert(
@@ -2310,7 +2374,7 @@ fn emit_document_endnotes(
 
 /// Place paragraph lines with `keepLines`, `widowControl`, footnotes, endnotes, paragraph
 /// borders/shading (`<w:pBdr>`, `<w:shd>`), phonetic guides (`<w:ruby>`), and inline shapes.
-/// Returns the 1-based page number where the first line of the paragraph was placed.
+/// Returns `(first_placed_page_1based, first_placed_y_pt)` where the first line was placed.
 fn place_paragraph_with_constraints(
     lp: &LaidOutParagraph,
     para: Option<&Paragraph>,
@@ -2318,10 +2382,10 @@ fn place_paragraph_with_constraints(
     page: &mut PageBuilder,
     mut tracker: Option<&mut PassTracker>,
     fonts: &mut FontManager,
-) -> usize {
+) -> (usize, f64) {
     let total_lines = lp.lines.len();
-    if total_lines == 0 {
-        return env.current_page_num_1based();
+    if total_lines == 0 || env.stopped {
+        return (env.current_page_num_1based(), page.cursor_y);
     }
     let gap_before = compute_para_gap(page, lp, env.finished_pages.is_empty());
     let total_para_h: f64 = lp.lines.iter().map(|l| l.box_height_pt).sum();
@@ -2335,6 +2399,9 @@ fn place_paragraph_with_constraints(
         && page.cursor_y + gap_before + total_para_h > page.avail_bottom_pt() + 0.01
     {
         env.advance_column_or_page(page, tracker.as_deref_mut(), fonts);
+        if env.stopped {
+            return (env.current_page_num_1based(), page.cursor_y);
+        }
     }
 
     // Apply gap_before (suppressed at top of continuation column/page; kept on page 1 top!)
@@ -2360,14 +2427,14 @@ fn place_paragraph_with_constraints(
         .unwrap_or(0.0);
     let mut line_idx = 0usize;
     let mut char_offset_acc = 0usize;
-    let mut first_placed_page: Option<usize> = None;
+    let mut first_placed: Option<(usize, f64)> = None;
     let orig_col_left = lp
         .lines
         .first()
         .map(|l| l.x_start_pt)
         .unwrap_or(page.col_left_pt());
 
-    while line_idx < total_lines {
+    while line_idx < total_lines && !env.stopped {
         let mut fit_count = 0usize;
         let mut sim_y = page.cursor_y;
         let mut sim_fn_h = page.footnote_height_pt;
@@ -2421,12 +2488,25 @@ fn place_paragraph_with_constraints(
         }
 
         if actual_take == 0 {
-            env.advance_column_or_page(page, tracker.as_deref_mut(), fonts);
-            continue;
+            if !page.col_has_content {
+                // Guarantee forward progress even if floats/widow rules leave 0 fit on a fresh column
+                actual_take = 1;
+            } else {
+                env.advance_column_or_page(page, tracker.as_deref_mut(), fonts);
+                if env.stopped {
+                    break;
+                }
+                continue;
+            }
         }
 
-        if first_placed_page.is_none() {
-            first_placed_page = Some(env.current_page_num_1based());
+        let is_first_slice = line_idx == 0;
+        let is_last_slice = line_idx + actual_take >= total_lines;
+        if is_first_slice && top_border_reserve > 0.0 {
+            page.cursor_y += top_border_reserve;
+        }
+        if first_placed.is_none() {
+            first_placed = Some((env.current_page_num_1based(), page.cursor_y));
         }
 
         let col_stride = (page.col_width_pt + page.col_space_pt).max(1.0);
@@ -2436,11 +2516,6 @@ fn place_paragraph_with_constraints(
         let orig_col_origin = page.margin_left_pt + orig_col_idx * col_stride;
         let x_shift = page.col_left_pt() - orig_col_origin;
         let mut hit_explicit: Option<BreakKind> = None;
-        let is_first_slice = line_idx == 0;
-        let is_last_slice = line_idx + actual_take >= total_lines;
-        if is_first_slice && top_border_reserve > 0.0 {
-            page.cursor_y += top_border_reserve;
-        }
         let mut slice_top_y: Option<f64> = None;
         let mut slice_bot_y: f64 = page.cursor_y;
         let slice_char_offset_start = char_offset_acc;
@@ -2563,6 +2638,9 @@ fn place_paragraph_with_constraints(
 
         line_idx += actual_take;
 
+        if env.stopped {
+            break;
+        }
         if let Some(BreakKind::Page) = hit_explicit {
             env.finish_page(page, tracker.as_deref_mut(), fonts);
         } else if let Some(BreakKind::Column) = hit_explicit {
@@ -2572,7 +2650,7 @@ fn place_paragraph_with_constraints(
         }
     }
 
-    first_placed_page.unwrap_or_else(|| env.current_page_num_1based())
+    first_placed.unwrap_or_else(|| (env.current_page_num_1based(), page.eff_top_pt))
 }
 
 fn compute_para_gap(page: &PageBuilder, lp: &LaidOutParagraph, is_first_page: bool) -> f64 {
@@ -2828,17 +2906,17 @@ fn layout_header_for_rid(
                         } else {
                             &mut fg_cmds
                         };
-                        let tf = if drw.rot_deg.abs() > 1e-4 {
+                        let tf = if drw.rot_deg.abs() > 1e-4 || drw.flip_h || drw.flip_v {
                             let cx = (im.bbox_pt[0] + im.bbox_pt[2]) * 0.5;
                             let cy = (im.bbox_pt[1] + im.bbox_pt[3]) * 0.5;
-                            Affine2D::around_center(cx, cy, drw.rot_deg, false, false)
+                            Affine2D::around_center(cx, cy, drw.rot_deg, drw.flip_h, drw.flip_v)
                         } else {
                             Affine2D::identity()
                         };
                         target.push(SceneCmd::DrawImage {
                             bbox_pt: im.bbox_pt,
                             transform: tf,
-                            crop: [drw.crop_left, 0.0, 0.0, 0.0],
+                            crop: drw.crop_rect(),
                             alpha: 1.0,
                             grayscale: false,
                             clip_ops: None,
@@ -3721,19 +3799,8 @@ mod tests {
                         inline: true,
                         cx_emu: 1_270_000, // 100pt
                         cy_emu: 635_000,   // 50pt
-                        rot_deg: 0.0,
-                        crop_left: 0.0,
                         rid: Some("rIdPhoto1".to_string()),
-                        pos_h_emu: 0,
-                        pos_v_emu: 0,
-                        rel_h: RelFrom::Column,
-                        rel_v: RelFrom::Paragraph,
-                        dist_t_emu: 0,
-                        dist_b_emu: 0,
-                        dist_l_emu: 0,
-                        dist_r_emu: 0,
-                        wrap: WrapMode::None,
-                        behind_doc: false,
+                        ..Drawing::default()
                     }),
                 }),
             ],
@@ -4685,19 +4752,8 @@ mod tests {
                         inline: true,
                         cx_emu: 4_572_000, // 360 pt
                         cy_emu: 2_286_000, // 180 pt
-                        rot_deg: 0.0,
-                        crop_left: 0.0,
                         rid: Some(rid.to_string()),
-                        pos_h_emu: 0,
-                        pos_v_emu: 0,
-                        rel_h: RelFrom::Column,
-                        rel_v: RelFrom::Paragraph,
-                        dist_t_emu: 0,
-                        dist_b_emu: 0,
-                        dist_l_emu: 0,
-                        dist_r_emu: 0,
-                        wrap: WrapMode::None,
-                        behind_doc: false,
+                        ..Drawing::default()
                     }),
                 })],
                 ..Paragraph::default()
@@ -5267,6 +5323,159 @@ mod tests {
         assert!(
             img_bbox[0] > 420.0 && img_bbox[2] <= 525.0,
             "right-aligned floating image must align to right margin, got bbox={img_bbox:?}"
+        );
+    }
+
+    #[test]
+    fn regression_streaming_early_stop_single_long_paragraph_no_hang() {
+        let mut items = Vec::with_capacity(400);
+        for i in 0..200 {
+            items.push(ParaItem::Run(Run {
+                rpr: RunProps::default(),
+                content: RunContent::Text(format!("Line {i}")),
+            }));
+            items.push(ParaItem::Run(Run {
+                rpr: RunProps::default(),
+                content: RunContent::Break(BreakKind::Line),
+            }));
+        }
+        let mut doc = Document::default();
+        doc.sections.push(Section {
+            props: SectionProps::default(),
+            blocks: vec![Block::Paragraph(Paragraph {
+                items,
+                ..Paragraph::default()
+            })],
+        });
+        let mut fonts = FontManager::new_empty();
+        let layout = paginate_document_first_n(&doc, &mut fonts, 1);
+        assert_eq!(layout.page_count, 1);
+        assert!(!layout.pages[0].lines.is_empty());
+    }
+
+    #[test]
+    fn regression_page_break_before_moves_float_and_preserves_4side_crop_flip_and_links() {
+        let mut doc = Document::default();
+        doc.hyperlinks
+            .insert("rIdLink1".to_string(), "https://oxpage.cc".to_string());
+        doc.media.insert(
+            "rIdImgCrop".to_string(),
+            vec![
+                0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+                0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+                0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08,
+                0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D,
+                0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+            ],
+        );
+
+        let p1 = Paragraph {
+            items: vec![
+                ParaItem::Run(Run {
+                    rpr: RunProps::default(),
+                    content: RunContent::Text("Visit ".to_string()),
+                }),
+                ParaItem::Run(Run {
+                    rpr: RunProps {
+                        hyperlink_rid: Some("rIdLink1".to_string()),
+                        ..RunProps::default()
+                    },
+                    content: RunContent::Text("oxpage".to_string()),
+                }),
+                ParaItem::Run(Run {
+                    rpr: RunProps::default(),
+                    content: RunContent::Text(" and oxpage again.".to_string()),
+                }),
+            ],
+            ..Paragraph::default()
+        };
+
+        let p2 = Paragraph {
+            ppr: ParaProps {
+                page_break_before: Some(true),
+                ..ParaProps::default()
+            },
+            bookmarks: vec!["SecTwoAnchor".to_string()],
+            items: vec![
+                ParaItem::Run(Run {
+                    rpr: RunProps::default(),
+                    content: RunContent::Drawing(Drawing {
+                        inline: false,
+                        cx_emu: 914_400,
+                        cy_emu: 914_400,
+                        crop_left: 0.1,
+                        crop_top: 0.2,
+                        crop_right: 0.15,
+                        crop_bottom: 0.25,
+                        flip_h: true,
+                        flip_v: false,
+                        rid: Some("rIdImgCrop".to_string()),
+                        rel_h: RelFrom::Margin,
+                        rel_v: RelFrom::Paragraph,
+                        wrap: WrapMode::Square,
+                        ..Drawing::default()
+                    }),
+                }),
+                ParaItem::Run(Run {
+                    rpr: RunProps::default(),
+                    content: RunContent::Text("Second page text".to_string()),
+                }),
+            ],
+            ..Paragraph::default()
+        };
+
+        doc.sections.push(Section {
+            props: SectionProps::default(),
+            blocks: vec![Block::Paragraph(p1), Block::Paragraph(p2)],
+        });
+
+        let mut fonts = FontManager::new_empty();
+        let scene_doc = paginate_document_to_scene(&doc, &mut fonts);
+        assert_eq!(scene_doc.pages.len(), 2);
+
+        // Page 1 must NOT have the page-2 floating image, and must have exactly one LinkAnnotation
+        assert!(
+            !scene_doc.pages[0]
+                .cmds
+                .iter()
+                .any(|c| matches!(c, SceneCmd::DrawImage { .. })),
+            "float anchored to pageBreakBefore paragraph must not strand on page 1"
+        );
+        let p1_links: Vec<_> = scene_doc.pages[0]
+            .cmds
+            .iter()
+            .filter_map(|c| match c {
+                SceneCmd::LinkAnnotation { uri, .. } => Some(uri.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(p1_links, vec!["https://oxpage.cc"]);
+
+        // Page 2 must have the floating image with full 4-side crop & horizontal flip transform, plus NamedAnchor
+        let p2_img = scene_doc.pages[1]
+            .cmds
+            .iter()
+            .find_map(|c| match c {
+                SceneCmd::DrawImage {
+                    crop, transform, ..
+                } => Some((*crop, *transform)),
+                _ => None,
+            })
+            .expect("floating image moved onto page 2");
+        assert!((p2_img.0[0] - 0.1).abs() < 1e-6);
+        assert!((p2_img.0[1] - 0.2).abs() < 1e-6);
+        assert!((p2_img.0[2] - 0.15).abs() < 1e-6);
+        assert!((p2_img.0[3] - 0.25).abs() < 1e-6);
+        assert!(
+            p2_img.1.a < 0.0,
+            "flip_h must invert horizontal matrix component"
+        );
+        assert!(
+            scene_doc.pages[1]
+                .cmds
+                .iter()
+                .any(|c| matches!(c, SceneCmd::NamedAnchor { name, .. } if name == "SecTwoAnchor")),
+            "NamedAnchor must land on page 2"
         );
     }
 }

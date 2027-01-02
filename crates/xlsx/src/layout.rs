@@ -1314,15 +1314,31 @@ impl SheetGridLayout {
             }
         }
 
-        // Index merged cells
+        // Index merged cells (clamped to active grid bounds and capped against pathological merges)
+        const MAX_MERGE_SLAVES_TOTAL: usize = 200_000;
         let mut merge_by_master: HashMap<CellCoord, CellRange> = HashMap::new();
         let mut merged_slaves: HashSet<CellCoord> = HashSet::new();
+        let max_r_bound = (row_cap.saturating_sub(1)) as u32;
+        let max_c_bound = (col_cap.saturating_sub(1)) as u32;
         for &m in &ws.merge_cells {
-            merge_by_master.insert(m.start, m);
-            for r in m.start.row..=m.end.row {
-                for c in m.start.col..=m.end.col {
+            if m.start.row > max_r_bound || m.start.col > max_c_bound {
+                continue;
+            }
+            let end_r = m.end.row.min(max_r_bound);
+            let end_c = m.end.col.min(max_c_bound);
+            let area = u64::from(end_r - m.start.row + 1)
+                .saturating_mul(u64::from(end_c - m.start.col + 1));
+            if area > 100_000
+                || merged_slaves.len().saturating_add(area as usize) > MAX_MERGE_SLAVES_TOTAL
+            {
+                continue;
+            }
+            let clamped = CellRange::new(m.start, CellCoord::new(end_r, end_c));
+            merge_by_master.insert(clamped.start, clamped);
+            for r in clamped.start.row..=clamped.end.row {
+                for c in clamped.start.col..=clamped.end.col {
                     let cc = CellCoord::new(r, c);
-                    if cc != m.start {
+                    if cc != clamped.start {
                         merged_slaves.insert(cc);
                     }
                 }

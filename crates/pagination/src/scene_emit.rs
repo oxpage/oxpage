@@ -345,8 +345,14 @@ pub(crate) fn emit_shape_frame_scene(
     }
     let w = raw_w.max(1.0);
     let h = raw_h.max(1.0);
-    let tf = if shape.rot_deg.abs() > 1e-4 {
-        Affine2D::around_center(x + w * 0.5, y + h * 0.5, shape.rot_deg, false, false)
+    let tf = if shape.rot_deg.abs() > 1e-4 || shape.flip_h || shape.flip_v {
+        Affine2D::around_center(
+            x + w * 0.5,
+            y + h * 0.5,
+            shape.rot_deg,
+            shape.flip_h,
+            shape.flip_v,
+        )
     } else {
         Affine2D::identity()
     };
@@ -357,7 +363,7 @@ pub(crate) fn emit_shape_frame_scene(
         cmds.push(SceneCmd::DrawImage {
             bbox_pt,
             transform: tf,
-            crop: [0.0; 4],
+            crop: shape.crop,
             alpha,
             grayscale: false,
             clip_ops: None,

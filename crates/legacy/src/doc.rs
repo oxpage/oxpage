@@ -10,8 +10,8 @@ use crate::cfbf::CfbfArchive;
 use encoding_rs::WINDOWS_1252;
 use oxpage_model::{
     Alignment, Block, BreakKind, Document, Drawing, LineSpacingRule, ParaItem, ParaProps,
-    Paragraph, RelFrom, Run, RunContent, RunProps, Section, SectionProps, SecurityLimits, Table,
-    TableCell, TableRow, TableWidth, VMerge, VertAlign, WrapMode,
+    Paragraph, Run, RunContent, RunProps, Section, SectionProps, SecurityLimits, Table, TableCell,
+    TableRow, TableWidth, VMerge, VertAlign,
 };
 use std::collections::HashMap;
 
@@ -1708,19 +1708,8 @@ fn make_paragraph_styled(
                             inline: true,
                             cx_emu,
                             cy_emu,
-                            rot_deg: 0.0,
-                            crop_left: 0.0,
                             rid: Some(rid),
-                            pos_h_emu: 0,
-                            pos_v_emu: 0,
-                            rel_h: RelFrom::Column,
-                            rel_v: RelFrom::Paragraph,
-                            dist_t_emu: 0,
-                            dist_b_emu: 0,
-                            dist_l_emu: 0,
-                            dist_r_emu: 0,
-                            wrap: WrapMode::None,
-                            behind_doc: false,
+                            ..Drawing::default()
                         }),
                     }));
                 }

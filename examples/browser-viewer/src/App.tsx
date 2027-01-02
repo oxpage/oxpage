@@ -60,6 +60,7 @@ export function App() {
 
   const engineRef = useRef<AnyOxPage | null>(null);
   const docRef = useRef<AnyOxPageHandle | null>(null);
+  const openSeqRef = useRef<number>(0);
   const renderSeqRef = useRef<number>(0);
   const coreFontsPromiseRef = useRef<Promise<void> | null>(null);
   const extendedFontsPromiseRef = useRef<Promise<void> | null>(null);
@@ -152,9 +153,17 @@ export function App() {
   );
 
   const openBytes = useCallback(
-    async (filename: string, bytes: Uint8Array, sampleId = "", initialPage = 0, password?: string) => {
+    async (
+      filename: string,
+      bytes: Uint8Array,
+      sampleId = "",
+      initialPage = 0,
+      password?: string,
+      providedSeq?: number,
+    ) => {
       const engine = engineRef.current;
       if (!engine) return;
+      const seq = providedSeq ?? ++openSeqRef.current;
       setLoadingMessage(UI_COPY[lang].parsing(filename));
       setErrorMessage(null);
       setUnsupportedNotice(null);
@@ -164,9 +173,14 @@ export function App() {
           docRef.current = null;
           await prevDoc.dispose();
         }
+        if (seq !== openSeqRef.current || engineRef.current !== engine) return;
         const t0 = performance.now();
         const doc = await engine.open(filename, bytes, password);
         const openMs = (performance.now() - t0).toFixed(1);
+        if (seq !== openSeqRef.current || engineRef.current !== engine) {
+          await doc.dispose();
+          return;
+        }
         docRef.current = doc;
         setPasswordPrompt(null);
 
@@ -192,6 +206,7 @@ export function App() {
 
         // Paint the active page first for fastest off-main-thread First Paint
         await renderPageFromDoc(doc, targetPage, 0, "print", openMs);
+        if (seq !== openSeqRef.current || docRef.current !== doc) return;
         setLoadingMessage(null);
 
         // Preload thumbnails asynchronously in the worker without blocking UI interaction
@@ -204,10 +219,10 @@ export function App() {
               indices.push(targetPage);
             }
             for (const idx of indices) {
-              if (docRef.current !== doc) return;
+              if (docRef.current !== doc || seq !== openSeqRef.current) return;
               try {
                 const svg = await doc.renderPageSvg(idx);
-                if (docRef.current !== doc) return;
+                if (docRef.current !== doc || seq !== openSeqRef.current) return;
                 setThumbnails((prev) => {
                   if (prev[idx] !== undefined) return prev;
                   const next = { ...prev, [idx]: svg };
@@ -221,6 +236,7 @@ export function App() {
           })();
         }
       } catch (err) {
+        if (seq !== openSeqRef.current) return;
         setLoadingMessage(null);
         const msg = err instanceof Error ? err.message : String(err);
         const lower = msg.toLowerCase();
@@ -247,6 +263,7 @@ export function App() {
 
   const loadCatalogSample = useCallback(
     async (sampleId: string, pageOverride?: number) => {
+      const seq = ++openSeqRef.current;
       const entry = SHOWCASE_CATALOG.find((item) => item.id === sampleId) ?? SHOWCASE_CATALOG[0];
       const prefetched =
         initialSampleBytesRef.current && sampleId === getPrimarySampleIdForKind("pptx", lang)
@@ -254,8 +271,8 @@ export function App() {
           : null;
       if (prefetched) initialSampleBytesRef.current = null;
       const bytes = (prefetched ? await prefetched : null) ?? (await fetchCachedBytes(assetUrl(`samples/${entry.file}`)));
-      if (!bytes) return;
-      await openBytes(entry.file, bytes, entry.id, pageOverride ?? entry.initialPage);
+      if (!bytes || seq !== openSeqRef.current) return;
+      await openBytes(entry.file, bytes, entry.id, pageOverride ?? entry.initialPage, undefined, seq);
     },
     [lang, openBytes],
   );
@@ -397,15 +414,19 @@ export function App() {
       SHOWCASE_CATALOG[0];
     initialSampleBytesRef.current = fetchCachedBytes(assetUrl(`samples/${initialEntry.file}`));
 
+    let rawWorker: Worker | null = null;
     (async () => {
       try {
         let instance: AnyOxPage;
         if (typeof Worker !== "undefined") {
           try {
+            rawWorker = new OxPageWorkerModule();
             instance = await createOxPageWorker({
-              worker: new OxPageWorkerModule(),
+              worker: rawWorker,
             });
           } catch {
+            rawWorker?.terminate();
+            rawWorker = null;
             // Graceful fallback to main-thread WASM if Worker is blocked by strict CSP
             instance = await createOxPage();
           }
@@ -414,12 +435,16 @@ export function App() {
         }
         if (cancelled) {
           await instance.dispose();
+          rawWorker?.terminate();
+          rawWorker = null;
           return;
         }
         engineRef.current = instance;
         setFontFaceCount(instance.fontFaceCount);
         setEngineReady(true);
       } catch (err) {
+        rawWorker?.terminate();
+        rawWorker = null;
         if (!cancelled) {
           setLoadingMessage(null);
           setErrorMessage(err instanceof Error ? err.message : String(err));
@@ -428,12 +453,19 @@ export function App() {
     })();
     return () => {
       cancelled = true;
+      ++openSeqRef.current;
+      ++renderSeqRef.current;
       const d = docRef.current;
       docRef.current = null;
       const e = engineRef.current;
       engineRef.current = null;
-      void d?.dispose();
-      void e?.dispose();
+      const w = rawWorker;
+      rawWorker = null;
+      void (async () => {
+        await d?.dispose();
+        await e?.dispose();
+        w?.terminate();
+      })();
     };
   }, []);
 
@@ -812,7 +844,7 @@ export function App() {
         <footer className="mt-10 border-t border-border bg-[#fafbfd] py-6 text-[12.5px] text-slate-500 sm:mt-12">
           <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-3 px-4 sm:px-6">
             <div>
-              © 2026–2027 <strong className="text-foreground">oxpage</strong> · v0.8.2 · {c.footerCopy}
+              © 2026–2027 <strong className="text-foreground">oxpage</strong> · v0.9.0 · {c.footerCopy}
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:gap-5">
               <button type="button" onClick={() => navigate("playground")} className="cursor-pointer hover:text-foreground">

@@ -26,7 +26,7 @@
 
 **oxpage** 是一个纯 Rust、内存安全、零 AGPL 依赖的跨平台 Office 文档排版与渲染引擎。无需安装 LibreOffice、无需无头浏览器，单二进制或浏览器 WebAssembly 即可将主流办公文档高保真渲染为 **SVG、PNG（`tiny-skia`）与纯 Rust 矢量 PDF 1.7**。**在线演示与文档：** [https://oxpage.cc/zh-CN/](https://oxpage.cc/zh-CN/)
 
-> **支持格式一览（`v0.8.0` 输入 → 输出）**
+> **支持格式一览（`v0.9.0` 输入 → 输出）**
 > - **OOXML 与数据输入**：`.docx` · `.pptx` · `.xlsx` · `.xlsm` · `.csv` · `.tsv`（自动识别 UTF-8 / GBK）· 密码加密 OOXML 与旧版 Office（AES / RC4）
 > - **WPS、旧版与开放格式**：`.wps` · `.et` · `.dps`（自动识别 OOXML / OLE2 容器）· 二进制 Office 97–2003（`.doc` · `.xls` · `.ppt`）· `.rtf` · `.odt` · `.ods` · `.odp`
 > - **统一输出后端**：**SVG**（内嵌图片矢量预览）· **PNG**（`tiny-skia`，36–300 DPI）· **矢量 PDF 1.7**（`pdf-writer`，含 `/Outlines` 书签目录树、可点击外链 URL 与内部 `#anchor` GoTo 跳转）· **流式首屏逐页渲染**与 **XLSX 虚拟视口**
@@ -116,14 +116,22 @@ oxpage render examples/samples/oxpage-launch-deck-zh.pptx -o ./out --format png 
 oxpage render examples/samples/oxpage-whitepaper-zh.docx -o ./whitepaper.pdf --format pdf
 ```
 
-### 浏览器 WebAssembly 离线预览（`oxpage`）
+### 浏览器 WebAssembly 与官方框架 SDK（`oxpage`）
 
-> 查看 **React 19、Next.js、Vue 3、Nuxt 3、Svelte 5、SvelteKit 与原生 TypeScript** 完整复制即用示例（含 Vite / SSR 防踩坑配置）：[框架集成指南 →](https://oxpage.cc/zh-CN/#docs/frameworks)
+> 单个 npm 包内置全部主流前端框架子路径导出（`oxpage/react`、`oxpage/vue`、`oxpage/svelte`、`oxpage/element`），支持 **React 18/19、Next.js、Vue 3、Nuxt 3、Svelte 4/5、Web Component 与原生 TS**：[框架集成指南 →](https://oxpage.cc/zh-CN/#docs/frameworks)
+
+```tsx
+// 开箱即用 React 组件（同步提供 oxpage/vue、oxpage/svelte、oxpage/element）
+import { OxPageViewer } from "oxpage/react";
+export function Preview({ file }: { file: File | null }) {
+  return <OxPageViewer src={file} worker style={{ height: 680 }} />;
+}
+```
 
 ```ts
 import { createOxPageWorker } from "oxpage";
 
-// Web Worker 后台离屏渲染防主线程卡顿（也可使用 createOxPage() 主线程同步调用）
+// 或直接使用底层 Web Worker / createOxPage() API
 const oxpage = await createOxPageWorker();
 const doc = await oxpage.openFile(selectedFile);
 

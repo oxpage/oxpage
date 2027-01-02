@@ -26,6 +26,8 @@ export interface CreateOxPageWorkerOptions {
   wasm?: Uint8Array | ArrayBuffer | string | URL;
   /** Optional fonts (URLs, `Blob`/`File`, or raw bytes) to preload inside the worker. */
   fonts?: FontSource[];
+  /** Timeout in milliseconds for worker initialization handshake (default `15000`). */
+  initTimeoutMs?: number;
 }
 
 async function toOwnedUint8Array(input: BinarySource): Promise<Uint8Array> {
@@ -183,6 +185,7 @@ export class OxPageWorkerHandle {
  */
 export class OxPageWorker {
   #disposed = false;
+  #deadError: Error | null = null;
   #nextId = 1;
   #fontFaceCount = 0;
   readonly #port: WorkerPortLike;
@@ -193,6 +196,7 @@ export class OxPageWorker {
   >();
   readonly #onMessage: (event: MessageEvent<unknown>) => void;
   readonly #onError: (event: Event) => void;
+  readonly #onMessageError: (event: Event) => void;
 
   constructor(port: WorkerPortLike, ownsWorker: boolean) {
     this.#port = port;
@@ -209,19 +213,26 @@ export class OxPageWorker {
         entry.reject(new Error(msg.error));
       }
     };
-    this.#onError = (event: Event) => {
-      const message =
-        "message" in event && typeof (event as ErrorEvent).message === "string"
-          ? (event as ErrorEvent).message
-          : "OxPage worker encountered an uncaught error";
-      const err = new Error(message);
+    const failAll = (err: Error) => {
+      this.#deadError = err;
       for (const entry of this.#pending.values()) {
         entry.reject(err);
       }
       this.#pending.clear();
     };
+    this.#onError = (event: Event) => {
+      const message =
+        "message" in event && typeof (event as ErrorEvent).message === "string" && (event as ErrorEvent).message
+          ? (event as ErrorEvent).message
+          : "OxPage worker encountered an uncaught error";
+      failAll(new Error(message));
+    };
+    this.#onMessageError = () => {
+      failAll(new Error("OxPage worker failed to deserialize a message"));
+    };
     this.#port.addEventListener("message", this.#onMessage);
     this.#port.addEventListener("error", this.#onError);
+    this.#port.addEventListener("messageerror", this.#onMessageError);
     this.#port.start?.();
   }
 
@@ -234,15 +245,53 @@ export class OxPageWorker {
   }
 
   /** @internal */
-  _request(payload: WorkerRequestPayload): Promise<WorkerSuccessData> {
+  _request(payload: WorkerRequestPayload, timeoutMs?: number): Promise<WorkerSuccessData> {
     if (this.#disposed) {
       return Promise.reject(new Error("OxPageWorker has already been disposed"));
     }
+    if (this.#deadError) {
+      return Promise.reject(this.#deadError);
+    }
     const id = this.#nextId++;
     return new Promise<WorkerSuccessData>((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject });
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const clearTimer = () => {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      };
+      this.#pending.set(id, {
+        resolve: (data) => {
+          clearTimer();
+          resolve(data);
+        },
+        reject: (err) => {
+          clearTimer();
+          reject(err);
+        },
+      });
+      if (timeoutMs !== undefined && timeoutMs > 0) {
+        timer = setTimeout(() => {
+          const entry = this.#pending.get(id);
+          if (entry) {
+            this.#pending.delete(id);
+            const err = new Error(`OxPageWorker request "${payload.type}" timed out after ${timeoutMs}ms`);
+            entry.reject(err);
+          }
+        }, timeoutMs);
+        if (typeof timer === "object" && timer !== null && "unref" in timer) {
+          (timer as { unref?: () => void }).unref?.();
+        }
+      }
       const msg: WorkerRequestMessage = { id, payload };
-      this.#port.postMessage(msg, collectTransfers(payload));
+      try {
+        this.#port.postMessage(msg, collectTransfers(payload));
+      } catch (err) {
+        this.#pending.delete(id);
+        clearTimer();
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
     });
   }
 
@@ -259,11 +308,15 @@ export class OxPageWorker {
     const fontPayloads = options.fonts
       ? await Promise.all(options.fonts.map(serializeFont))
       : undefined;
-    const res = await this._request({
-      type: "init",
-      wasm: wasmPayload,
-      fonts: fontPayloads,
-    });
+    const timeoutMs = options.initTimeoutMs ?? 15_000;
+    const res = await this._request(
+      {
+        type: "init",
+        wasm: wasmPayload,
+        fonts: fontPayloads,
+      },
+      timeoutMs,
+    );
     if (res.type === "init") {
       this.#fontFaceCount = res.fontFaceCount;
     }
@@ -298,14 +351,17 @@ export class OxPageWorker {
   /** Dispose the worker's WASM engine and terminate/close the worker port. */
   async dispose(): Promise<void> {
     if (this.#disposed) return;
-    try {
-      await this._request({ type: "disposeEngine" });
-    } catch {
-      // ignore errors if worker already closed
+    if (!this.#deadError) {
+      try {
+        await this._request({ type: "disposeEngine" }, 1_000);
+      } catch {
+        // ignore errors or timeout if worker already closed/hung
+      }
     }
     this.#disposed = true;
     this.#port.removeEventListener("message", this.#onMessage);
     this.#port.removeEventListener("error", this.#onError);
+    this.#port.removeEventListener("messageerror", this.#onMessageError);
     if (this.#ownsWorker) {
       this.#port.terminate?.();
     } else {
@@ -335,8 +391,14 @@ export async function createOxPageWorker(
         "Global Web Worker API is unavailable; pass a custom `worker` port in non-browser runtimes.",
       );
     }
-    const url = options.workerUrl ?? new URL("./worker-entry.js", import.meta.url);
-    port = new Worker(url, { type: "module" }) as unknown as WorkerPortLike;
+    // Keep the static `new Worker(new URL("./worker-entry.js", import.meta.url), { type: "module" })`
+    // form intact so Vite/Webpack/Rollup statically detect and bundle the worker graph.
+    port =
+      options.workerUrl !== undefined
+        ? (new Worker(options.workerUrl, { type: "module" }) as unknown as WorkerPortLike)
+        : (new Worker(new URL("./worker-entry.js", import.meta.url), {
+            type: "module",
+          }) as unknown as WorkerPortLike);
     ownsWorker = true;
   }
 

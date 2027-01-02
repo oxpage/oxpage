@@ -52,7 +52,12 @@ let wasmInitPromise: Promise<unknown> | null = null;
 
 async function ensureWasmInitialized(wasm?: InitInput | Promise<InitInput>): Promise<void> {
   if (!wasmInitPromise) {
-    wasmInitPromise = wasm !== undefined ? initWasm({ module_or_path: wasm }) : initWasm();
+    wasmInitPromise = (
+      wasm !== undefined ? initWasm({ module_or_path: wasm }) : initWasm()
+    ).catch((err) => {
+      wasmInitPromise = null;
+      throw err;
+    });
   }
   await wasmInitPromise;
 }
@@ -77,7 +82,13 @@ export class OxPageHandle {
   constructor(engine: RawOxPageEngine, doc: RawOxPageDocument) {
     this.#engine = engine;
     this.#doc = doc;
-    this.metadata = JSON.parse(doc.metadataJson()) as OxPageMetadata;
+    try {
+      this.metadata = JSON.parse(doc.metadataJson()) as OxPageMetadata;
+    } catch (err) {
+      this.#disposed = true;
+      doc.free();
+      throw err;
+    }
   }
 
   get kind(): OxPageKind {
@@ -182,6 +193,7 @@ export class OxPage {
     } else {
       bytes = await toBytes(source);
     }
+    this.#assertOpen();
     return this.#engine.loadFontBytes(bytes);
   }
 
@@ -196,8 +208,13 @@ export class OxPage {
   ): Promise<OxPageHandle> {
     this.#assertOpen();
     const bytes = await toBytes(data);
+    this.#assertOpen();
     const rawDoc = this.#engine.openDocument(filename, bytes, password);
-    return new OxPageHandle(this.#engine, rawDoc);
+    try {
+      return new OxPageHandle(this.#engine, rawDoc);
+    } catch (err) {
+      throw err;
+    }
   }
 
   /** Convenience helper: open a browser `File` object directly. */
@@ -222,12 +239,17 @@ export class OxPage {
 export async function createOxPage(options: CreateOxPageOptions = {}): Promise<OxPage> {
   await ensureWasmInitialized(options.wasm);
   const engine = new OxPage(new RawOxPageEngine());
-  if (options.fonts && options.fonts.length > 0) {
-    for (const font of options.fonts) {
-      await engine.loadFont(font);
+  try {
+    if (options.fonts && options.fonts.length > 0) {
+      for (const font of options.fonts) {
+        await engine.loadFont(font);
+      }
     }
+    return engine;
+  } catch (err) {
+    engine.dispose();
+    throw err;
   }
-  return engine;
 }
 
 export {
@@ -244,6 +266,23 @@ export {
   OxPageWorkerHandle,
   type CreateOxPageWorkerOptions,
 } from "./worker-client.js";
+
+export {
+  classifyPasswordError,
+  createOxPageEngine,
+  downloadOxPageBlob,
+  INITIAL_VIEWER_STATE,
+  OxPageSessionController,
+  resolveOxPageSource,
+  type OxPageEngineInitOptions,
+  type OxPageEngineLike,
+  type OxPageHandleLike,
+  type OxPageSheetMode,
+  type OxPageSource,
+  type OxPageStateListener,
+  type OxPageViewerOptions,
+  type OxPageViewerState,
+} from "./viewer-core.js";
 
 export type { WorkerPortLike } from "./worker-protocol.js";
 

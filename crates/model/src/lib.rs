@@ -588,6 +588,9 @@ pub struct DocxShape {
     /// Full vertical anchor alignment (`top`, `center`, `bottom`, `inside`, `outside`).
     #[serde(default)]
     pub v_align: Option<AnchorAlign>,
+    /// 4-side normalized image crop `[left, top, right, bottom]` from `<a:srcRect>`.
+    #[serde(default)]
+    pub crop: [f64; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -943,13 +946,23 @@ pub enum VMerge {
 }
 
 // ---------- Drawings ----------
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Drawing {
     pub inline: bool,
     pub cx_emu: i64,
     pub cy_emu: i64,
     pub rot_deg: f64,
     pub crop_left: f64,
+    #[serde(default)]
+    pub crop_top: f64,
+    #[serde(default)]
+    pub crop_right: f64,
+    #[serde(default)]
+    pub crop_bottom: f64,
+    #[serde(default)]
+    pub flip_h: bool,
+    #[serde(default)]
+    pub flip_v: bool,
     pub rid: Option<String>,
     pub pos_h_emu: i64,
     pub pos_v_emu: i64,
@@ -961,6 +974,18 @@ pub struct Drawing {
     pub dist_r_emu: i64,
     pub wrap: WrapMode,
     pub behind_doc: bool,
+}
+
+impl Drawing {
+    /// Returns normalized 4-side crop `[left, top, right, bottom]` from `<a:srcRect>`.
+    pub fn crop_rect(&self) -> [f64; 4] {
+        [
+            self.crop_left,
+            self.crop_top,
+            self.crop_right,
+            self.crop_bottom,
+        ]
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1145,7 +1170,7 @@ pub struct LayoutGraphicLine {
     pub linewidth: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LayoutImage {
     pub name: String,
     pub bbox_pt: [f64; 4],
@@ -1153,6 +1178,14 @@ pub struct LayoutImage {
     pub height_pt: f64,
     pub rid: Option<String>,
     pub behind_doc: bool,
+    #[serde(default)]
+    pub crop: [f64; 4],
+    #[serde(default)]
+    pub rot_deg: f64,
+    #[serde(default)]
+    pub flip_h: bool,
+    #[serde(default)]
+    pub flip_v: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

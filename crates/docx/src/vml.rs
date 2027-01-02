@@ -443,21 +443,10 @@ pub(crate) enum ParsedDrawing {
 pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawing> {
     let mut drw = Drawing {
         inline: true,
-        cx_emu: 0,
-        cy_emu: 0,
-        rot_deg: 0.0,
-        crop_left: 0.0,
-        rid: None,
-        pos_h_emu: 0,
-        pos_v_emu: 0,
         rel_h: RelFrom::Column,
         rel_v: RelFrom::Paragraph,
-        dist_t_emu: 0,
-        dist_b_emu: 0,
-        dist_l_emu: 0,
-        dist_r_emu: 0,
         wrap: WrapMode::None,
-        behind_doc: false,
+        ..Drawing::default()
     };
 
     let mut wrap_polygon: Vec<(i64, i64)> = Vec::new();
@@ -554,9 +543,11 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
                     }
                     if attr_str(e, b"flipH").is_some_and(|v| v == "1" || v == "true") {
                         flip_h = true;
+                        drw.flip_h = true;
                     }
                     if attr_str(e, b"flipV").is_some_and(|v| v == "1" || v == "true") {
                         flip_v = true;
+                        drw.flip_v = true;
                     }
                 }
                 b"blip" => {
@@ -575,6 +566,15 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
                 b"srcRect" => {
                     if let Some(l) = attr_i64(e, b"l") {
                         drw.crop_left = (l as f64) / 100000.0;
+                    }
+                    if let Some(t) = attr_i64(e, b"t") {
+                        drw.crop_top = (t as f64) / 100000.0;
+                    }
+                    if let Some(r_val) = attr_i64(e, b"r") {
+                        drw.crop_right = (r_val as f64) / 100000.0;
+                    }
+                    if let Some(b_val) = attr_i64(e, b"b") {
+                        drw.crop_bottom = (b_val as f64) / 100000.0;
                     }
                 }
                 b"txbxContent" => {
@@ -612,6 +612,15 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
                 b"srcRect" => {
                     if let Some(l) = attr_i64(e, b"l") {
                         drw.crop_left = (l as f64) / 100000.0;
+                    }
+                    if let Some(t) = attr_i64(e, b"t") {
+                        drw.crop_top = (t as f64) / 100000.0;
+                    }
+                    if let Some(r_val) = attr_i64(e, b"r") {
+                        drw.crop_right = (r_val as f64) / 100000.0;
+                    }
+                    if let Some(b_val) = attr_i64(e, b"b") {
+                        drw.crop_bottom = (b_val as f64) / 100000.0;
                     }
                 }
                 b"wrapSquare" => drw.wrap = WrapMode::Square,
@@ -775,6 +784,7 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
         }
     };
 
+    let crop = drw.crop_rect();
     Some(ParsedDrawing::Rich(DocxShape {
         kind,
         inline: drw.inline,
@@ -816,6 +826,7 @@ pub(crate) fn parse_drawing_element(r: &mut Reader<&[u8]>) -> Option<ParsedDrawi
         v_align_center,
         h_align,
         v_align,
+        crop,
     }))
 }
 

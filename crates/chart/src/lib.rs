@@ -644,7 +644,7 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                     "pt" => {
                         cur_pt_idx = attr_val(&e, "idx")
                             .and_then(|v| v.parse::<usize>().ok())
-                            .unwrap_or(0);
+                            .unwrap_or(usize::MAX);
                     }
                     "v" => {
                         in_v = true;
@@ -1147,20 +1147,26 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                     "v" => {
                         in_v = false;
                         let txt = v_buf.trim().to_string();
+                        const MAX_CHART_PT_IDX: usize = 50_000;
                         if !txt.is_empty()
                             && let Some(ref mut eb) = cur_err_bars
                             && (in_err_plus || in_err_minus)
                             && let Ok(fv) = txt.parse::<f64>()
+                            && cur_pt_idx < MAX_CHART_PT_IDX
                         {
                             let dst = if in_err_plus {
                                 &mut eb.plus
                             } else {
                                 &mut eb.minus
                             };
-                            if dst.len() <= cur_pt_idx {
-                                dst.resize(cur_pt_idx + 1, 0.0);
+                            if let Some(needed) = cur_pt_idx.checked_add(1)
+                                && dst.len() < needed
+                            {
+                                dst.resize(needed, 0.0);
                             }
-                            dst[cur_pt_idx] = fv;
+                            if let Some(slot) = dst.get_mut(cur_pt_idx) {
+                                *slot = fv;
+                            }
                         } else if !txt.is_empty()
                             && let Some(ref mut ser) = cur_ser
                         {
@@ -1168,28 +1174,50 @@ pub fn parse_chart_xml(xml: &[u8]) -> Result<ChartModel, ChartError> {
                                 if ser.name.is_empty() {
                                     ser.name = txt;
                                 }
-                            } else if in_cat {
-                                if ser.categories.len() <= cur_pt_idx {
-                                    ser.categories.resize(cur_pt_idx + 1, String::new());
+                            } else if in_cat && cur_pt_idx < MAX_CHART_PT_IDX {
+                                if let Some(needed) = cur_pt_idx.checked_add(1)
+                                    && ser.categories.len() < needed
+                                {
+                                    ser.categories.resize(needed, String::new());
                                 }
-                                ser.categories[cur_pt_idx] = txt;
-                            } else if in_xval {
+                                if let Some(slot) = ser.categories.get_mut(cur_pt_idx) {
+                                    *slot = txt;
+                                }
+                            } else if in_xval && cur_pt_idx < MAX_CHART_PT_IDX {
                                 if let Ok(fv) = txt.parse::<f64>() {
-                                    if ser.x_values.len() <= cur_pt_idx {
-                                        ser.x_values.resize(cur_pt_idx + 1, 0.0);
+                                    if let Some(needed) = cur_pt_idx.checked_add(1)
+                                        && ser.x_values.len() < needed
+                                    {
+                                        ser.x_values.resize(needed, 0.0);
                                     }
-                                    ser.x_values[cur_pt_idx] = fv;
+                                    if let Some(slot) = ser.x_values.get_mut(cur_pt_idx) {
+                                        *slot = fv;
+                                    }
                                 }
-                            } else if in_val && let Ok(fv) = txt.parse::<f64>() {
-                                if ser.values.len() <= cur_pt_idx {
-                                    ser.values.resize(cur_pt_idx + 1, 0.0);
+                            } else if in_val
+                                && cur_pt_idx < MAX_CHART_PT_IDX
+                                && let Ok(fv) = txt.parse::<f64>()
+                            {
+                                if let Some(needed) = cur_pt_idx.checked_add(1)
+                                    && ser.values.len() < needed
+                                {
+                                    ser.values.resize(needed, 0.0);
                                 }
-                                ser.values[cur_pt_idx] = fv;
-                            } else if in_bubble_size && let Ok(fv) = txt.parse::<f64>() {
-                                if ser.bubble_sizes.len() <= cur_pt_idx {
-                                    ser.bubble_sizes.resize(cur_pt_idx + 1, 0.0);
+                                if let Some(slot) = ser.values.get_mut(cur_pt_idx) {
+                                    *slot = fv;
                                 }
-                                ser.bubble_sizes[cur_pt_idx] = fv;
+                            } else if in_bubble_size
+                                && cur_pt_idx < MAX_CHART_PT_IDX
+                                && let Ok(fv) = txt.parse::<f64>()
+                            {
+                                if let Some(needed) = cur_pt_idx.checked_add(1)
+                                    && ser.bubble_sizes.len() < needed
+                                {
+                                    ser.bubble_sizes.resize(needed, 0.0);
+                                }
+                                if let Some(slot) = ser.bubble_sizes.get_mut(cur_pt_idx) {
+                                    *slot = fv;
+                                }
                             }
                         }
                         v_buf.clear();
@@ -3535,7 +3563,9 @@ pub fn render_chart_to_scene_with_options(
                 max_size = 1.0;
             }
             let scale_factor = model.bubble_scale_pct.unwrap_or(100.0).clamp(10.0, 300.0) / 100.0;
-            let max_r = (pw.min(ph) * 0.14 * scale_factor).clamp(6.0, pw.min(ph) * 0.28);
+            let upper_r = (pw.min(ph) * 0.28).max(2.0);
+            let lower_r = 6.0_f64.min(upper_r);
+            let max_r = (pw.min(ph) * 0.14 * scale_factor).clamp(lower_r, upper_r);
 
             for (si, ser) in model.series.iter().enumerate() {
                 let col = series_color(ser, si, theme_acc);
@@ -5696,5 +5726,24 @@ mod tests {
             cells, 4,
             "3x3 elevation grid must emit 2x2=4 surface mesh quads"
         );
+    }
+
+    #[test]
+    fn regression_codex_p0_tiny_bubble_no_panic_and_huge_pt_idx_bounded() {
+        let bubble_xml = br#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+          <c:chart><c:plotArea><c:bubbleChart><c:ser>
+            <c:xVal><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="99999999"><c:v>2</c:v></c:pt></c:numLit></c:xVal>
+            <c:yVal><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:yVal>
+            <c:bubbleSize><c:numLit><c:pt idx="0"><c:v>10</c:v></c:pt></c:numLit></c:bubbleSize>
+          </c:ser></c:bubbleChart></c:plotArea></c:chart>
+        </c:chartSpace>"#;
+        let model = parse_chart_xml(bubble_xml).expect("parse bounded bubble chart");
+        assert!(
+            model.series[0].x_values.len() <= 1,
+            "pt idx exceeding 50,000 cap must be ignored without huge allocation"
+        );
+        let mut fonts = oxpage_font::FontManager::new_empty();
+        // Tiny bounds (20x20pt) must never panic in f64::clamp!
+        let _cmds = render_chart_to_scene(&model, [0.0, 0.0, 20.0, 20.0], &mut fonts);
     }
 }

@@ -5,8 +5,8 @@ use crate::LegacyError;
 use crate::csv_loader::ensure_default_styles;
 use oxpage_model::{
     Alignment, Block, BreakKind, Document, Drawing, LimitError, ParaItem, ParaProps, Paragraph,
-    RelFrom, Rgba, Run, RunContent, RunProps, Section, SectionProps, SecurityLimits, Table,
-    TableCell, TableRow, TableWidth, VMerge, WrapMode, validate_cell_count,
+    Rgba, Run, RunContent, RunProps, Section, SectionProps, SecurityLimits, Table, TableCell,
+    TableRow, TableWidth, VMerge, validate_cell_count,
 };
 use oxpage_pptx::{
     BodyProps, ColorSpec, GeometrySpec, ParaProps as PptParaProps, PictureNode, PptxFill,
@@ -64,6 +64,43 @@ pub fn detect_odf_kind(bytes: &[u8]) -> Option<OdfKind> {
         }
     }
     None
+}
+
+fn validate_odf_zip_budget(
+    zip: &mut ZipArchive<Cursor<&[u8]>>,
+    limits: &SecurityLimits,
+) -> Result<(), LegacyError> {
+    let mut total_uncompressed = 0u64;
+    for i in 0..zip.len() {
+        let entry = zip
+            .by_index(i)
+            .map_err(|e| LegacyError::Corrupted(format!("ODF zip entry {i}: {e}")))?;
+        total_uncompressed = oxpage_model::validate_zip_entry_budget(
+            entry.name(),
+            entry.compressed_size(),
+            entry.size(),
+            i + 1,
+            total_uncompressed,
+            limits,
+        )?;
+    }
+    Ok(())
+}
+
+fn decode_odf_general_ref(g: &quick_xml::events::BytesRef<'_>) -> String {
+    let name = String::from_utf8_lossy(g.as_ref());
+    if let Ok(Some(ch)) = g.resolve_char_ref() {
+        return ch.to_string();
+    }
+    match name.as_ref() {
+        "amp" => "&".to_string(),
+        "lt" => "<".to_string(),
+        "gt" => ">".to_string(),
+        "quot" => "\"".to_string(),
+        "apos" => "'".to_string(),
+        "nbsp" => "\u{00A0}".to_string(),
+        _ => format!("&{name};"),
+    }
 }
 
 fn read_zip_entry_limited(
@@ -312,6 +349,7 @@ pub fn parse_odt_bytes_with_limits(
 ) -> Result<Document, LegacyError> {
     let mut zip = ZipArchive::new(Cursor::new(bytes))
         .map_err(|e| LegacyError::InvalidFormat(format!("invalid .odt ZIP: {e}")))?;
+    validate_odf_zip_budget(&mut zip, limits)?;
     let content = read_zip_entry_limited(&mut zip, "content.xml", limits)?
         .ok_or_else(|| LegacyError::MissingStream("content.xml".into()))?;
     let styles_xml = read_zip_entry_limited(&mut zip, "styles.xml", limits)?;
@@ -442,32 +480,25 @@ pub fn parse_odt_bytes_with_limits(
                         frame_size_emu = (w.max(100_000), h.max(100_000));
                     }
                     b"image" if cur_para.is_some() => {
-                        if let Some(href) = attr_str(e, b"href")
-                            && let Ok(Some(img_bytes)) =
-                                read_zip_entry_limited(&mut zip, &href, limits)
-                            && !img_bytes.is_empty()
-                        {
-                            doc.media.insert(href.clone(), img_bytes);
-                            if let Some((_, _, ref mut items)) = cur_para {
+                        if let Some(href) = attr_str(e, b"href") {
+                            if !doc.media.contains_key(&href)
+                                && let Some(img_bytes) =
+                                    read_zip_entry_limited(&mut zip, &href, limits)?
+                                && !img_bytes.is_empty()
+                            {
+                                doc.media.insert(href.clone(), img_bytes);
+                            }
+                            if doc.media.contains_key(&href)
+                                && let Some((_, _, ref mut items)) = cur_para
+                            {
                                 items.push(ParaItem::Run(Run {
                                     rpr: RunProps::default(),
                                     content: RunContent::Drawing(Drawing {
                                         inline: true,
                                         cx_emu: frame_size_emu.0,
                                         cy_emu: frame_size_emu.1,
-                                        rot_deg: 0.0,
-                                        crop_left: 0.0,
                                         rid: Some(href),
-                                        pos_h_emu: 0,
-                                        pos_v_emu: 0,
-                                        rel_h: RelFrom::Column,
-                                        rel_v: RelFrom::Paragraph,
-                                        dist_t_emu: 0,
-                                        dist_b_emu: 0,
-                                        dist_l_emu: 0,
-                                        dist_r_emu: 0,
-                                        wrap: WrapMode::None,
-                                        behind_doc: false,
+                                        ..Drawing::default()
                                     }),
                                 }));
                             }
@@ -510,32 +541,25 @@ pub fn parse_odt_bytes_with_limits(
                         }
                     }
                     b"image" if cur_para.is_some() => {
-                        if let Some(href) = attr_str(e, b"href")
-                            && let Ok(Some(img_bytes)) =
-                                read_zip_entry_limited(&mut zip, &href, limits)
-                            && !img_bytes.is_empty()
-                        {
-                            doc.media.insert(href.clone(), img_bytes);
-                            if let Some((_, _, ref mut items)) = cur_para {
+                        if let Some(href) = attr_str(e, b"href") {
+                            if !doc.media.contains_key(&href)
+                                && let Some(img_bytes) =
+                                    read_zip_entry_limited(&mut zip, &href, limits)?
+                                && !img_bytes.is_empty()
+                            {
+                                doc.media.insert(href.clone(), img_bytes);
+                            }
+                            if doc.media.contains_key(&href)
+                                && let Some((_, _, ref mut items)) = cur_para
+                            {
                                 items.push(ParaItem::Run(Run {
                                     rpr: RunProps::default(),
                                     content: RunContent::Drawing(Drawing {
                                         inline: true,
                                         cx_emu: frame_size_emu.0,
                                         cy_emu: frame_size_emu.1,
-                                        rot_deg: 0.0,
-                                        crop_left: 0.0,
                                         rid: Some(href),
-                                        pos_h_emu: 0,
-                                        pos_v_emu: 0,
-                                        rel_h: RelFrom::Column,
-                                        rel_v: RelFrom::Paragraph,
-                                        dist_t_emu: 0,
-                                        dist_b_emu: 0,
-                                        dist_l_emu: 0,
-                                        dist_r_emu: 0,
-                                        wrap: WrapMode::None,
-                                        behind_doc: false,
+                                        ..Drawing::default()
                                     }),
                                 }));
                             }
@@ -553,6 +577,18 @@ pub fn parse_odt_bytes_with_limits(
                     items.push(ParaItem::Run(Run {
                         rpr,
                         content: RunContent::Text(txt.into_owned()),
+                    }));
+                }
+            }
+            Event::GeneralRef(ref g) if cur_para.is_some() => {
+                let decoded = decode_odf_general_ref(g);
+                if !decoded.is_empty()
+                    && let Some((_, ref base_rpr, ref mut items)) = cur_para
+                {
+                    let rpr = span_stack.last().unwrap_or(base_rpr).clone();
+                    items.push(ParaItem::Run(Run {
+                        rpr,
+                        content: RunContent::Text(decoded),
                     }));
                 }
             }
@@ -644,6 +680,7 @@ pub fn parse_ods_bytes_with_limits(
 ) -> Result<Workbook, LegacyError> {
     let mut zip = ZipArchive::new(Cursor::new(bytes))
         .map_err(|e| LegacyError::InvalidFormat(format!("invalid .ods ZIP: {e}")))?;
+    validate_odf_zip_budget(&mut zip, limits)?;
     let content = read_zip_entry_limited(&mut zip, "content.xml", limits)?
         .ok_or_else(|| LegacyError::MissingStream("content.xml".into()))?;
 
@@ -738,11 +775,69 @@ pub fn parse_ods_bytes_with_limits(
                 let qn = e.name();
                 match local_name(qn.as_ref()) {
                     b"table-cell" | b"covered-table-cell" if in_row => {
+                        let is_covered = local_name(qn.as_ref()) == b"covered-table-cell";
                         let rep = attr_str(e, b"number-columns-repeated")
                             .and_then(|s| s.parse::<u32>().ok())
                             .unwrap_or(1)
-                            .clamp(1, 1024);
-                        col_idx = col_idx.saturating_add(rep);
+                            .max(1);
+                        if is_covered {
+                            col_idx = col_idx.saturating_add(rep);
+                        } else {
+                            let val_type = attr_str(e, b"value-type");
+                            let num_val = attr_str(e, b"value").and_then(|s| s.parse::<f64>().ok());
+                            let bool_val = attr_str(e, b"boolean-value").map(|s| s == "true");
+                            let date_val = attr_str(e, b"date-value");
+                            let col_span = attr_str(e, b"number-columns-spanned")
+                                .and_then(|s| s.parse::<u32>().ok())
+                                .unwrap_or(1)
+                                .max(1);
+                            let row_span = attr_str(e, b"number-rows-spanned")
+                                .and_then(|s| s.parse::<u32>().ok())
+                                .unwrap_or(1)
+                                .max(1);
+                            let val_opt: Option<CellRawValue> = match val_type.as_deref() {
+                                Some("float" | "currency" | "percentage") => {
+                                    num_val.map(CellRawValue::Number)
+                                }
+                                Some("boolean") => bool_val.map(CellRawValue::Bool),
+                                Some("date") => date_val.map(CellRawValue::InlineString),
+                                _ => None,
+                            };
+                            if let (Some(ws), Some(raw_val)) = (cur_ws.as_mut(), val_opt) {
+                                for dr in 0..row_repeat {
+                                    for dc in 0..rep {
+                                        let rr = row_idx.saturating_add(dr);
+                                        let cc = col_idx.saturating_add(dc);
+                                        total_cells = total_cells.saturating_add(1);
+                                        validate_cell_count(total_cells, limits)?;
+                                        let rec = CellRecord {
+                                            raw_value: raw_val.clone(),
+                                            style_id: 0,
+                                            formula: None,
+                                            display_text: match &raw_val {
+                                                CellRawValue::Number(v) => format_general(*v),
+                                                CellRawValue::InlineString(s) => s.clone(),
+                                                CellRawValue::Bool(b) => {
+                                                    if *b { "TRUE" } else { "FALSE" }.into()
+                                                }
+                                                _ => String::new(),
+                                            },
+                                        };
+                                        ws.cells.insert(rr, cc, rec);
+                                        if col_span > 1 || row_span > 1 {
+                                            ws.merge_cells.push(CellRange {
+                                                start: CellCoord::new(rr, cc),
+                                                end: CellCoord::new(
+                                                    rr.saturating_add(row_span - 1),
+                                                    cc.saturating_add(col_span - 1),
+                                                ),
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                            col_idx = col_idx.saturating_add(rep);
+                        }
                     }
                     b"table-row" if cur_ws.is_some() => {
                         let rep = attr_str(e, b"number-rows-repeated")
@@ -758,6 +853,9 @@ pub fn parse_ods_bytes_with_limits(
                 if let Ok(t) = e.xml_content() {
                     cell_text.push_str(&t);
                 }
+            }
+            Event::GeneralRef(ref g) if in_cell_p => {
+                cell_text.push_str(&decode_odf_general_ref(g));
             }
             Event::End(ref e) => {
                 let qn = e.name();
@@ -788,12 +886,12 @@ pub fn parse_ods_bytes_with_limits(
                         };
 
                         if let (Some(ws), Some(raw_val)) = (cur_ws.as_mut(), val_opt) {
-                            let eff_rep = cell_repeat.min(64);
-                            let eff_rows = row_repeat.min(64);
-                            for dr in 0..eff_rows {
-                                for dc in 0..eff_rep {
+                            for dr in 0..row_repeat {
+                                for dc in 0..cell_repeat {
                                     let rr = row_idx.saturating_add(dr);
                                     let cc = col_idx.saturating_add(dc);
+                                    total_cells = total_cells.saturating_add(1);
+                                    validate_cell_count(total_cells, limits)?;
                                     let rec = CellRecord {
                                         raw_value: raw_val.clone(),
                                         style_id: 0,
@@ -808,7 +906,6 @@ pub fn parse_ods_bytes_with_limits(
                                         },
                                     };
                                     ws.cells.insert(rr, cc, rec);
-                                    total_cells += 1;
                                     if cell_col_span > 1 || cell_row_span > 1 {
                                         ws.merge_cells.push(CellRange {
                                             start: CellCoord::new(rr, cc),
@@ -818,7 +915,6 @@ pub fn parse_ods_bytes_with_limits(
                                             ),
                                         });
                                     }
-                                    validate_cell_count(total_cells, limits)?;
                                 }
                             }
                         }
@@ -864,6 +960,7 @@ pub fn parse_odp_bytes_with_limits(
 ) -> Result<PresentationDoc, LegacyError> {
     let mut zip = ZipArchive::new(Cursor::new(bytes))
         .map_err(|e| LegacyError::InvalidFormat(format!("invalid .odp ZIP: {e}")))?;
+    validate_odf_zip_budget(&mut zip, limits)?;
     let content = read_zip_entry_limited(&mut zip, "content.xml", limits)?
         .ok_or_else(|| LegacyError::MissingStream("content.xml".into()))?;
     let styles_xml = read_zip_entry_limited(&mut zip, "styles.xml", limits)?;
@@ -943,28 +1040,33 @@ pub fn parse_odp_bytes_with_limits(
                             attr_str(e, b"style-name").and_then(|sn| styles.get(&sn).cloned());
                     }
                     b"image" if cur_xfrm.is_some() => {
-                        if let Some(href) = attr_str(e, b"href")
-                            && let Ok(Some(img_bytes)) =
-                                read_zip_entry_limited(&mut zip, &href, limits)
-                            && !img_bytes.is_empty()
-                            && let (Some(elems), Some(xfrm)) =
-                                (cur_slide_elems.as_mut(), cur_xfrm.clone())
-                        {
-                            media.insert(href.clone(), img_bytes);
-                            elems.push(SlideElement::Picture(Box::new(PictureNode {
-                                id: elem_seq.to_string(),
-                                name: format!("ODP Picture {elem_seq}"),
-                                hidden: false,
-                                placeholder: None,
-                                xfrm,
-                                geometry: None,
-                                media_key: href,
-                                src_rect: [0.0; 4],
-                                alpha: 1.0,
-                                grayscale: false,
-                                ..PictureNode::default()
-                            })));
-                            elem_seq += 1;
+                        if let Some(href) = attr_str(e, b"href") {
+                            if !media.contains_key(&href)
+                                && let Some(img_bytes) =
+                                    read_zip_entry_limited(&mut zip, &href, limits)?
+                                && !img_bytes.is_empty()
+                            {
+                                media.insert(href.clone(), img_bytes);
+                            }
+                            if media.contains_key(&href)
+                                && let (Some(elems), Some(xfrm)) =
+                                    (cur_slide_elems.as_mut(), cur_xfrm.clone())
+                            {
+                                elems.push(SlideElement::Picture(Box::new(PictureNode {
+                                    id: elem_seq.to_string(),
+                                    name: format!("ODP Picture {elem_seq}"),
+                                    hidden: false,
+                                    placeholder: None,
+                                    xfrm,
+                                    geometry: None,
+                                    media_key: href,
+                                    src_rect: [0.0; 4],
+                                    alpha: 1.0,
+                                    grayscale: false,
+                                    ..PictureNode::default()
+                                })));
+                                elem_seq += 1;
+                            }
                         }
                     }
                     _ => {}
@@ -974,25 +1076,63 @@ pub fn parse_odp_bytes_with_limits(
                 if local_name(e.name().as_ref()) == b"image"
                     && cur_xfrm.is_some()
                     && let Some(href) = attr_str(e, b"href")
-                    && let Ok(Some(img_bytes)) = read_zip_entry_limited(&mut zip, &href, limits)
-                    && !img_bytes.is_empty()
-                    && let (Some(elems), Some(xfrm)) = (cur_slide_elems.as_mut(), cur_xfrm.clone())
                 {
-                    media.insert(href.clone(), img_bytes);
-                    elems.push(SlideElement::Picture(Box::new(PictureNode {
-                        id: elem_seq.to_string(),
-                        name: format!("ODP Picture {elem_seq}"),
-                        hidden: false,
-                        placeholder: None,
-                        xfrm,
-                        geometry: None,
-                        media_key: href,
-                        src_rect: [0.0; 4],
-                        alpha: 1.0,
-                        grayscale: false,
-                        ..PictureNode::default()
-                    })));
-                    elem_seq += 1;
+                    if !media.contains_key(&href)
+                        && let Some(img_bytes) = read_zip_entry_limited(&mut zip, &href, limits)?
+                        && !img_bytes.is_empty()
+                    {
+                        media.insert(href.clone(), img_bytes);
+                    }
+                    if media.contains_key(&href)
+                        && let (Some(elems), Some(xfrm)) =
+                            (cur_slide_elems.as_mut(), cur_xfrm.clone())
+                    {
+                        elems.push(SlideElement::Picture(Box::new(PictureNode {
+                            id: elem_seq.to_string(),
+                            name: format!("ODP Picture {elem_seq}"),
+                            hidden: false,
+                            placeholder: None,
+                            xfrm,
+                            geometry: None,
+                            media_key: href,
+                            src_rect: [0.0; 4],
+                            alpha: 1.0,
+                            grayscale: false,
+                            ..PictureNode::default()
+                        })));
+                        elem_seq += 1;
+                    }
+                }
+            }
+            Event::GeneralRef(ref g) if in_p => {
+                let decoded = decode_odf_general_ref(g);
+                if !decoded.is_empty() {
+                    let st = cur_span_style.as_ref().or(cur_para_style.as_ref());
+                    let sz_hundredths = st
+                        .and_then(|s| s.size_pt)
+                        .map(|pt| (pt * 100.0).round() as i32)
+                        .unwrap_or(1800);
+                    let fill = st
+                        .and_then(|s| s.color_hex.as_deref())
+                        .and_then(Rgba::from_hex)
+                        .map(|c| PptxFill::Solid(ColorSpec::srgb(c)))
+                        .or_else(|| {
+                            Some(PptxFill::Solid(ColorSpec::srgb(Rgba::rgb(
+                                0x0F, 0x17, 0x2A,
+                            ))))
+                        });
+                    cur_runs.push(TextRun {
+                        text: decoded,
+                        rpr: PptRunProps {
+                            size_hundredths_pt: Some(sz_hundredths),
+                            bold: st.and_then(|s| s.bold),
+                            italic: st.and_then(|s| s.italic),
+                            latin_font: st.and_then(|s| s.font_name.clone()),
+                            fill,
+                            ..PptRunProps::default()
+                        },
+                        ..TextRun::default()
+                    });
                 }
             }
             Event::Text(ref e) if in_p => {

@@ -187,6 +187,10 @@ pub fn place_floating_drawing_with_polygon(
         height_pt: h,
         rid: drw.rid.clone(),
         behind_doc: drw.behind_doc,
+        crop: drw.crop_rect(),
+        rot_deg: drw.rot_deg,
+        flip_h: drw.flip_h,
+        flip_v: drw.flip_v,
     };
 
     let dist_l = emu_to_pt(drw.dist_l_emu);

@@ -15,7 +15,43 @@ npm install oxpage
 pnpm add oxpage
 ```
 
-## Quick Start
+## Official Framework SDKs (`v0.9.0`)
+
+One npm package (`oxpage`) includes first-party tree-shakeable subpath exports for every major frontend framework:
+
+- **`oxpage/react`**: `<OxPageViewer />`, `useOxPage`, `useOxPageDocument` (React 18/19 StrictMode- & SSR-safe)
+- **`oxpage/vue`**: `<OxPageViewer />` (`v-model:page`, `v-model:zoom`), `useOxPage`, `useOxPageDocument` (`shallowRef` + `onScopeDispose`, Nuxt 3 SSR-safe)
+- **`oxpage/svelte`**: `createOxPageStore`, `oxpageViewer` Svelte action (zero runtime deps)
+- **`oxpage/element`**: `<oxpage-viewer>` Shadow DOM Custom Element (`defineOxPageElement`) for Angular, Solid, Astro, HTMX & plain HTML
+
+```tsx
+// React
+import { OxPageViewer } from "oxpage/react";
+export function App({ file }: { file: File | null }) {
+  return <OxPageViewer src={file} worker style={{ height: 680 }} />;
+}
+```
+
+```html
+<!-- Vue 3 -->
+<script setup lang="ts">
+import { OxPageViewer } from "oxpage/vue";
+</script>
+<template>
+  <OxPageViewer :src="file" worker style="height: 680px" />
+</template>
+```
+
+```html
+<!-- Web Component (Angular / Solid / Astro / Vanilla HTML) -->
+<script type="module">
+  import { defineOxPageElement } from "oxpage/element";
+  defineOxPageElement();
+</script>
+<oxpage-viewer src="/samples/report.docx" style="height: 680px"></oxpage-viewer>
+```
+
+## Quick Start (Low-Level Core API)
 
 ```ts
 import { createOxPage } from "oxpage";

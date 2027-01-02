@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 echo "==> Building oxpage-wasm (wasm32-unknown-unknown, profile=wasm-release)..."
-cargo build -p oxpage-wasm --target wasm32-unknown-unknown --profile wasm-release
+cargo build --locked -p oxpage-wasm --target wasm32-unknown-unknown --profile wasm-release
 
 echo "==> Generating WebAssembly ESM bindings into packages/wasm/pkg/..."
 rm -rf packages/wasm/pkg

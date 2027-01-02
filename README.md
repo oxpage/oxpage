@@ -28,7 +28,7 @@
 
 No LibreOffice. No headless Chrome. No external daemon processes. **Live Browser Playground & Docs:** [https://oxpage.cc/](https://oxpage.cc/)
 
-> **Supported Inputs → Outputs at a Glance (`v0.8.0`)**
+> **Supported Inputs → Outputs at a Glance (`v0.9.0`)**
 > - **OOXML & Data Input**: `.docx` · `.pptx` · `.xlsx` · `.xlsm` · `.csv` · `.tsv` (UTF-8 / GBK auto-detect) · Encrypted OOXML & Legacy Office (AES / RC4)
 > - **WPS, Legacy & Open Formats**: `.wps` · `.et` · `.dps` (OOXML & OLE2 auto-routing) · Binary Office 97–2003 (`.doc` · `.xls` · `.ppt`) · `.rtf` · `.odt` · `.ods` · `.odp`
 > - **Unified Output**: **SVG** (embedded media) · **PNG** (`tiny-skia`, 36–300 DPI) · **Vector PDF 1.7** (`pdf-writer`, `/Outlines` bookmarks, clickable external URI & internal `#anchor` GoTo links) · **Streaming First-Page Pagination** & **XLSX Virtual Viewport**
@@ -118,14 +118,22 @@ oxpage render examples/samples/oxpage-launch-deck-en.pptx -o ./out --format png 
 oxpage render examples/samples/oxpage-whitepaper-en.docx -o ./whitepaper.pdf --format pdf
 ```
 
-### Browser & WebAssembly (`oxpage`)
+### Browser, WebAssembly & Official Framework SDKs (`oxpage`)
 
-> Full copy-paste integration guides for **React 19, Next.js, Vue 3, Nuxt 3, Svelte 5, SvelteKit & Vanilla TS** (including Vite `optimizeDeps.exclude` setup): [Framework Guides →](https://oxpage.cc/#docs/frameworks)
+> First-party subpath exports in one npm package (`oxpage/react`, `oxpage/vue`, `oxpage/svelte`, `oxpage/element`) — full guides for **React 18/19, Next.js, Vue 3, Nuxt 3, Svelte 4/5, Web Components & Vanilla TS**: [Framework Guides →](https://oxpage.cc/#docs/frameworks)
+
+```tsx
+// Drop-in React component (also available: oxpage/vue, oxpage/svelte, oxpage/element)
+import { OxPageViewer } from "oxpage/react";
+export function Preview({ file }: { file: File | null }) {
+  return <OxPageViewer src={file} worker style={{ height: 680 }} />;
+}
+```
 
 ```ts
 import { createOxPageWorker } from "oxpage";
 
-// Off-main-thread Web Worker (60fps UI), or use createOxPage() on main thread
+// Or low-level off-main-thread Web Worker / createOxPage() API
 const oxpage = await createOxPageWorker();
 const doc = await oxpage.openFile(selectedFile);
 

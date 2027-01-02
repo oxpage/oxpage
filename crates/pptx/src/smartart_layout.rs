@@ -554,8 +554,10 @@ fn layout_cycle(nodes: &[DiagramNode], fw: i64, fh: i64) -> Vec<SlideElement> {
     let n = nodes.len();
     let cx = (fw as f64) * 0.5;
     let cy = (fh as f64) * 0.5;
-    let node_w = ((fw as f64) / ((n as f64).sqrt() * 2.2)).clamp(650_000.0, (fw as f64) * 0.34);
-    let node_h = ((fh as f64) / ((n as f64).sqrt() * 2.3)).clamp(420_000.0, (fh as f64) * 0.28);
+    let max_nw = ((fw as f64) * 0.34).max(1.0);
+    let max_nh = ((fh as f64) * 0.28).max(1.0);
+    let node_w = ((fw as f64) / ((n as f64).sqrt() * 2.2)).clamp(650_000.0_f64.min(max_nw), max_nw);
+    let node_h = ((fh as f64) / ((n as f64).sqrt() * 2.3)).clamp(420_000.0_f64.min(max_nh), max_nh);
     let rx = ((fw as f64) * 0.5 - node_w * 0.58).max(100_000.0);
     let ry = ((fh as f64) * 0.5 - node_h * 0.58).max(100_000.0);
     let font_sz = if n <= 5 { 1250 } else { 1050 };
@@ -1090,7 +1092,8 @@ fn layout_timeline(nodes: &[DiagramNode], fw: i64, fh: i64) -> Vec<SlideElement>
     seq += 1;
 
     let step_x = usable_w / (n as i64);
-    let card_w = ((step_x as f64) * 0.86).clamp(240_000.0, (fw as f64) * 0.28) as i64;
+    let max_card_w = ((fw as f64) * 0.28).max(1.0);
+    let card_w = ((step_x as f64) * 0.86).clamp(240_000.0_f64.min(max_card_w), max_card_w) as i64;
     let card_h = ((fh as f64) * 0.28).clamp(200_000.0, 820_000.0) as i64;
     let dot_d = 152_400_i64; // 12 pt
     let stem_w = 19_050_i64; // 1.5 pt
@@ -1147,7 +1150,9 @@ fn layout_timeline(nodes: &[DiagramNode], fw: i64, fh: i64) -> Vec<SlideElement>
         } else {
             (spine_y + stem_h).min(fh - card_h - fh / 24)
         };
-        let card_x = (mx - card_w / 2).clamp(pad_x / 2, fw - card_w - pad_x / 2);
+        let min_cx = pad_x / 2;
+        let max_cx = (fw - card_w - pad_x / 2).max(min_cx);
+        let card_x = (mx - card_w / 2).clamp(min_cx, max_cx);
         out.push(make_box_shape(
             seq,
             card_x,

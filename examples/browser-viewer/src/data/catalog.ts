@@ -310,137 +310,48 @@ export function getSnippetForFile(filename: string, lang: Lang): CodeTab[] {
   return [
     {
       label: "React",
-      code: `import { useEffect, useRef, useState } from "react";
-import { createOxPage, type OxPageHandle } from "oxpage";
+      code: `import { OxPageViewer } from "oxpage/react";
 
+// ${isZh ? "官方 React SDK：内置分页、缩放、工作表切换、密码解锁与矢量 PDF 导出" : "Official React SDK: pagination, zoom, sheet tabs, password unlock & PDF export"}
 export function OfficePreview() {
-  const docRef = useRef<OxPageHandle | null>(null);
-  const [svg, setSvg] = useState("");
-  const [page, setPage] = useState(0);
-  const [pageCount, setPageCount] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      // ${isZh ? "1. 初始化零后端 WebAssembly 引擎" : "1. Initialize zero-backend WebAssembly engine"}
-      const engine = await createOxPage();
-      const res = await fetch("./samples/${filename}");
-      const doc = await engine.open("${filename}", await res.arrayBuffer());
-      if (cancelled) {
-        doc.dispose();
-        return;
-      }
-      docRef.current = doc;
-      setPageCount(doc.pageCount);
-      setSvg(doc.renderPageSvg(0));
-    })();
-    return () => {
-      cancelled = true;
-      docRef.current?.dispose();
-      docRef.current = null;
-    };
-  }, []);
-
-  const goTo = (next: number) => {
-    if (!docRef.current) return;
-    setPage(next);
-    setSvg(docRef.current.renderPageSvg(next));
-  };
-
   return (
-    <div>
-      <button disabled={page <= 0} onClick={() => goTo(page - 1)}>Prev</button>
-      <span>{page + 1} / {pageCount}</span>
-      <button disabled={page + 1 >= pageCount} onClick={() => goTo(page + 1)}>Next</button>
-      <div dangerouslySetInnerHTML={{ __html: svg }} />
-    </div>
+    <OxPageViewer
+      src="./samples/${filename}"
+      worker
+      style={{ height: 680 }}
+    />
   );
 }`,
     },
     {
       label: "Vue 3",
       code: `<script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
-import { createOxPage, type OxPageHandle } from "oxpage";
-
-const doc = shallowRef<OxPageHandle | null>(null);
-const svg = ref("");
-const page = ref(0);
-const pageCount = ref(0);
-
-onMounted(async () => {
-  // ${isZh ? "在客户端挂载后初始化 WASM 并渲染首页" : "Initialize WASM on client mount and render page 0"}
-  const engine = await createOxPage();
-  const res = await fetch("./samples/${filename}");
-  const handle = await engine.open("${filename}", await res.arrayBuffer());
-  doc.value = handle;
-  pageCount.value = handle.pageCount;
-  svg.value = handle.renderPageSvg(0);
-});
-
-function goTo(next: number) {
-  if (!doc.value) return;
-  page.value = next;
-  svg.value = doc.value.renderPageSvg(next);
-}
-
-onBeforeUnmount(() => {
-  doc.value?.dispose();
-});
+import { OxPageViewer } from "oxpage/vue";
 </script>
 
 <template>
-  <div>
-    <button :disabled="page <= 0" @click="goTo(page - 1)">Prev</button>
-    <span>{{ page + 1 }} / {{ pageCount }}</span>
-    <button :disabled="page + 1 >= pageCount" @click="goTo(page + 1)">Next</button>
-    <div v-html="svg" />
-  </div>
+  <!-- ${isZh ? "官方 Vue 3 SDK：支持 v-model:page / v-model:zoom 与 shallowRef 零代理" : "Official Vue 3 SDK: supports v-model:page / v-model:zoom with zero Proxy overhead"} -->
+  <OxPageViewer src="./samples/${filename}" worker style="height: 680px" />
 </template>`,
     },
     {
       label: "Svelte 5",
       code: `<script lang="ts">
-  import { createOxPage, type OxPageHandle } from "oxpage";
-
-  let doc = $state<OxPageHandle | null>(null);
-  let svg = $state("");
-  let page = $state(0);
-  let pageCount = $state(0);
-
-  $effect(() => {
-    let cancelled = false;
-    (async () => {
-      // ${isZh ? "在浏览器中加载 oxpage WASM 并解析文档" : "Load oxpage WASM in the browser and open document"}
-      const engine = await createOxPage();
-      const res = await fetch("./samples/${filename}");
-      const handle = await engine.open("${filename}", await res.arrayBuffer());
-      if (cancelled) {
-        handle.dispose();
-        return;
-      }
-      doc = handle;
-      pageCount = handle.pageCount;
-      svg = handle.renderPageSvg(0);
-    })();
-    return () => {
-      cancelled = true;
-      doc?.dispose();
-      doc = null;
-    };
-  });
-
-  function goTo(next: number) {
-    if (!doc) return;
-    page = next;
-    svg = doc.renderPageSvg(next);
-  }
+  import { oxpageViewer } from "oxpage/svelte";
 </script>
 
-<button disabled={page <= 0} onclick={() => goTo(page - 1)}>Prev</button>
-<span>{page + 1} / {pageCount}</span>
-<button disabled={page + 1 >= pageCount} onclick={() => goTo(page + 1)}>Next</button>
-<div>{@html svg}</div>`,
+<!-- ${isZh ? "官方 Svelte action / store（零额外运行时依赖）" : "Official Svelte action / store with zero external dependencies"} -->
+<div use:oxpageViewer={{ src: "./samples/${filename}", worker: true }} />`,
+    },
+    {
+      label: "Web Component",
+      code: `<script type="module">
+  import { defineOxPageElement } from "oxpage/element";
+  defineOxPageElement();
+</script>
+
+<!-- ${isZh ? "零依赖 Shadow DOM 自定义元素，通用于 Angular / Solid / Astro / 纯 HTML" : "Zero-dependency Shadow DOM Custom Element for Angular, Solid, Astro & plain HTML"} -->
+<oxpage-viewer src="./samples/${filename}" style="height: 680px"></oxpage-viewer>`,
     },
     {
       label: "Vanilla TS",
@@ -463,7 +374,7 @@ input.addEventListener("change", async () => {
     },
     {
       label: "Rust",
-      code: `// Cargo.toml: oxpage = "0.8"
+      code: `// Cargo.toml: oxpage = "0.9"
 fn main() -> Result<(), oxpage::OxPageError> {
     // ${isZh ? "3 行代码完成解析、公式计算、分页与矢量 PDF 1.7（含书签与内外链）/ PNG 导出" : "Parse, evaluate formulas, paginate, and export vector PDF 1.7 (outlines & links) / PNG in 3 lines"}
     let mut doc = oxpage::open("examples/samples/${filename}")?;

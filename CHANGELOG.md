@@ -5,6 +5,38 @@ All notable changes to `oxpage` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2027-01-02
+
+### Added
+- **Official Frontend Framework SDKs (`oxpage` npm subpath exports)**:
+  - `oxpage/react`: `<OxPageViewer />`, `useOxPage`, `useOxPageDocument` (React 18/19 StrictMode- & SSR-safe, stable `{ filename, data }` identity, built-in password unlock, pagination, sheet viewport & PDF/PNG export).
+  - `oxpage/vue`: `<OxPageViewer />` (`v-model:page`, `v-model:zoom`), `useOxPage`, `useOxPageDocument` (`shallowRef` + `onScopeDispose`, reactive `engine` rebinding, Nuxt 3 SSR-safe).
+  - `oxpage/svelte`: `createOxPageStore` (standard Svelte store contract) and `oxpageViewer` Svelte action (zero external runtime deps).
+  - `oxpage/element`: `<oxpage-viewer>` Shadow DOM Custom Element (`defineOxPageElement`) for Angular, Solid, Astro, HTMX, and plain HTML.
+  - Shared `OxPageSessionController` (`viewer-core.ts`) with atomic `close()`, stale-SVG/metadata purging on errors/password prompts, and sensitive buffer/password wipe on `dispose()`.
+
+### Security & Hardening
+- **Embedded SVG Local File Read Prevention (`oxpage-render`)**: Disabled `usvg` external filesystem resource loading (`resolve_string -> None`), bounded inline `data:` image size, and XML-escaped fallback SVG font attributes.
+- **Parser Resource, Depth & Allocation Bounds (`oxpage-docx`, `oxpage-pptx`, `oxpage-xlsx`, `oxpage-chart`, `oxpage-legacy`)**:
+  - Enforced `SecurityLimits` XML depth validation on DOCX/PPTX parts, upfront ZIP budget checks on ODF (`.odt`/`.ods`/`.odp`), bounded streaming ZIP reads (`BoundedRead`) for XLSX `sharedStrings`/worksheets, and workbook-wide `max_cells` enforcement.
+  - Bounded chart `<c:pt idx="...">` allocation (cap 50,000), fixed bubble chart & SmartArt `f64::clamp` panics on tight bounds, rejected out-of-range OOXML coordinates (`> 1,048,576` rows / `> 16,384` cols), capped pathological merge-cell & formula-range expansions, and bounded print-sheet page generation.
+  - Added formula parser/evaluator recursion depth limits (`MAX_FORMULA_DEPTH = 64`) and cyclic defined-name detection (`#REF!`).
+
+### Fixed
+- **DOCX Streaming Early-Stop & Layout Precision (`oxpage-docx`, `oxpage-layout`, `oxpage-pagination`)**:
+  - Fixed infinite loop when `paginate_document_first_n` / `ControlFlow::Break(())` stops mid-paragraph, mid-textbox, or mid-table-row.
+  - Deferred floating drawing/shape placement until after `pageBreakBefore`, `keepNext`, and `keepLines` decide the final page/column so floats never strand on the previous page.
+  - Preserved full 4-side `<a:srcRect l/t/r/b>` crops and `flipH`/`flipV` transforms across inline images, floating drawings, and rich shapes.
+  - Switched PDF `LinkAnnotation` emission to exact per-glyph-span tracking on each placed line and emitted `OutlineBookmark` / `NamedAnchor` onto the exact first page and Y coordinate.
+- **XLSX & ODF Data Correctness (`oxpage-xlsx`, `oxpage-legacy`)**:
+  - Evaluated compact SoA cells (`> 50,000` cells) via `get_val_fast` so large workbooks never silently evaluate to `0`.
+  - Expanded defined names and tracked dynamic/volatile functions (`INDIRECT`, `OFFSET`, `RAND`, `NOW`, `TODAY`) in `DependencyGraph` / `recalculate_dirty`.
+  - Tracked dynamic-array spill ownership (`Worksheet::spill_owners`) and unified spill writeback across `evaluate_workbook` and `recalculate_dirty` so shrinking/re-evaluated arrays clear stale cells and never self-collide with `#SPILL!`.
+  - Preserved manual overrides and shifted relative A1 references (while protecting structured table names & `[@Col]` brackets) in `autofill_table_calculated_columns`, and decoded `Event::GeneralRef` XML entities in `<calculatedColumnFormula>` and ODF text/cells.
+- **WASM, Worker & CI/Release Reliability (`oxpage`, `.github/workflows`)**:
+  - Fixed `package.json` `"sideEffects": ["./dist/worker-entry.js"]` so bundlers never drop `import "oxpage/worker"`, kept static `new Worker(new URL("./worker-entry.js", import.meta.url), { type: "module" })`, added Worker dead-state/timeout/`messageerror` handling, reset `wasmInitPromise` on init failure, and fixed `App.tsx` async open ordering & worker termination.
+  - Tracked `Cargo.lock`, unified `pnpm` v12 with `--frozen-lockfile` and `cargo --locked` across CI/Pages/Release, and added a preflight version/tag/quality gate to `release.yml`.
+
 ## [0.8.2] - 2027-01-01
 
 ### Fixed

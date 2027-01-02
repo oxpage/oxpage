@@ -9,9 +9,9 @@
 use crate::LegacyError;
 use encoding_rs::{BIG5, Encoding, GBK, SHIFT_JIS, UTF_8, WINDOWS_1252};
 use oxpage_model::{
-    Alignment, Block, BreakKind, Document, Drawing, ParaItem, ParaProps, Paragraph, RelFrom, Run,
+    Alignment, Block, BreakKind, Document, Drawing, ParaItem, ParaProps, Paragraph, Run,
     RunContent, RunProps, Section, SectionProps, SecurityLimits, Table, TableCell, TableRow,
-    TableWidth, VMerge, WrapMode,
+    TableWidth, VMerge,
 };
 use std::collections::HashMap;
 
@@ -415,19 +415,8 @@ impl<'a> RtfParser<'a> {
                 inline: true,
                 cx_emu,
                 cy_emu,
-                rot_deg: 0.0,
-                crop_left: 0.0,
                 rid: Some(rid),
-                pos_h_emu: 0,
-                pos_v_emu: 0,
-                rel_h: RelFrom::Column,
-                rel_v: RelFrom::Paragraph,
-                dist_t_emu: 0,
-                dist_b_emu: 0,
-                dist_l_emu: 0,
-                dist_r_emu: 0,
-                wrap: WrapMode::None,
-                behind_doc: false,
+                ..Drawing::default()
             }),
         }));
     }

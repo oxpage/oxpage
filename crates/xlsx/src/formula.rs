@@ -3,7 +3,7 @@
 //! References, Dynamic Array Spill (`#SPILL!`), and 180+ Built-in Spreadsheet Functions.
 
 use crate::model::{
-    CellCoord, CellRange, CellRawValue, CellRecord, FormulaCell, FormulaKind, Workbook,
+    CellCoord, CellRange, CellRawValue, CellRecord, CellView, FormulaCell, FormulaKind, Workbook,
     col_to_letters, format_cell_ref, letters_to_col, parse_cell_ref,
 };
 use crate::numfmt::{excel_serial_to_ymd, format_cell_value, format_number, ymd_to_excel_serial};
@@ -165,6 +165,25 @@ pub fn shift_formula_refs(expr: &str, d_row: i64, d_col: i64) -> String {
             continue;
         }
 
+        // Structured table reference `[...]` — never shift column names like `[@Q1]`
+        if b == b'[' {
+            let mut depth = 0usize;
+            while i < len {
+                let c = bytes[i] as char;
+                out.push(c);
+                i += 1;
+                if c == '[' {
+                    depth += 1;
+                } else if c == ']' {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+
         // Potential cell reference: optional `$`, 1..=3 ASCII letters, optional `$`, digits
         let prev_is_ident = i > 0
             && (bytes[i - 1].is_ascii_alphanumeric()
@@ -200,7 +219,8 @@ pub fn shift_formula_refs(expr: &str, d_row: i64, d_col: i64) -> String {
                     && (bytes[j].is_ascii_alphabetic()
                         || bytes[j] == b'_'
                         || bytes[j] == b'('
-                        || bytes[j] == b'!');
+                        || bytes[j] == b'!'
+                        || bytes[j] == b'[');
                 if row_len > 0 && !next_is_ident_or_paren {
                     let cand = &expr[start..j];
                     if let Some((coord, _, _)) = parse_cell_ref(cand) {
@@ -636,14 +656,35 @@ fn strip_xl_prefixes(ident: &str) -> String {
     s.to_ascii_uppercase()
 }
 
+/// Maximum recursion depth for formula parsing and AST/name evaluation (prevents stack overflow
+/// on adversarial formulas like deeply nested `((((...))))`, `----...1`, or cyclic defined names).
+const MAX_FORMULA_DEPTH: usize = 64;
+
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    depth: usize,
 }
 
 impl Parser {
     fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, pos: 0 }
+        Self {
+            tokens,
+            pos: 0,
+            depth: 0,
+        }
+    }
+
+    fn enter_depth(&mut self) -> Result<(), String> {
+        if self.depth >= MAX_FORMULA_DEPTH {
+            return Err("#VALUE!".to_string());
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
+    fn leave_depth(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
     }
 
     fn peek(&self) -> Option<&Token> {
@@ -665,7 +706,10 @@ impl Parser {
     }
 
     fn parse_expr(&mut self) -> Result<Expr, String> {
-        self.parse_cmp()
+        self.enter_depth()?;
+        let res = self.parse_cmp();
+        self.leave_depth();
+        res
     }
 
     fn parse_cmp(&mut self) -> Result<Expr, String> {
@@ -769,23 +813,31 @@ impl Parser {
     }
 
     fn parse_unary(&mut self) -> Result<Expr, String> {
-        match self.peek() {
-            Some(Token::Plus) => {
-                self.next();
-                Ok(Expr::Unary {
-                    op: UnaryOp::Plus,
-                    expr: Box::new(self.parse_unary()?),
-                })
+        let mut ops = Vec::new();
+        while let Some(tok) = self.peek() {
+            match tok {
+                Token::Plus => {
+                    self.next();
+                    ops.push(UnaryOp::Plus);
+                }
+                Token::Minus => {
+                    self.next();
+                    ops.push(UnaryOp::Minus);
+                }
+                _ => break,
             }
-            Some(Token::Minus) => {
-                self.next();
-                Ok(Expr::Unary {
-                    op: UnaryOp::Minus,
-                    expr: Box::new(self.parse_unary()?),
-                })
+            if ops.len() > MAX_FORMULA_DEPTH {
+                return Err("#VALUE!".to_string());
             }
-            _ => self.parse_intersect(),
         }
+        let mut expr = self.parse_intersect()?;
+        for op in ops.into_iter().rev() {
+            expr = Expr::Unary {
+                op,
+                expr: Box::new(expr),
+            };
+        }
+        Ok(expr)
     }
 
     fn parse_intersect(&mut self) -> Result<Expr, String> {
@@ -1075,6 +1127,10 @@ struct EvalContext<'a> {
     recalc_all: bool,
     memo: HashMap<(usize, u32, u32), FormulaValue>,
     visiting: HashSet<(usize, u32, u32)>,
+    /// Active defined-name expansions for cycle detection (keyed by `(local_sheet_id, uppercase_name)`).
+    visiting_names: HashSet<(Option<usize>, String)>,
+    /// Current AST / expression evaluation nesting depth.
+    eval_depth: usize,
     /// Previous-iteration values during OOXML iterative calculation (`<calcPr iterate="1"/>`).
     iter_prev: Option<HashMap<(usize, u32, u32), FormulaValue>>,
     let_bindings: Vec<(String, FormulaValue)>,
@@ -1095,6 +1151,8 @@ impl<'a> EvalContext<'a> {
             recalc_all,
             memo: HashMap::new(),
             visiting: HashSet::new(),
+            visiting_names: HashSet::new(),
+            eval_depth: 0,
             iter_prev: None,
             let_bindings: Vec::new(),
             rng_state: seed ^ 0xA076_1D64_78BD_642F,
@@ -1178,8 +1236,12 @@ impl<'a> EvalContext<'a> {
         let Some(ws) = self.wb.sheets.get(sheet_idx) else {
             return FormulaValue::Error("#REF!".to_string());
         };
-        let Some(rec) = ws.cells.get(coord.row, coord.col) else {
-            return FormulaValue::Empty;
+        let rec = match ws.cells.get_val_fast(coord.row, coord.col) {
+            None => return FormulaValue::Empty,
+            Some(CellView::Compact { raw_value, .. }) => {
+                return self.raw_to_formula_val(&raw_value);
+            }
+            Some(CellView::Record(rec)) => rec,
         };
 
         if let Some(ref f) = rec.formula {
@@ -1228,6 +1290,11 @@ impl<'a> EvalContext<'a> {
     }
 
     fn eval_range_matrix(&mut self, sheet_idx: usize, range: CellRange) -> Vec<Vec<FormulaValue>> {
+        const MAX_FORMULA_RANGE_CELLS: u64 = 2_000_000;
+        let cell_count = u64::from(range.height_rows()).checked_mul(u64::from(range.width_cols()));
+        if cell_count.is_none_or(|n| n > MAX_FORMULA_RANGE_CELLS) {
+            return vec![vec![FormulaValue::Error("#NUM!".to_string())]];
+        }
         let mut rows = Vec::with_capacity(range.height_rows() as usize);
         for r in range.start.row..=range.end.row {
             let mut row_vals = Vec::with_capacity(range.width_cols() as usize);
@@ -1244,9 +1311,17 @@ impl<'a> EvalContext<'a> {
         sheets: &[usize],
         range_fn: impl Fn(usize) -> CellRange,
     ) -> Vec<Vec<FormulaValue>> {
+        const MAX_FORMULA_RANGE_CELLS: u64 = 2_000_000;
+        let mut total_cells: u64 = 0;
         let mut all_rows = Vec::new();
         for &si in sheets {
             let range = range_fn(si);
+            let cells =
+                u64::from(range.height_rows()).saturating_mul(u64::from(range.width_cols()));
+            total_cells = total_cells.saturating_add(cells);
+            if total_cells > MAX_FORMULA_RANGE_CELLS {
+                return vec![vec![FormulaValue::Error("#NUM!".to_string())]];
+            }
             let mut mat = self.eval_range_matrix(si, range);
             all_rows.append(&mut mat);
         }
@@ -1673,6 +1748,16 @@ impl<'a> EvalContext<'a> {
     }
 
     fn eval_ast(&mut self, sheet_idx: usize, origin: CellCoord, expr: &Expr) -> FormulaValue {
+        if self.eval_depth >= MAX_FORMULA_DEPTH {
+            return FormulaValue::Error("#VALUE!".to_string());
+        }
+        self.eval_depth += 1;
+        let result = self.eval_ast_inner(sheet_idx, origin, expr);
+        self.eval_depth = self.eval_depth.saturating_sub(1);
+        result
+    }
+
+    fn eval_ast_inner(&mut self, sheet_idx: usize, origin: CellCoord, expr: &Expr) -> FormulaValue {
         match expr {
             Expr::Literal(v) => v.clone(),
             Expr::CellRef { sheet, coord } => match self.resolve_sheets(sheet_idx, sheet) {
@@ -1737,8 +1822,14 @@ impl<'a> EvalContext<'a> {
                         .iter()
                         .find(|d| d.name.eq_ignore_ascii_case(&full))
                     {
+                        let dn_key = (dn.local_sheet_id, dn.name.to_ascii_uppercase());
+                        if !self.visiting_names.insert(dn_key.clone()) {
+                            return FormulaValue::Error("#REF!".to_string());
+                        }
                         let dn_expr = dn.expr.clone();
-                        return self.eval_expr_str(sheet_idx, origin, &dn_expr);
+                        let val = self.eval_expr_str(sheet_idx, origin, &dn_expr);
+                        self.visiting_names.remove(&dn_key);
+                        return val;
                     }
                 }
                 match self.resolve_structured_ref_range(sheet_idx, origin, table.as_deref(), spec) {
@@ -1801,8 +1892,14 @@ impl<'a> EvalContext<'a> {
                         })
                     });
                 if let Some(dn) = found {
+                    let dn_key = (dn.local_sheet_id, dn.name.to_ascii_uppercase());
+                    if !self.visiting_names.insert(dn_key.clone()) {
+                        return FormulaValue::Error("#REF!".to_string());
+                    }
                     let dn_expr = dn.expr.clone();
-                    self.eval_expr_str(sheet_idx, origin, &dn_expr)
+                    let val = self.eval_expr_str(sheet_idx, origin, &dn_expr);
+                    self.visiting_names.remove(&dn_key);
+                    val
                 } else {
                     FormulaValue::Error("#NAME?".to_string())
                 }
@@ -9165,10 +9262,9 @@ pub fn eval_expression(
     ctx.eval_expr_str(sheet_idx, origin, expr)
 }
 
-/// Evaluate formulas across the entire workbook.
-///
 /// Propagate `<calculatedColumnFormula>` from every structured Excel Table (`WorksheetTable`)
-/// into any data-body cell within the table column that does not already carry a cell formula.
+/// into empty data-body cells within the table column (preserving existing formulas AND manual
+/// user overrides) while shifting relative A1 references per row.
 /// Returns the number of cells populated.
 pub fn autofill_table_calculated_columns(wb: &mut Workbook) -> usize {
     let mut filled = 0usize;
@@ -9189,27 +9285,31 @@ pub fn autofill_table_calculated_columns(wb: &mut Workbook) -> usize {
                     continue;
                 }
                 for row in data_start..=data_end {
-                    let already_has_formula = ws
-                        .cells
-                        .get(row, col)
-                        .is_some_and(|rec| rec.formula.is_some());
-                    if already_has_formula {
+                    let (skip, style_id) = match ws.cells.get_val_fast(row, col) {
+                        Some(view) => {
+                            let has_existing_content = view.formula().is_some()
+                                || !matches!(view.effective_value(), CellRawValue::Empty);
+                            (has_existing_content, view.style_id())
+                        }
+                        None => (false, 0),
+                    };
+                    if skip {
                         continue;
                     }
-                    let style_id = ws.cells.get(row, col).map(|r| r.style_id).unwrap_or(0);
-                    let existing_raw = ws
-                        .cells
-                        .get(row, col)
-                        .map(|r| r.raw_value.clone())
-                        .unwrap_or(CellRawValue::Empty);
+                    let dr = i64::from(row) - i64::from(data_start);
+                    let shifted_expr = if dr == 0 {
+                        expr.clone()
+                    } else {
+                        shift_formula_refs(expr, dr, 0)
+                    };
                     ws.cells.insert(
                         row,
                         col,
                         CellRecord {
                             style_id,
-                            raw_value: existing_raw,
+                            raw_value: CellRawValue::Empty,
                             formula: Some(FormulaCell {
-                                expr: expr.clone(),
+                                expr: shifted_expr,
                                 kind: FormulaKind::Normal,
                                 cached_value: None,
                                 evaluated_value: None,
@@ -9235,6 +9335,9 @@ pub struct DependencyGraph {
     dependents: HashMap<SheetCellKey, Vec<SheetCellKey>>,
     /// Range precedents (`(sheet_idx, range, dependent_formula_cell)`).
     range_dependents: Vec<(usize, CellRange, SheetCellKey)>,
+    /// Formulas containing dynamic or volatile targets (`INDIRECT`, `OFFSET`, `RAND`, etc.)
+    /// that must be conservatively re-evaluated whenever any cell changes.
+    always_recalc: Vec<SheetCellKey>,
 }
 
 impl DependencyGraph {
@@ -9244,6 +9347,15 @@ impl DependencyGraph {
         let mut visited: HashSet<SheetCellKey> = dirty.iter().copied().collect();
         let mut queue: VecDeque<SheetCellKey> = dirty.iter().copied().collect();
         let mut ordered: Vec<SheetCellKey> = Vec::new();
+
+        if !dirty.is_empty() {
+            for &dyn_cell in &self.always_recalc {
+                if visited.insert(dyn_cell) {
+                    ordered.push(dyn_cell);
+                    queue.push_back(dyn_cell);
+                }
+            }
+        }
 
         while let Some(cur) = queue.pop_front() {
             if let Some(deps) = self.dependents.get(&cur) {
@@ -9286,14 +9398,21 @@ fn resolve_sheet_indices(spec: &SheetSpec, wb: &Workbook, current: usize) -> Vec
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_ast_precedents(
     ast: &Expr,
     wb: &Workbook,
     sheet_idx: usize,
     origin: CellCoord,
+    visiting_names: &mut HashSet<(Option<usize>, String)>,
+    depth: usize,
     out_cells: &mut Vec<SheetCellKey>,
     out_ranges: &mut Vec<(usize, CellRange)>,
+    is_dynamic: &mut bool,
 ) {
+    if depth >= MAX_FORMULA_DEPTH {
+        return;
+    }
     match ast {
         Expr::CellRef { sheet, coord } => {
             for si in resolve_sheet_indices(sheet, wb, sheet_idx) {
@@ -9330,6 +9449,37 @@ fn collect_ast_precedents(
             }
         }
         Expr::StructuredRef { table, spec } => {
+            if let Some(tname) = table {
+                let full = format!("{tname}{spec}");
+                if let Some(dn) = wb
+                    .defined_names
+                    .iter()
+                    .find(|d| d.name.eq_ignore_ascii_case(&full))
+                {
+                    let dn_key = (dn.local_sheet_id, dn.name.to_ascii_uppercase());
+                    if visiting_names.insert(dn_key.clone()) {
+                        let trimmed = dn.expr.trim().trim_start_matches('=');
+                        if let Ok(tokens) = tokenize(trimmed) {
+                            let mut parser = Parser::new(tokens);
+                            if let Ok(dn_ast) = parser.parse_expr() {
+                                collect_ast_precedents(
+                                    &dn_ast,
+                                    wb,
+                                    sheet_idx,
+                                    origin,
+                                    visiting_names,
+                                    depth + 1,
+                                    out_cells,
+                                    out_ranges,
+                                    is_dynamic,
+                                );
+                            }
+                        }
+                        visiting_names.remove(&dn_key);
+                    }
+                    return;
+                }
+            }
             let spec_trim = spec.trim();
             let this_row = spec_trim.contains("#This Row")
                 || spec_trim.starts_with('@')
@@ -9381,25 +9531,117 @@ fn collect_ast_precedents(
             }
         }
         Expr::Unary { expr, .. } | Expr::Percent(expr) => {
-            collect_ast_precedents(expr, wb, sheet_idx, origin, out_cells, out_ranges);
+            collect_ast_precedents(
+                expr,
+                wb,
+                sheet_idx,
+                origin,
+                visiting_names,
+                depth + 1,
+                out_cells,
+                out_ranges,
+                is_dynamic,
+            );
         }
         Expr::Binary { left, right, .. } | Expr::Intersect(left, right) => {
-            collect_ast_precedents(left, wb, sheet_idx, origin, out_cells, out_ranges);
-            collect_ast_precedents(right, wb, sheet_idx, origin, out_cells, out_ranges);
+            collect_ast_precedents(
+                left,
+                wb,
+                sheet_idx,
+                origin,
+                visiting_names,
+                depth + 1,
+                out_cells,
+                out_ranges,
+                is_dynamic,
+            );
+            collect_ast_precedents(
+                right,
+                wb,
+                sheet_idx,
+                origin,
+                visiting_names,
+                depth + 1,
+                out_cells,
+                out_ranges,
+                is_dynamic,
+            );
         }
-        Expr::Call { args, .. } => {
+        Expr::Call { name, args } => {
+            if matches!(
+                name.as_str(),
+                "INDIRECT" | "OFFSET" | "RAND" | "RANDBETWEEN" | "NOW" | "TODAY"
+            ) {
+                *is_dynamic = true;
+            }
             for a in args {
-                collect_ast_precedents(a, wb, sheet_idx, origin, out_cells, out_ranges);
+                collect_ast_precedents(
+                    a,
+                    wb,
+                    sheet_idx,
+                    origin,
+                    visiting_names,
+                    depth + 1,
+                    out_cells,
+                    out_ranges,
+                    is_dynamic,
+                );
             }
         }
         Expr::ArrayLiteral(rows) => {
             for row in rows {
                 for item in row {
-                    collect_ast_precedents(item, wb, sheet_idx, origin, out_cells, out_ranges);
+                    collect_ast_precedents(
+                        item,
+                        wb,
+                        sheet_idx,
+                        origin,
+                        visiting_names,
+                        depth + 1,
+                        out_cells,
+                        out_ranges,
+                        is_dynamic,
+                    );
                 }
             }
         }
-        Expr::Literal(_) | Expr::Name(_) => {}
+        Expr::Name(name) => {
+            let found = wb
+                .defined_names
+                .iter()
+                .find(|dn| {
+                    dn.local_sheet_id == Some(sheet_idx) && dn.name.eq_ignore_ascii_case(name)
+                })
+                .or_else(|| {
+                    wb.defined_names.iter().find(|dn| {
+                        dn.local_sheet_id.is_none() && dn.name.eq_ignore_ascii_case(name)
+                    })
+                });
+            if let Some(dn) = found {
+                let dn_key = (dn.local_sheet_id, dn.name.to_ascii_uppercase());
+                if visiting_names.insert(dn_key.clone()) {
+                    let trimmed = dn.expr.trim().trim_start_matches('=');
+                    if let Ok(tokens) = tokenize(trimmed) {
+                        let mut parser = Parser::new(tokens);
+                        if let Ok(dn_ast) = parser.parse_expr() {
+                            collect_ast_precedents(
+                                &dn_ast,
+                                wb,
+                                sheet_idx,
+                                origin,
+                                visiting_names,
+                                depth + 1,
+                                out_cells,
+                                out_ranges,
+                                is_dynamic,
+                            );
+                        }
+                    }
+                    visiting_names.remove(&dn_key);
+                }
+            }
+        }
+        Expr::Literal(_) => {}
     }
 }
 
@@ -9422,7 +9664,22 @@ pub fn build_dependency_graph(wb: &Workbook) -> DependencyGraph {
             let dep_key = (si, coord.row, coord.col);
             let mut cells = Vec::new();
             let mut ranges = Vec::new();
-            collect_ast_precedents(&ast, wb, si, coord, &mut cells, &mut ranges);
+            let mut visiting_names = HashSet::new();
+            let mut is_dynamic = false;
+            collect_ast_precedents(
+                &ast,
+                wb,
+                si,
+                coord,
+                &mut visiting_names,
+                0,
+                &mut cells,
+                &mut ranges,
+                &mut is_dynamic,
+            );
+            if is_dynamic && !graph.always_recalc.contains(&dep_key) {
+                graph.always_recalc.push(dep_key);
+            }
             for p in cells {
                 let entry = graph.dependents.entry(p).or_default();
                 if !entry.contains(&dep_key) {
@@ -9437,8 +9694,156 @@ pub fn build_dependency_graph(wb: &Workbook) -> DependencyGraph {
     graph
 }
 
+/// Clear any previously spilled cells owned by `(si, origin)` so shrinking/re-evaluated dynamic
+/// arrays neither leave stale values nor self-collide with `#SPILL!`.
+fn clear_owned_spills(wb: &mut Workbook, origins: &[(usize, CellCoord)]) -> Vec<SheetCellKey> {
+    let mut cleared_keys = Vec::new();
+    for &(si, coord) in origins {
+        if let Some(ws) = wb.sheets.get_mut(si)
+            && let Some(prev_targets) = ws.spill_owners.remove(&(coord.row, coord.col))
+        {
+            for (sr, sc) in prev_targets {
+                let should_remove = ws
+                    .cells
+                    .get(sr, sc)
+                    .is_some_and(|rec| rec.formula.is_none());
+                if should_remove {
+                    ws.cells.remove(sr, sc);
+                    cleared_keys.push((si, sr, sc));
+                }
+            }
+        }
+    }
+    cleared_keys
+}
+
+/// Write evaluated formula results (including spill-safe dynamic arrays) back into `wb`.
+/// Returns `(spilled_keys, array_origins)` where `spilled_keys` are all newly written spill cells.
+fn write_formula_results(
+    wb: &mut Workbook,
+    results: Vec<(usize, CellCoord, FormulaValue)>,
+    also_update_cached: bool,
+) -> (Vec<SheetCellKey>, HashSet<(usize, u32, u32)>) {
+    let mut spilled_keys: Vec<SheetCellKey> = Vec::new();
+    let mut array_origins: HashSet<(usize, u32, u32)> = HashSet::new();
+
+    for (si, coord, val) in results {
+        let Some(ws) = wb.sheets.get_mut(si) else {
+            continue;
+        };
+        if let FormulaValue::Array(ref rows) = val {
+            let is_multi_cell = rows.len() > 1 || rows.first().is_some_and(|r| r.len() > 1);
+            let cse_range = ws
+                .cells
+                .get(coord.row, coord.col)
+                .and_then(|rec| rec.formula.as_ref())
+                .and_then(|f| match f.kind {
+                    FormulaKind::Array { range } => range,
+                    _ => None,
+                });
+
+            if is_multi_cell {
+                array_origins.insert((si, coord.row, coord.col));
+                let mut blocked = false;
+                'check: for (dr, row) in rows.iter().enumerate() {
+                    for dc in 0..row.len() {
+                        if dr == 0 && dc == 0 {
+                            continue;
+                        }
+                        let tr = coord.row.checked_add(dr as u32);
+                        let tc = coord.col.checked_add(dc as u32);
+                        let (Some(tr), Some(tc)) = (tr, tc) else {
+                            blocked = true;
+                            break 'check;
+                        };
+                        if tr >= 1_048_576 || tc >= 16_384 {
+                            blocked = true;
+                            break 'check;
+                        }
+                        if cse_range.is_some_and(|r| r.contains(CellCoord::new(tr, tc))) {
+                            continue;
+                        }
+                        if ws
+                            .cells
+                            .get_val_fast(tr, tc)
+                            .is_some_and(|c| !c.is_effectively_empty())
+                        {
+                            blocked = true;
+                            break 'check;
+                        }
+                    }
+                }
+
+                if blocked {
+                    let err = CellRawValue::Error("#SPILL!".to_string());
+                    if let Some(rec) = ws.cells.get_mut(coord.row, coord.col)
+                        && let Some(ref mut f) = rec.formula
+                    {
+                        f.evaluated_value = Some(err.clone());
+                        if also_update_cached {
+                            f.cached_value = Some(err);
+                        }
+                    }
+                    continue;
+                }
+            }
+
+            let top_left = rows
+                .first()
+                .and_then(|r| r.first())
+                .map_or(CellRawValue::Empty, FormulaValue::to_cell_raw);
+            if let Some(rec) = ws.cells.get_mut(coord.row, coord.col)
+                && let Some(ref mut f) = rec.formula
+            {
+                f.evaluated_value = Some(top_left.clone());
+                if also_update_cached {
+                    f.cached_value = Some(top_left);
+                }
+            }
+
+            let mut owned: Vec<(u32, u32)> = Vec::new();
+            for (dr, row) in rows.iter().enumerate() {
+                for (dc, cell_val) in row.iter().enumerate() {
+                    if dr == 0 && dc == 0 {
+                        continue;
+                    }
+                    let tr = coord.row + (dr as u32);
+                    let tc = coord.col + (dc as u32);
+                    let raw = cell_val.to_cell_raw();
+                    ws.cells.insert(
+                        tr,
+                        tc,
+                        CellRecord {
+                            style_id: 0,
+                            raw_value: raw,
+                            formula: None,
+                            display_text: String::new(),
+                        },
+                    );
+                    owned.push((tr, tc));
+                    spilled_keys.push((si, tr, tc));
+                }
+            }
+            if !owned.is_empty() {
+                ws.spill_owners.insert((coord.row, coord.col), owned);
+            }
+        } else if let Some(rec) = ws.cells.get_mut(coord.row, coord.col)
+            && let Some(ref mut f) = rec.formula
+        {
+            let raw = val.to_cell_raw();
+            f.evaluated_value = Some(raw.clone());
+            if also_update_cached {
+                f.cached_value = Some(raw);
+            }
+        }
+    }
+
+    (spilled_keys, array_origins)
+}
+
 /// Incrementally recalculate only the formula cells transitively dependent on `dirty_cells`.
 /// Unrelated formulas retain their existing cached/evaluated values untouched.
+/// Properly tracks dynamic-array spill ownership and clears stale spilled cells.
 /// Returns the number of dependent formula cells recalculated.
 pub fn recalculate_dirty(
     wb: &mut Workbook,
@@ -9449,6 +9854,12 @@ pub fn recalculate_dirty(
     if affected.is_empty() {
         return 0;
     }
+
+    let origin_coords: Vec<(usize, CellCoord)> = affected
+        .iter()
+        .map(|&(si, row, col)| (si, CellCoord::new(row, col)))
+        .collect();
+    let cleared_spills = clear_owned_spills(wb, &origin_coords);
 
     // Clear stale evaluated/cached values on affected dependents so EvalContext recomputes them fresh.
     for &(si, row, col) in &affected {
@@ -9461,12 +9872,47 @@ pub fn recalculate_dirty(
         }
     }
 
-    let mut updates: Vec<(SheetCellKey, CellRawValue)> = Vec::with_capacity(affected.len());
+    let mut results: Vec<(usize, CellCoord, FormulaValue)> = Vec::with_capacity(affected.len());
     {
         let mut ctx = EvalContext::new(wb, false);
         for &(si, row, col) in &affected {
-            let val = ctx.eval_cell(si, CellCoord::new(row, col));
-            updates.push(((si, row, col), val.to_cell_raw()));
+            let coord = CellCoord::new(row, col);
+            let val = ctx.eval_cell(si, coord);
+            results.push((si, coord, val));
+        }
+    }
+
+    let (spilled_keys, array_origins) = write_formula_results(wb, results, true);
+
+    // If any dynamic array spilled or cleared spill cells, also refresh formulas depending on those cells.
+    let mut extra_affected: Vec<SheetCellKey> = Vec::new();
+    if !spilled_keys.is_empty() || !cleared_spills.is_empty() {
+        let mut spill_dirty = spilled_keys.clone();
+        spill_dirty.extend_from_slice(&cleared_spills);
+        for dep in graph.affected_cells(&spill_dirty) {
+            if !array_origins.contains(&dep) && !extra_affected.contains(&dep) {
+                extra_affected.push(dep);
+            }
+        }
+        if !extra_affected.is_empty() {
+            for &(si, row, col) in &extra_affected {
+                if let Some(ws) = wb.sheets.get_mut(si)
+                    && let Some(rec) = ws.cells.get_mut(row, col)
+                    && let Some(ref mut f) = rec.formula
+                {
+                    f.evaluated_value = None;
+                    f.cached_value = None;
+                }
+            }
+            let mut second_results = Vec::with_capacity(extra_affected.len());
+            {
+                let mut ctx = EvalContext::new(wb, false);
+                for &(si, row, col) in &extra_affected {
+                    let coord = CellCoord::new(row, col);
+                    second_results.push((si, coord, ctx.eval_cell(si, coord)));
+                }
+            }
+            let _ = write_formula_results(wb, second_results, true);
         }
     }
 
@@ -9475,14 +9921,23 @@ pub fn recalculate_dirty(
     let cell_xfs = wb.styles.cell_xfs.clone();
     let shared_strings = wb.shared_strings.clone();
 
-    let mut updated_count = 0usize;
-    for ((si, row, col), raw) in updates {
+    let mut updated_keys: Vec<SheetCellKey> = affected.clone();
+    for k in extra_affected {
+        if !updated_keys.contains(&k) {
+            updated_keys.push(k);
+        }
+    }
+    let updated_count = updated_keys.len();
+    for k in spilled_keys {
+        if !updated_keys.contains(&k) {
+            updated_keys.push(k);
+        }
+    }
+
+    for (si, row, col) in updated_keys {
         if let Some(ws) = wb.sheets.get_mut(si)
             && let Some(rec) = ws.cells.get_mut(row, col)
-            && let Some(ref mut f) = rec.formula
         {
-            f.evaluated_value = Some(raw.clone());
-            f.cached_value = Some(raw);
             let num_fmt_id = cell_xfs
                 .get(rec.style_id as usize)
                 .map(|xf| xf.num_fmt_id)
@@ -9493,7 +9948,6 @@ pub fn recalculate_dirty(
             } else {
                 format_cell_value(eff, num_fmt_id, &num_fmts, &shared_strings, date1904).text
             };
-            updated_count += 1;
         }
     }
     updated_count
@@ -9516,6 +9970,10 @@ pub fn evaluate_workbook(wb: &mut Workbook, recalc_all: bool) {
             }
         }
     }
+
+    // Clear previously owned dynamic-array spills for targets being recomputed so re-evaluation
+    // never collides with its own prior spill or leaves stale cells behind when shrinking.
+    let _ = clear_owned_spills(wb, &targets);
 
     let mut results: Vec<(usize, CellCoord, FormulaValue)> = Vec::with_capacity(targets.len());
     if wb.calc_iterate && !targets.is_empty() {
@@ -9599,104 +10057,8 @@ pub fn evaluate_workbook(wb: &mut Workbook, recalc_all: bool) {
         }
     }
 
-    let mut spilled_any = false;
-    let mut array_origins: HashSet<(usize, u32, u32)> = HashSet::new();
-
-    for (si, coord, val) in results {
-        if let Some(ws) = wb.sheets.get_mut(si) {
-            if let FormulaValue::Array(ref rows) = val {
-                let is_multi_cell = rows.len() > 1 || rows.first().is_some_and(|r| r.len() > 1);
-                let cse_range = ws
-                    .cells
-                    .get(coord.row, coord.col)
-                    .and_then(|rec| rec.formula.as_ref())
-                    .and_then(|f| match f.kind {
-                        FormulaKind::Array { range } => range,
-                        _ => None,
-                    });
-
-                if is_multi_cell {
-                    array_origins.insert((si, coord.row, coord.col));
-                    // Check if any spill target cell is blocked by non-empty content or out of bounds
-                    let mut blocked = false;
-                    'check: for (dr, row) in rows.iter().enumerate() {
-                        for dc in 0..row.len() {
-                            if dr == 0 && dc == 0 {
-                                continue;
-                            }
-                            let tr = coord.row.checked_add(dr as u32);
-                            let tc = coord.col.checked_add(dc as u32);
-                            let (Some(tr), Some(tc)) = (tr, tc) else {
-                                blocked = true;
-                                break 'check;
-                            };
-                            if tr >= 1_048_576 || tc >= 16_384 {
-                                blocked = true;
-                                break 'check;
-                            }
-                            if cse_range.is_some_and(|r| r.contains(CellCoord::new(tr, tc))) {
-                                continue;
-                            }
-                            if ws
-                                .cells
-                                .get(tr, tc)
-                                .is_some_and(|c| !c.is_effectively_empty())
-                            {
-                                blocked = true;
-                                break 'check;
-                            }
-                        }
-                    }
-
-                    if blocked {
-                        if let Some(rec) = ws.cells.get_mut(coord.row, coord.col)
-                            && let Some(ref mut f) = rec.formula
-                        {
-                            f.evaluated_value = Some(CellRawValue::Error("#SPILL!".to_string()));
-                        }
-                        continue;
-                    }
-                }
-
-                let top_left = rows
-                    .first()
-                    .and_then(|r| r.first())
-                    .map_or(CellRawValue::Empty, FormulaValue::to_cell_raw);
-                if let Some(rec) = ws.cells.get_mut(coord.row, coord.col)
-                    && let Some(ref mut f) = rec.formula
-                {
-                    f.evaluated_value = Some(top_left);
-                }
-
-                // Write spilled cells
-                for (dr, row) in rows.iter().enumerate() {
-                    for (dc, cell_val) in row.iter().enumerate() {
-                        if dr == 0 && dc == 0 {
-                            continue;
-                        }
-                        let tr = coord.row + (dr as u32);
-                        let tc = coord.col + (dc as u32);
-                        let raw = cell_val.to_cell_raw();
-                        ws.cells.insert(
-                            tr,
-                            tc,
-                            CellRecord {
-                                style_id: 0,
-                                raw_value: raw,
-                                formula: None,
-                                display_text: String::new(),
-                            },
-                        );
-                        spilled_any = true;
-                    }
-                }
-            } else if let Some(rec) = ws.cells.get_mut(coord.row, coord.col)
-                && let Some(ref mut f) = rec.formula
-            {
-                f.evaluated_value = Some(val.to_cell_raw());
-            }
-        }
-    }
+    let (spilled_keys, array_origins) = write_formula_results(wb, results, false);
+    let spilled_any = !spilled_keys.is_empty();
 
     // If any dynamic array spilled new cells, re-evaluate non-array formulas once so
     // formulas referencing spilled ranges (e.g. `=SUM(B1:B5)`) observe the spilled values.
@@ -10781,5 +11143,167 @@ mod m3_tests {
         assert_eq!(wb.sheets[1].cells.get(0, 0).unwrap().display_text, "670");
         // Unrelated Summary!B1 keeps its cached 999 untouched!
         assert_eq!(wb.sheets[1].cells.get(0, 1).unwrap().display_text, "999");
+    }
+
+    #[test]
+    fn regression_codex_p0_compact_50k_defined_name_indirect_spill_table_depth_and_bounds() {
+        // 1. P0 #3: >50,000 compact cells evaluate accurately (never silently 0)
+        let mut ws_big = make_sheet("Big", 1);
+        for r in 0..50_005u32 {
+            ws_big
+                .cells
+                .insert_compact(r, 0, 0, CellRawValue::Number(1.0));
+        }
+        set_formula(&mut ws_big, 0, 1, "=SUM(A1:A50005)");
+        let mut wb_big = Workbook {
+            sheets: vec![ws_big],
+            ..Workbook::default()
+        };
+        evaluate_workbook(&mut wb_big, true);
+        assert_eq!(
+            wb_big.sheets[0].cells.get(0, 1).unwrap().effective_value(),
+            &CellRawValue::Number(50_005.0)
+        );
+
+        // 2. P0 #4: Incremental recalc updates DefinedName & INDIRECT dependents
+        let mut ws_inc = make_sheet("Sheet1", 1);
+        set_num(&mut ws_inc, 0, 0, 10.0); // A1
+        set_formula(&mut ws_inc, 0, 1, "=TaxBase*2"); // B1 via DefinedName
+        set_formula(&mut ws_inc, 0, 2, "=INDIRECT(\"A1\")+5"); // C1 via INDIRECT
+        let mut wb_inc = Workbook {
+            sheets: vec![ws_inc],
+            defined_names: vec![crate::model::DefinedName {
+                name: "TaxBase".to_string(),
+                local_sheet_id: None,
+                expr: "Sheet1!$A$1".to_string(),
+            }],
+            ..Workbook::default()
+        };
+        evaluate_workbook(&mut wb_inc, true);
+        assert_eq!(wb_inc.sheets[0].cells.get(0, 1).unwrap().display_text, "20");
+        assert_eq!(wb_inc.sheets[0].cells.get(0, 2).unwrap().display_text, "15");
+        let graph = build_dependency_graph(&wb_inc);
+        wb_inc.sheets[0].cells.get_mut(0, 0).unwrap().raw_value = CellRawValue::Number(30.0);
+        recalculate_dirty(&mut wb_inc, &graph, &[(0, 0, 0)]);
+        assert_eq!(wb_inc.sheets[0].cells.get(0, 1).unwrap().display_text, "60");
+        assert_eq!(wb_inc.sheets[0].cells.get(0, 2).unwrap().display_text, "35");
+
+        // 3. P0 #5: Dynamic array repeated eval & shrink clears stale spill cells without #SPILL!
+        let mut ws_sp = make_sheet("Spill", 1);
+        set_num(&mut ws_sp, 0, 0, 3.0); // A1 = count
+        set_formula(&mut ws_sp, 0, 1, "=SEQUENCE(A1)"); // B1 spills B1:B3
+        set_formula(&mut ws_sp, 0, 2, "=SUM(B1:B5)"); // C1 sums spilled area
+        let mut wb_sp = Workbook {
+            sheets: vec![ws_sp],
+            ..Workbook::default()
+        };
+        evaluate_workbook(&mut wb_sp, true);
+        assert_eq!(wb_sp.sheets[0].cells.get(2, 1).unwrap().display_text, "3");
+        assert_eq!(wb_sp.sheets[0].cells.get(0, 2).unwrap().display_text, "6");
+        // Re-evaluate twice — must NOT self-collide with #SPILL!
+        evaluate_workbook(&mut wb_sp, true);
+        assert_eq!(wb_sp.sheets[0].cells.get(0, 1).unwrap().display_text, "1");
+        assert_eq!(wb_sp.sheets[0].cells.get(2, 1).unwrap().display_text, "3");
+        // Shrink A1 from 3 -> 2 via incremental recalc: B3 must be cleared and C1 must update to 3!
+        let sp_graph = build_dependency_graph(&wb_sp);
+        wb_sp.sheets[0].cells.get_mut(0, 0).unwrap().raw_value = CellRawValue::Number(2.0);
+        recalculate_dirty(&mut wb_sp, &sp_graph, &[(0, 0, 0)]);
+        assert_eq!(wb_sp.sheets[0].cells.get(1, 1).unwrap().display_text, "2");
+        assert!(
+            wb_sp.sheets[0].cells.get(2, 1).is_none(),
+            "stale spilled cell B3 must be cleared when array shrinks"
+        );
+        assert_eq!(wb_sp.sheets[0].cells.get(0, 2).unwrap().display_text, "3");
+
+        // 4. P0 #6: Table calculatedColumnFormula preserves manual override & shifts relative A1 refs
+        let mut ws_tbl = make_sheet("Tbl", 1);
+        set_str(&mut ws_tbl, 0, 0, "A");
+        set_str(&mut ws_tbl, 0, 1, "B");
+        set_str(&mut ws_tbl, 0, 2, "Total");
+        set_num(&mut ws_tbl, 1, 0, 2.0);
+        set_num(&mut ws_tbl, 1, 1, 10.0);
+        set_num(&mut ws_tbl, 2, 0, 3.0);
+        set_num(&mut ws_tbl, 2, 1, 20.0);
+        set_num(&mut ws_tbl, 2, 2, 777.0); // Manual override on row 2 Total!
+        set_num(&mut ws_tbl, 3, 0, 4.0);
+        set_num(&mut ws_tbl, 3, 1, 30.0);
+        let mut calc = HashMap::new();
+        calc.insert(2usize, "A2*B2+$A$2".to_string());
+        ws_tbl.tables.push(crate::model::WorksheetTable {
+            name: "T1".to_string(),
+            display_name: "T1".to_string(),
+            range: CellRange::new(CellCoord::new(0, 0), CellCoord::new(3, 2)),
+            header_row_count: 1,
+            totals_row_count: 0,
+            columns: vec!["A".to_string(), "B".to_string(), "Total".to_string()],
+            calculated_column_formulas: calc,
+            style_info: None,
+        });
+        let mut wb_tbl = Workbook {
+            sheets: vec![ws_tbl],
+            ..Workbook::default()
+        };
+        let filled = autofill_table_calculated_columns(&mut wb_tbl);
+        assert_eq!(filled, 2, "must skip row 2 manual override");
+        evaluate_workbook(&mut wb_tbl, false);
+        assert_eq!(wb_tbl.sheets[0].cells.get(1, 2).unwrap().display_text, "22"); // 2*10 + 2
+        assert_eq!(
+            wb_tbl.sheets[0].cells.get(2, 2).unwrap().display_text,
+            "777",
+            "manual override must be preserved"
+        );
+        assert_eq!(
+            wb_tbl.sheets[0].cells.get(3, 2).unwrap().display_text,
+            "122",
+            "relative A1 refs must shift to A4*B4+$A$2 = 4*30 + 2"
+        );
+        // Structured ref bracket column name like `[@Q1]` must not be shifted
+        assert_eq!(shift_formula_refs("T1[@Q1]+A2", 2, 0), "T1[@Q1]+A4");
+
+        // 5. P0 #9 & #10: Deeply nested formula, cyclic defined names & huge range return errors safely
+        let mut wb_sec = Workbook {
+            sheets: vec![make_sheet("Sec", 1)],
+            defined_names: vec![
+                crate::model::DefinedName {
+                    name: "CycleA".to_string(),
+                    local_sheet_id: None,
+                    expr: "CycleB+1".to_string(),
+                },
+                crate::model::DefinedName {
+                    name: "CycleB".to_string(),
+                    local_sheet_id: None,
+                    expr: "CycleA+1".to_string(),
+                },
+            ],
+            ..Workbook::default()
+        };
+        let deep = format!("={}1{}", "(".repeat(200), ")".repeat(200));
+        assert!(matches!(
+            eval_expression(&wb_sec, 0, CellCoord::new(0, 0), &deep),
+            FormulaValue::Error(_)
+        ));
+        assert!(matches!(
+            eval_expression(&wb_sec, 0, CellCoord::new(0, 0), "=CycleA"),
+            FormulaValue::Error(_)
+        ));
+        assert!(matches!(
+            eval_expression(&wb_sec, 0, CellCoord::new(0, 0), "=SUM(A1:XFD1048576)"),
+            FormulaValue::Error(_)
+        ));
+        // Out-of-bounds A1 coordinates rejected cleanly
+        assert!(parse_cell_ref("A1048577").is_none());
+        assert!(parse_cell_ref("XFE1").is_none());
+        // Huge merge cell does not freeze or OOM SheetGridLayout
+        wb_sec.sheets[0].merge_cells.push(CellRange::new(
+            CellCoord::new(0, 0),
+            CellCoord::new(1_048_575, 16_383),
+        ));
+        let mut fonts = oxpage_font::FontManager::new_empty();
+        let _grid = crate::layout::SheetGridLayout::build(
+            &wb_sec,
+            0,
+            &crate::layout::ColumnWidthConfig::default(),
+            &mut fonts,
+        );
     }
 }

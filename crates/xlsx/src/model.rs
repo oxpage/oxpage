@@ -138,7 +138,7 @@ pub fn parse_cell_ref(s: &str) -> Option<(CellCoord, bool, bool)> {
     }
     let row_str = std::str::from_utf8(&bytes[row_start..i]).ok()?;
     let row_1 = row_str.parse::<u32>().ok()?;
-    if row_1 == 0 {
+    if row_1 == 0 || row_1 > 1_048_576 || col >= 16_384 {
         return None;
     }
     Some((CellCoord::new(row_1 - 1, col), col_abs, row_abs))
@@ -1816,6 +1816,9 @@ pub struct Worksheet {
     pub sparkline_groups: Vec<SparklineGroup>,
     #[serde(skip)]
     pub comments: HashMap<(u32, u32), String>,
+    /// Tracks dynamic-array spill target coordinates owned by each origin formula cell `(row, col)`.
+    #[serde(skip)]
+    pub spill_owners: HashMap<(u32, u32), Vec<(u32, u32)>>,
     #[serde(skip)]
     pub cached_grid: CachedGridLayout,
 }

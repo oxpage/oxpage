@@ -8,12 +8,12 @@ OUT_DIR="${1:-_site}"
 
 if [ ! -f packages/wasm/pkg/oxpage_wasm_bg.wasm ] || [ ! -f packages/wasm/dist/index.js ]; then
   echo "==> Building oxpage..."
-  pnpm --dir packages/wasm install --no-frozen-lockfile
+  pnpm --dir packages/wasm install --frozen-lockfile
   pnpm --dir packages/wasm build
 fi
 
 echo "==> Building React + shadcn/ui Playground, Showcase & Docs..."
-pnpm --dir examples/browser-viewer install --no-frozen-lockfile
+pnpm --dir examples/browser-viewer install --frozen-lockfile
 pnpm --dir examples/browser-viewer build
 
 rm -rf "$OUT_DIR"

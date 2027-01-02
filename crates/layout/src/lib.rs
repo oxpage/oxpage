@@ -56,6 +56,7 @@ pub struct CharStyleSpan {
     pub dstrike: bool,
     pub bg_fill: Option<Rgba>,
     pub comment_id: Option<i32>,
+    pub hyperlink_rid: Option<String>,
 }
 
 impl Default for CharStyleSpan {
@@ -68,6 +69,7 @@ impl Default for CharStyleSpan {
             dstrike: false,
             bg_fill: None,
             comment_id: None,
+            hyperlink_rid: None,
         }
     }
 }
@@ -304,6 +306,7 @@ fn char_style_from_rpr(rpr: &RunProps, active_comment: Option<i32>) -> CharStyle
         dstrike,
         bg_fill,
         comment_id: active_comment,
+        hyperlink_rid: rpr.hyperlink_rid.clone(),
     }
 }
 
@@ -1445,6 +1448,10 @@ fn build_line_geometry(
                     height_pt: *height_pt,
                     rid: drawing.rid.clone(),
                     behind_doc: false,
+                    crop: drawing.crop_rect(),
+                    rot_deg: drawing.rot_deg,
+                    flip_h: drawing.flip_h,
+                    flip_v: drawing.flip_v,
                 });
             }
             AtomKind::FootnoteRef(id) => {

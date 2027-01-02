@@ -49,18 +49,7 @@ mod tests {
             cx_emu: 1_828_800, // 144 pt
             cy_emu: 914_400,   // 72 pt
             rot_deg: 45.0,
-            crop_left: 0.0,
-            rid: None,
-            pos_h_emu: 0,
-            pos_v_emu: 0,
-            rel_h: RelFrom::Column,
-            rel_v: RelFrom::Paragraph,
-            dist_t_emu: 0,
-            dist_b_emu: 0,
-            dist_l_emu: 0,
-            dist_r_emu: 0,
-            wrap: WrapMode::None,
-            behind_doc: false,
+            ..Drawing::default()
         };
         let (w, h) = rotated_extent_pt(&drw);
         assert!((w - 152.735_064_7).abs() < 1e-3);

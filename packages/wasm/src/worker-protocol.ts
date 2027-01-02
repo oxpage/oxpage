@@ -7,6 +7,8 @@ export interface WorkerPortLike {
   removeEventListener(type: "message", listener: (event: MessageEvent<unknown>) => void): void;
   addEventListener(type: "error", listener: (event: Event) => void): void;
   removeEventListener(type: "error", listener: (event: Event) => void): void;
+  addEventListener(type: "messageerror", listener: (event: Event) => void): void;
+  removeEventListener(type: "messageerror", listener: (event: Event) => void): void;
   start?: () => void;
   terminate?: () => void;
   close?: () => void;

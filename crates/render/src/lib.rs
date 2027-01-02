@@ -132,9 +132,15 @@ pub fn render_page_svg(page: &LayoutPage) -> String {
                     .replace('&', "&amp;")
                     .replace('<', "&lt;")
                     .replace('>', "&gt;");
+                let esc_font = font
+                    .replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;")
+                    .replace('"', "&quot;")
+                    .replace('\'', "&#39;");
                 let _ = writeln!(
                     svg,
-                    r##"  <text x="{x_pt:.2}" y="{y_baseline_pt:.2}" xml:space="preserve" font-family="{font}" font-size="{size_pt:.2}" fill="#000">{esc}</text>"##
+                    r##"  <text x="{x_pt:.2}" y="{y_baseline_pt:.2}" xml:space="preserve" font-family="{esc_font}" font-size="{size_pt:.2}" fill="#000">{esc}</text>"##
                 );
             }
             DisplayCmd::Image { x, y, w, h, .. } => {
@@ -542,6 +548,7 @@ mod tests {
                 height_pt: 100.0,
                 rid: Some("rId1".to_string()),
                 behind_doc: false,
+                ..LayoutImage::default()
             }],
             scene: None,
             media: std::sync::Arc::new(HashMap::new()),

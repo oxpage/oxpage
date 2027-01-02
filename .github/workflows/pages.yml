@@ -33,7 +33,7 @@ jobs:
           tool: wasm-bindgen-cli@0.2.131,wasm-opt
       - name: Build & verify oxpage
         run: |
-          pnpm --dir packages/wasm install --no-frozen-lockfile
+          pnpm --dir packages/wasm install --frozen-lockfile
           pnpm --dir packages/wasm build
           pnpm --dir packages/wasm check-types
           pnpm --dir packages/wasm test

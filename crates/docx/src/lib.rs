@@ -60,11 +60,12 @@ pub fn parse_docx_bytes_with_limits(
     let mut doc = Document::default();
 
     // Parse relationships first
-    let rels = read_optional_string(&mut zip, "word/_rels/document.xml.rels")?
+    let rels = read_optional_string(&mut zip, "word/_rels/document.xml.rels", limits)?
         .map(|s| parse_rels(&s))
         .unwrap_or_default();
 
-    let has_styles_xml = if let Some(s) = read_optional_string(&mut zip, "word/styles.xml")? {
+    let has_styles_xml = if let Some(s) = read_optional_string(&mut zip, "word/styles.xml", limits)?
+    {
         doc.styles = parse_styles(&s);
         true
     } else {
@@ -76,33 +77,33 @@ pub fn parse_docx_bytes_with_limits(
         false
     };
     let mut char_spacing_ctrl: Option<String> = None;
-    if let Some(s) = read_optional_string(&mut zip, "word/settings.xml")? {
+    if let Some(s) = read_optional_string(&mut zip, "word/settings.xml", limits)? {
         doc.settings = parse_settings(&s);
         char_spacing_ctrl = parse_character_spacing_control(&s);
     }
-    if let Some(s) = read_optional_string(&mut zip, "word/theme/theme1.xml")? {
+    if let Some(s) = read_optional_string(&mut zip, "word/theme/theme1.xml", limits)? {
         doc.theme = parse_theme(&s);
     }
-    if let Some(s) = read_optional_string(&mut zip, "word/fontTable.xml")? {
+    if let Some(s) = read_optional_string(&mut zip, "word/fontTable.xml", limits)? {
         doc.font_table = parse_font_table(&s);
     }
     if let Some(ctrl) = char_spacing_ctrl {
         doc.font_table
             .insert(CHAR_SPACING_CONTROL_KEY.to_string(), ctrl);
     }
-    if let Some(s) = read_optional_string(&mut zip, "word/numbering.xml")? {
+    if let Some(s) = read_optional_string(&mut zip, "word/numbering.xml", limits)? {
         doc.numbering = parse_numbering(&s);
     }
-    if let Some(s) = read_optional_string(&mut zip, "word/footnotes.xml")? {
+    if let Some(s) = read_optional_string(&mut zip, "word/footnotes.xml", limits)? {
         doc.footnotes = parse_notes_part(&s, b"footnote");
     }
-    if let Some(s) = read_optional_string(&mut zip, "word/endnotes.xml")? {
+    if let Some(s) = read_optional_string(&mut zip, "word/endnotes.xml", limits)? {
         doc.endnotes = parse_notes_part(&s, b"endnote");
     }
-    if let Some(s) = read_optional_string(&mut zip, "word/comments.xml")? {
+    if let Some(s) = read_optional_string(&mut zip, "word/comments.xml", limits)? {
         doc.comments = parse_comments(&s);
     }
-    if let Some(s) = read_optional_string(&mut zip, "docProps/core.xml")? {
+    if let Some(s) = read_optional_string(&mut zip, "docProps/core.xml", limits)? {
         doc.core_props = parse_core_props(&s);
     }
 
@@ -123,29 +124,29 @@ pub fn parse_docx_bytes_with_limits(
             format!("word/{}", target.trim_start_matches('/'))
         };
         if target.contains("header") {
-            if let Some(s) = read_optional_string(&mut zip, &norm)? {
+            if let Some(s) = read_optional_string(&mut zip, &norm, limits)? {
                 let mut blocks = parse_blocks_fragment(&s);
-                load_hf_part_media(&mut zip, &norm, rid, &mut blocks, &mut doc.media)?;
+                load_hf_part_media(&mut zip, &norm, rid, &mut blocks, &mut doc.media, limits)?;
                 doc.headers.insert(rid.clone(), blocks);
             }
         } else if target.contains("footer") {
-            if let Some(s) = read_optional_string(&mut zip, &norm)? {
+            if let Some(s) = read_optional_string(&mut zip, &norm, limits)? {
                 let mut blocks = parse_blocks_fragment(&s);
-                load_hf_part_media(&mut zip, &norm, rid, &mut blocks, &mut doc.media)?;
+                load_hf_part_media(&mut zip, &norm, rid, &mut blocks, &mut doc.media, limits)?;
                 doc.footers.insert(rid.clone(), blocks);
             }
         } else if target.contains("media/")
-            && let Some(raw) = read_optional_bytes(&mut zip, &norm)?
+            && let Some(raw) = read_optional_bytes(&mut zip, &norm, limits)?
         {
             doc.media.insert(rid.clone(), raw);
         } else if target.contains("charts/")
             && target.ends_with(".xml")
-            && let Some(raw) = read_optional_bytes(&mut zip, &norm)?
+            && let Some(raw) = read_optional_bytes(&mut zip, &norm, limits)?
         {
             doc.chart_xmls.insert(rid.clone(), raw);
         } else if target.contains("diagrams/data")
             && target.ends_with(".xml")
-            && let Some(data_xml) = read_optional_string(&mut zip, &norm)?
+            && let Some(data_xml) = read_optional_string(&mut zip, &norm, limits)?
         {
             // Resolve cached `word/diagrams/drawing*.xml` via `<dsp:dataModelExt relId="..."/>`
             // (checking both document rels and diagram-local rels) or fallback to any diagramDrawing rel.
@@ -157,12 +158,13 @@ pub fn parse_docx_bytes_with_limits(
                     } else {
                         format!("word/{}", drw_target.trim_start_matches('/'))
                     };
-                    drawing_xml = read_optional_string(&mut zip, &drw_norm)?;
+                    drawing_xml = read_optional_string(&mut zip, &drw_norm, limits)?;
                 }
                 if drawing_xml.is_none() {
                     let data_name = norm.rsplit('/').next().unwrap_or("");
                     let local_rels_path = format!("word/diagrams/_rels/{data_name}.rels");
-                    if let Some(lr_xml) = read_optional_string(&mut zip, &local_rels_path)? {
+                    if let Some(lr_xml) = read_optional_string(&mut zip, &local_rels_path, limits)?
+                    {
                         let lr_map = parse_rels(&lr_xml);
                         if let Some(drw_target) = lr_map.get(&drw_rid) {
                             let drw_norm = if drw_target.starts_with("word/") {
@@ -172,7 +174,7 @@ pub fn parse_docx_bytes_with_limits(
                             } else {
                                 format!("word/diagrams/{}", drw_target.trim_start_matches('/'))
                             };
-                            drawing_xml = read_optional_string(&mut zip, &drw_norm)?;
+                            drawing_xml = read_optional_string(&mut zip, &drw_norm, limits)?;
                         }
                     }
                 }
@@ -185,7 +187,7 @@ pub fn parse_docx_bytes_with_limits(
                         } else {
                             format!("word/{}", other_target.trim_start_matches('/'))
                         };
-                        if let Some(s) = read_optional_string(&mut zip, &drw_norm)? {
+                        if let Some(s) = read_optional_string(&mut zip, &drw_norm, limits)? {
                             drawing_xml = Some(s);
                             break;
                         }
@@ -203,7 +205,7 @@ pub fn parse_docx_bytes_with_limits(
         }
     }
 
-    let doc_xml = read_optional_string(&mut zip, "word/document.xml")?
+    let doc_xml = read_optional_string(&mut zip, "word/document.xml", limits)?
         .ok_or(DocxError::MissingPart("word/document.xml"))?;
     doc.sections = parse_document_sections(&doc_xml);
     if !has_styles_xml {
@@ -438,11 +440,35 @@ fn style_chain<'a>(sheet: &'a StyleSheet, start_id: &str) -> Vec<&'a StyleDef> {
     chain
 }
 
+fn validate_xml_part_depth(xml: &str, limits: &SecurityLimits) -> Result<(), DocxError> {
+    let mut r = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    let mut depth = 0usize;
+    while let Ok(ev) = r.read_event_into(&mut buf) {
+        match ev {
+            Event::Start(_) => {
+                depth += 1;
+                validate_xml_depth(depth, limits)?;
+            }
+            Event::Empty(_) => {
+                validate_xml_depth(depth + 1, limits)?;
+            }
+            Event::End(_) => {
+                depth = depth.saturating_sub(1);
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    Ok(())
+}
+
 fn read_optional_bytes(
     zip: &mut ZipArchive<Cursor<&[u8]>>,
     name: &str,
+    limits: &SecurityLimits,
 ) -> Result<Option<Vec<u8>>, DocxError> {
-    let limits = SecurityLimits::default();
     match zip.by_name(name) {
         Ok(f) => Ok(Some(safe_read_bounded(
             f,
@@ -456,8 +482,16 @@ fn read_optional_bytes(
 fn read_optional_string(
     zip: &mut ZipArchive<Cursor<&[u8]>>,
     name: &str,
+    limits: &SecurityLimits,
 ) -> Result<Option<String>, DocxError> {
-    Ok(read_optional_bytes(zip, name)?.map(|b| String::from_utf8_lossy(&b).into_owned()))
+    let Some(bytes) = read_optional_bytes(zip, name, limits)? else {
+        return Ok(None);
+    };
+    let s = String::from_utf8_lossy(&bytes).into_owned();
+    if name.ends_with(".xml") || name.ends_with(".rels") {
+        validate_xml_part_depth(&s, limits)?;
+    }
+    Ok(Some(s))
 }
 
 pub(crate) fn local_name(bytes: &[u8]) -> &[u8] {
@@ -526,10 +560,11 @@ fn load_hf_part_media(
     hf_rid: &str,
     blocks: &mut [Block],
     media_out: &mut HashMap<String, Vec<u8>>,
+    limits: &SecurityLimits,
 ) -> Result<(), DocxError> {
     let part_name = part_path.rsplit('/').next().unwrap_or(part_path);
     let rels_path = format!("word/_rels/{part_name}.rels");
-    let Some(rels_xml) = read_optional_string(zip, &rels_path)? else {
+    let Some(rels_xml) = read_optional_string(zip, &rels_path, limits)? else {
         return Ok(());
     };
     let local_rels = parse_rels(&rels_xml);
@@ -543,7 +578,7 @@ fn load_hf_part_media(
             } else {
                 format!("word/{}", target.trim_start_matches('/'))
             };
-            if let Some(raw) = read_optional_bytes(zip, &norm)? {
+            if let Some(raw) = read_optional_bytes(zip, &norm, limits)? {
                 let ns_key = format!("{hf_rid}:{local_rid}");
                 media_out.insert(ns_key.clone(), raw);
                 remap.insert(local_rid, ns_key);
