@@ -19,7 +19,7 @@ export function detectInitialLang(): Lang {
 
 export const UI_COPY = {
   en: {
-    pageTitle: "oxpage — Pure-Rust Office Document Rendering Engine (DOCX, PPTX, XLSX → SVG, PNG, PDF)",
+    pageTitle: "oxpage — Pure-Rust Office & WPS Document Rendering Engine (DOCX, PPTX, XLSX, WPS → SVG, PNG, PDF)",
     pageDescription:
       "Zero-AGPL, pure-Rust Office document engine in WebAssembly. Preview DOCX, PPTX, XLSX, CSV, WPS & legacy Office and export vector PDF in the browser.",
     showcaseTitle: "oxpage Showcase — Live DOCX, PPTX, XLSX & CSV Samples",
@@ -126,7 +126,7 @@ export const UI_COPY = {
     entCardCta: "Open vs Pro",
   },
   zh: {
-    pageTitle: "oxpage — 纯 Rust 跨平台 Office 文档渲染引擎（DOCX / PPTX / XLSX → SVG / PNG / 矢量 PDF）",
+    pageTitle: "oxpage — 纯 Rust Office & WPS 文档在线预览与渲染引擎（DOCX / PPTX / XLSX / WPS → SVG / PNG / 矢量 PDF）",
     pageDescription:
       "纯 Rust、零 AGPL 开源 Office 文档渲染引擎：无需 LibreOffice，浏览器 WASM 离线预览 DOCX / PPTX / XLSX / CSV / WPS / 旧版 Office，输出 SVG / PNG / 矢量 PDF。",
     showcaseTitle: "oxpage 案例展示 — DOCX / PPTX / XLSX / CSV 在线示例",

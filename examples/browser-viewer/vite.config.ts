@@ -91,6 +91,12 @@ function buildSitemapXml(): string {
     <priority>0.9</priority>
   </url>
   <url>
+    <loc>${SITE_ORIGIN}/guides/wps-preview/</loc>
+    <lastmod>${lastmod}</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
     <loc>${SITE_ORIGIN}/llms.txt</loc>
     <lastmod>${lastmod}</lastmod>
     <changefreq>weekly</changefreq>
