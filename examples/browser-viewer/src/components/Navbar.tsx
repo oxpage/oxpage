@@ -1,9 +1,75 @@
+import { useEffect, useState } from "react";
+import { Star } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { UI_COPY, type Lang } from "@/data/i18n";
 import { cn } from "@/lib/utils";
+
+const GITHUB_STAR_CACHE_KEY = "oxpage:github-stars:v1";
+const GITHUB_STAR_TTL_MS = 30 * 60 * 1000;
+
+function formatStarCount(count: number): string {
+  if (count >= 1000) {
+    return `${(count / 1000).toFixed(count >= 10000 ? 0 : 1)}k`;
+  }
+  return String(count);
+}
+
+function readCachedStars(): { count: number; fresh: boolean } | null {
+  try {
+    const raw = window.localStorage.getItem(GITHUB_STAR_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { count?: unknown; ts?: unknown };
+    if (typeof parsed.count !== "number" || typeof parsed.ts !== "number") return null;
+    return {
+      count: parsed.count,
+      fresh: Date.now() - parsed.ts < GITHUB_STAR_TTL_MS,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function useGitHubStarCount(): number | null {
+  const [stars, setStars] = useState<number | null>(() => {
+    if (typeof window === "undefined") return null;
+    return readCachedStars()?.count ?? null;
+  });
+
+  useEffect(() => {
+    const cached = readCachedStars();
+    if (cached?.fresh) return;
+
+    const controller = new AbortController();
+    fetch("https://api.github.com/repos/oxpage/oxpage", {
+      signal: controller.signal,
+      headers: { Accept: "application/vnd.github+json" },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { stargazers_count?: unknown } | null) => {
+        if (data && typeof data.stargazers_count === "number") {
+          setStars(data.stargazers_count);
+          try {
+            window.localStorage.setItem(
+              GITHUB_STAR_CACHE_KEY,
+              JSON.stringify({ count: data.stargazers_count, ts: Date.now() }),
+            );
+          } catch {
+            // ignore storage quota / private-mode errors
+          }
+        }
+      })
+      .catch(() => {
+        // silently fall back to cached count or icon-only state
+      });
+
+    return () => controller.abort();
+  }, []);
+
+  return stars;
+}
 
 export type AppView = "playground" | "showcase" | "docs" | "enterprise";
 
@@ -16,6 +82,7 @@ interface NavbarProps {
 
 export function Navbar({ activeView, lang, onSelectView, onChangeLang }: NavbarProps) {
   const c = UI_COPY[lang];
+  const starCount = useGitHubStarCount();
   const navItems: { id: AppView; label: string }[] = [
     { id: "playground", label: c.playground },
     { id: "showcase", label: c.showcase },
@@ -91,23 +158,38 @@ export function Navbar({ activeView, lang, onSelectView, onChangeLang }: NavbarP
             <TooltipTrigger asChild>
               <Button
                 variant="outline"
-                size="icon"
-                className="size-8 rounded-full border-border bg-white text-slate-700 shadow-none hover:bg-secondary hover:text-foreground"
+                size={starCount !== null ? "sm" : "icon"}
+                className={cn(
+                  "h-8 rounded-full border-border bg-white text-slate-700 shadow-none hover:bg-secondary hover:text-foreground",
+                  starCount !== null ? "gap-1.5 px-2.5" : "w-8",
+                )}
                 asChild
               >
                 <a
                   href="https://github.com/oxpage/oxpage"
                   target="_blank"
                   rel="noreferrer"
-                  aria-label="GitHub repository (oxpage/oxpage)"
+                  aria-label={
+                    starCount !== null
+                      ? `GitHub repository (oxpage/oxpage), ${starCount} stars`
+                      : "GitHub repository (oxpage/oxpage)"
+                  }
                 >
-                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="size-4">
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="size-4 shrink-0">
                     <path d="M12 1.27a11 11 0 0 0-3.48 21.46c.55.09.73-.28.73-.55v-1.84c-3.03.64-3.67-1.46-3.67-1.46-.55-1.29-1.28-1.65-1.28-1.65-.92-.65.1-.65.1-.65 1.1 0 1.73 1.1 1.73 1.1.92 1.65 2.57 1.2 3.21.92a2 2 0 0 1 .64-1.47c-2.47-.27-5.04-1.19-5.04-5.5 0-1.1.46-2.1 1.2-2.84a3.76 3.76 0 0 1 0-2.93s.91-.28 3.11 1.1c1.8-.49 3.7-.49 5.5 0 2.1-1.38 3.02-1.1 3.02-1.1a3.76 3.76 0 0 1 0 2.93c.83.74 1.2 1.74 1.2 2.94 0 4.21-2.57 5.13-5.04 5.4.45.37.82.92.82 2.02v3.03c0 .27.1.64.73.55A11 11 0 0 0 12 1.27" />
                   </svg>
+                  {starCount !== null && (
+                    <span className="inline-flex items-center gap-1 border-l border-border/90 pl-1.5 font-mono text-[11.5px] font-semibold tabular-nums text-slate-700">
+                      <Star className="size-3 fill-amber-400 text-amber-500" aria-hidden="true" />
+                      {formatStarCount(starCount)}
+                    </span>
+                  )}
                 </a>
               </Button>
             </TooltipTrigger>
-            <TooltipContent>GitHub · oxpage/oxpage</TooltipContent>
+            <TooltipContent>
+              {lang === "zh" ? "在 GitHub 点个 Star · oxpage/oxpage" : "Star on GitHub · oxpage/oxpage"}
+            </TooltipContent>
           </Tooltip>
         </div>
       </div>
