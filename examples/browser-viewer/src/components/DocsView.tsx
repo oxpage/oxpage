@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { CodeCard } from "@/components/CodeCard";
 import { Badge } from "@/components/ui/badge";
@@ -7,6 +7,24 @@ import { Card } from "@/components/ui/card";
 import { DOCS_CONTENT } from "@/data/docs";
 import { UI_COPY, type Lang } from "@/data/i18n";
 import { cn } from "@/lib/utils";
+
+function renderInlineCode(text: string) {
+  if (!text.includes("`")) return text;
+  const parts = text.split(/(`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="mx-0.5 rounded-md border border-border/80 bg-secondary/80 px-1.5 py-0.5 font-mono text-[0.86em] font-medium text-slate-800"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <Fragment key={idx}>{part}</Fragment>;
+  });
+}
 
 interface DocsViewProps {
   lang: Lang;
@@ -101,13 +119,16 @@ function renderCodeTokens(cell: string) {
 export function DocsView({ lang, slug, onSelectDoc, onOpenPlayground }: DocsViewProps) {
   const bundle = DOCS_CONTENT[lang];
   const copy = UI_COPY[lang];
+  const orderedPages = bundle.groups.flatMap((g) =>
+    bundle.pages.filter((p) => p.group === g.id),
+  );
   const pageIndex = Math.max(
     0,
-    bundle.pages.findIndex((p) => p.slug === slug),
+    orderedPages.findIndex((p) => p.slug === slug),
   );
-  const page = bundle.pages[pageIndex] ?? bundle.pages[0];
-  const prevPage = pageIndex > 0 ? bundle.pages[pageIndex - 1] : null;
-  const nextPage = pageIndex + 1 < bundle.pages.length ? bundle.pages[pageIndex + 1] : null;
+  const page = orderedPages[pageIndex] ?? orderedPages[0];
+  const prevPage = pageIndex > 0 ? orderedPages[pageIndex - 1] : null;
+  const nextPage = pageIndex + 1 < orderedPages.length ? orderedPages[pageIndex + 1] : null;
 
   const [activeSectionId, setActiveSectionId] = useState<string>(page.sections[0]?.id ?? "");
 
@@ -178,32 +199,65 @@ export function DocsView({ lang, slug, onSelectDoc, onOpenPlayground }: DocsView
                 {page.title}
               </h1>
               <p className="mt-2 text-[14px] leading-6 text-slate-500 sm:mt-2.5 sm:text-[15px] sm:leading-7">
-                {page.lead}
+                {renderInlineCode(page.lead)}
               </p>
             </header>
 
             {page.sections.map((sec) => (
               <section key={sec.id} id={`doc-${sec.id}`} className="mt-9 scroll-mt-24">
-                <h2 className="text-[20px] font-semibold tracking-tight text-foreground">{sec.title}</h2>
+                <h2 className="text-[20px] font-semibold tracking-tight text-foreground">
+                  {renderInlineCode(sec.title)}
+                </h2>
 
                 {sec.paragraphs?.map((para, i) => (
                   <p key={i} className="mt-2.5 text-[14.5px] leading-7 text-slate-600">
-                    {para}
+                    {renderInlineCode(para)}
                   </p>
                 ))}
+
+                {sec.cards && sec.cards.length > 0 && (
+                  <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {sec.cards.map((card) => (
+                      <button
+                        key={card.slug}
+                        type="button"
+                        onClick={() => onSelectDoc(card.slug)}
+                        className="group flex cursor-pointer flex-col items-start justify-between rounded-xl border border-border bg-white p-4 text-left transition-all hover:border-primary/45 hover:bg-accent/30"
+                      >
+                        <div className="w-full">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[14.5px] font-semibold text-foreground group-hover:text-primary">
+                              {card.title}
+                            </span>
+                            <code className="shrink-0 rounded-md border border-border bg-secondary/80 px-1.5 py-0.5 font-mono text-[11px] font-medium text-primary">
+                              {card.badge}
+                            </code>
+                          </div>
+                          <p className="mt-1.5 text-[13px] leading-relaxed text-slate-500">
+                            {renderInlineCode(card.description)}
+                          </p>
+                        </div>
+                        <span className="mt-3 inline-flex items-center gap-1 text-[12px] font-semibold text-primary">
+                          {lang === "zh" ? "查看集成指南" : "Read guide"}
+                          <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {sec.bullets && (
                   <ul className="mt-3 list-disc space-y-1.5 pl-5 text-[14px] leading-7 text-slate-600">
                     {sec.bullets.map((b, i) => (
-                      <li key={i}>{b}</li>
+                      <li key={i}>{renderInlineCode(b)}</li>
                     ))}
                   </ul>
                 )}
 
                 {sec.callout && (
                   <div className="my-4 rounded-xl border border-primary/22 bg-accent px-4 py-3.5 text-[13px] leading-relaxed text-foreground">
-                    <strong className="mb-1 block text-primary">{sec.callout.title}</strong>
-                    <span>{sec.callout.body}</span>
+                    <strong className="mb-1 block text-primary">{renderInlineCode(sec.callout.title)}</strong>
+                    <span>{renderInlineCode(sec.callout.body)}</span>
                   </div>
                 )}
 
@@ -259,7 +313,7 @@ export function DocsView({ lang, slug, onSelectDoc, onOpenPlayground }: DocsView
                                         : "break-words text-slate-600",
                                   )}
                                 >
-                                  {cell}
+                                  {renderInlineCode(cell)}
                                 </td>
                               );
                             })}
@@ -345,7 +399,7 @@ export function DocsView({ lang, slug, onSelectDoc, onOpenPlayground }: DocsView
                           : "border-transparent text-slate-500 hover:border-slate-300 hover:text-foreground",
                       )}
                     >
-                      {s.title}
+                      {s.title.replace(/`/g, "")}
                     </a>
                   </li>
                 );

@@ -1,11 +1,19 @@
 import type { CodeTab } from "./catalog";
 import type { Lang } from "./i18n";
 
+export interface DocLinkCard {
+  slug: string;
+  badge: string;
+  title: string;
+  description: string;
+}
+
 export interface DocSection {
   id: string;
   title: string;
   paragraphs?: string[];
   bullets?: string[];
+  cards?: DocLinkCard[];
   callout?: { title: string; body: string };
   table?: { headers: string[]; rows: string[][] };
   codeTabs?: CodeTab[];
@@ -30,7 +38,8 @@ export const DOCS_CONTENT: Record<Lang, DocsBundle> = {
   en: {
     groups: [
       { id: "start", label: "Getting Started" },
-      { id: "sdk", label: "SDK & CLI" },
+      { id: "frameworks", label: "Framework SDKs" },
+      { id: "sdk", label: "Core SDK & CLI" },
       { id: "arch", label: "Architecture" },
     ],
     pages: [
@@ -160,9 +169,9 @@ for path in ["report.docx", "deck.pptx", "model.xlsx"] {
         slug: "wasm-sdk",
         group: "sdk",
         badge: "oxpage",
-        shortTitle: "Browser WASM SDK",
-        title: "Browser WASM SDK (oxpage)",
-        lead: "Zero-backend WebAssembly engine (~2.3 MB gzip) for SVG/PNG preview and vector PDF export.",
+        shortTitle: "Browser WASM Core",
+        title: "Browser WASM Core (oxpage)",
+        lead: "Zero-backend WebAssembly engine (~3.1 MB gzip) for SVG/PNG preview and vector PDF export.",
         sections: [
           {
             id: "build",
@@ -232,7 +241,7 @@ await doc.dispose();`,
               headers: ["Limit", "Browser Constraint", "Server Advantage"],
               rows: [
                 ["Fonts", "Only desktop Chrome/Edge can opt in to OS fonts; mobile/Safari/Firefox use bundled open-source fonts.", "1:1 OS & corporate fonts on all devices."],
-                ["Memory", "32-bit single-threaded WASM (~2.3 MB gzip); > 30–50 MB files may lag on mobile.", "Stable 50–500 MB rendering at ≤ 200 MB RAM."],
+                ["Memory", "32-bit single-threaded WASM (~3.1 MB gzip); > 30–50 MB files may lag on mobile.", "Stable 50–500 MB rendering at ≤ 200 MB RAM."],
                 ["Security", "Raw file bytes reach browser memory (DevTools can save source).", "Anti-download, dynamic watermarks & audit."],
                 ["Caching", "Each viewer downloads and parses the file separately.", "Parse once, serve thousands from cache."],
                 ["Scope", "Static Office/WPS preview only.", "PDF/OFD/CAD, PPTX animations & Univer editing."],
@@ -243,17 +252,50 @@ await doc.dispose();`,
       },
       {
         slug: "frameworks",
-        group: "sdk",
-        badge: "React · Vue · Svelte",
-        shortTitle: "Framework Guides",
-        title: "Framework Guides",
-        lead: "Copy-paste recipes for React 19, Next.js, Vue 3, Nuxt 3, Svelte 5, SvelteKit, and Vanilla TS.",
+        group: "frameworks",
+        badge: "Single Package · 4 Official SDKs",
+        shortTitle: "Overview & Setup",
+        title: "Framework Integration Overview",
+        lead: "One npm package (oxpage) ships first-party subpath exports for React, Vue 3, Svelte, and Web Components — pick your stack below.",
         sections: [
           {
-            id: "bundler-setup",
-            title: "Install & Vite Config",
+            id: "choose-framework",
+            title: "Choose Your Framework",
             paragraphs: [
-              "Add oxpage to optimizeDeps.exclude in Vite so the adjacent .wasm binary loads directly.",
+              "Every framework SDK shares the same pure-Rust WebAssembly engine and optional off-main-thread Web Worker (`worker: true`), with automatic memory cleanup (`doc.dispose()`).",
+            ],
+            cards: [
+              {
+                slug: "react",
+                badge: "oxpage/react",
+                title: "React 18 / 19 & Next.js",
+                description: "`<OxPageViewer />` drop-in viewer + headless `useOxPageDocument` & `useOxPage` hooks, StrictMode- and SSR-safe.",
+              },
+              {
+                slug: "vue",
+                badge: "oxpage/vue",
+                title: "Vue 3 & Nuxt 3",
+                description: "`<OxPageViewer />` with `v-model:page` / `v-model:zoom` + `shallowRef`-backed composables for Nuxt 3.",
+              },
+              {
+                slug: "svelte",
+                badge: "oxpage/svelte",
+                title: "Svelte 5 & SvelteKit",
+                description: "Zero-dependency `use:oxpageViewer` DOM action and reactive `createOxPageStore` readable store.",
+              },
+              {
+                slug: "web-component",
+                badge: "oxpage/element",
+                title: "Web Component & Vanilla TS",
+                description: "Shadow DOM `<oxpage-viewer>` for Angular, Solid, Astro, HTMX, or plain HTML + local OS font sync.",
+              },
+            ],
+          },
+          {
+            id: "bundler-setup",
+            title: "Install & Vite Configuration",
+            paragraphs: [
+              "Install the single `oxpage` package, then exclude it from Vite dependency pre-bundling so `wasm-bindgen` resolves `oxpage_wasm_bg.wasm` cleanly.",
             ],
             codeTabs: [
               {
@@ -279,18 +321,42 @@ export default defineConfig({
             ],
             callout: {
               title: "Best Practice: Reuse One Engine & Always Dispose Handles",
-              body: "Keep a single OxPage instance alive per page/session so loaded TTF/OTF fonts stay cached across documents, and call doc.dispose() whenever switching files or unmounting the component to immediately free WASM heap memory.",
+              body: "Keep one `OxPage` / `OxPageWorker` instance per page or session so loaded TTF/OTF fonts stay cached across files. Official framework SDKs automatically call `doc.dispose()` when switching files or unmounting.",
             },
           },
           {
-            id: "react-nextjs",
-            title: "Official React SDK (`oxpage/react`) & Next.js",
+            id: "subpath-matrix",
+            title: "Subpath Exports Matrix",
+            table: {
+              headers: ["Entrypoint", "Target Stack", "Main Exports"],
+              rows: [
+                ["oxpage/react", "React 18 / 19, Next.js", "`OxPageViewer`, `useOxPageDocument`, `useOxPage`"],
+                ["oxpage/vue", "Vue 3.3+, Nuxt 3", "`OxPageViewer`, `useOxPageDocument`, `useOxPage`"],
+                ["oxpage/svelte", "Svelte 4 / 5, SvelteKit", "`oxpageViewer` action, `createOxPageStore`"],
+                ["oxpage/element", "Angular, Solid, Astro, HTMX, HTML", "`defineOxPageElement`, `OxPageViewerElement` (`<oxpage-viewer>`)"],
+                ["oxpage", "Vanilla TS / Custom Workers", "`createOxPage`, `createOxPageWorker`"],
+              ],
+            },
+          },
+        ],
+      },
+      {
+        slug: "react",
+        group: "frameworks",
+        badge: "oxpage/react",
+        shortTitle: "React / Next.js",
+        title: "React 18 / 19 & Next.js Guide",
+        lead: "First-party React bindings with a ready-to-use `<OxPageViewer />` component and headless hooks — StrictMode- and SSR-safe out of the box.",
+        sections: [
+          {
+            id: "react-component",
+            title: "Drop-In Component (`<OxPageViewer />`)",
             paragraphs: [
-              "oxpage v0.9.1 ships first-party React 18/19 bindings under oxpage/react — drop in <OxPageViewer /> for instant pagination, zoom, sheet switching, encrypted password unlock, and PDF/PNG export, or compose your own UI with the headless useOxPageDocument hook. StrictMode- and SSR-safe out of the box.",
+              "`<OxPageViewer />` handles file loading, pagination, zoom, Excel sheet switching, encrypted password prompts, and vector PDF / PNG export automatically. Pass `worker` to keep parsing and PDF export off the main UI thread.",
             ],
             codeTabs: [
               {
-                label: "<OxPageViewer />",
+                label: "OfficePreview.tsx",
                 code: `import { useState } from "react";
 import { OxPageViewer } from "oxpage/react";
 
@@ -314,8 +380,17 @@ export function OfficePreview() {
   );
 }`,
               },
+            ],
+          },
+          {
+            id: "react-hook",
+            title: "Headless Hook (`useOxPageDocument`)",
+            paragraphs: [
+              "When you need full control over toolbar layout, design tokens, or shadcn/ui components, use `useOxPageDocument` to bind document state and actions directly.",
+            ],
+            codeTabs: [
               {
-                label: "Headless Hook",
+                label: "CustomViewer.tsx",
                 code: `import { useOxPageDocument } from "oxpage/react";
 
 export function CustomOfficeViewer({ file }: { file: File | null }) {
@@ -336,8 +411,17 @@ export function CustomOfficeViewer({ file }: { file: File | null }) {
   );
 }`,
               },
+            ],
+          },
+          {
+            id: "react-nextjs",
+            title: "Next.js (App Router)",
+            paragraphs: [
+              "`oxpage/react` defers all WebAssembly initialization to client-side `useEffect`, so it works cleanly inside Next.js Client Components without custom dynamic wrappers.",
+            ],
+            codeTabs: [
               {
-                label: "Next.js (App Router)",
+                label: "app/preview/page.tsx",
                 code: `"use client";
 
 import { useState } from "react";
@@ -348,9 +432,12 @@ export default function NextOfficeViewer() {
 
   return (
     <section>
-      <input type="file" accept=".docx,.pptx,.xlsx,.csv" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-      {/* oxpage/react defers WASM creation to useEffect — 100% SSR-safe */}
-      <OxPageViewer src={file} style={{ height: 680 }} />
+      <input
+        type="file"
+        accept=".docx,.pptx,.xlsx,.csv"
+        onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+      />
+      <OxPageViewer src={file} worker style={{ height: 680 }} />
     </section>
   );
 }`,
@@ -358,14 +445,38 @@ export default function NextOfficeViewer() {
             ],
           },
           {
-            id: "vue-nuxt",
-            title: "Official Vue 3 SDK (`oxpage/vue`) & Nuxt 3",
+            id: "react-api",
+            title: "Props & Hook Reference",
+            table: {
+              headers: ["Prop / Return", "Type", "Description"],
+              rows: [
+                ["src", "File | Blob | Uint8Array | string | null", "Document source: local File, raw bytes, or fetchable URL"],
+                ["worker", "boolean | WorkerOptions", "Run WASM off-main-thread in a Web Worker (recommended for large files)"],
+                ["fonts", "FontSource[]", "Optional TTF/OTF font URLs or byte buffers preloaded into the engine"],
+                ["password", "string", "Password for encrypted OOXML or legacy Office files"],
+                ["engine", "OxPageEngineLike | null", "Optional shared engine created by `useOxPage()` to reuse fonts across tabs"],
+              ],
+            },
+          },
+        ],
+      },
+      {
+        slug: "vue",
+        group: "frameworks",
+        badge: "oxpage/vue",
+        shortTitle: "Vue 3 / Nuxt 3",
+        title: "Vue 3 & Nuxt 3 Guide",
+        lead: "Official Vue 3 component and composables built with `shallowRef` and `onScopeDispose` so WASM handles never collide with Vue reactivity proxies.",
+        sections: [
+          {
+            id: "vue-component",
+            title: "Drop-In Component (`<OxPageViewer />`)",
             paragraphs: [
-              "oxpage/vue provides <OxPageViewer /> (with v-model:page and v-model:zoom) plus useOxPage / useOxPageDocument composables backed by shallowRef and onScopeDispose so WASM instances are never wrapped in Vue Proxies and are SSR-safe in Nuxt 3.",
+              "Supports two-way bindings via `v-model:page` and `v-model:zoom`, plus built-in sheet tabs, encrypted password prompts, and PDF/PNG export.",
             ],
             codeTabs: [
               {
-                label: "<OxPageViewer />",
+                label: "OfficePreview.vue",
                 code: `<script setup lang="ts">
 import { ref } from "vue";
 import { OxPageViewer } from "oxpage/vue";
@@ -381,11 +492,30 @@ function onFileChange(e: Event) {
 
 <template>
   <input type="file" accept=".docx,.pptx,.xlsx,.csv,.wps,.doc,.xls,.ppt" @change="onFileChange" />
-  <OxPageViewer v-model:page="page" v-model:zoom="zoom" :src="file" worker style="height: 680px" />
+  <OxPageViewer
+    v-model:page="page"
+    v-model:zoom="zoom"
+    :src="file"
+    worker
+    style="height: 680px"
+  />
 </template>`,
               },
+            ],
+            callout: {
+              title: "Why oxpage/vue uses shallowRef",
+              body: "Wrapping `wasm-bindgen` handles inside Vue's deep `ref()` Proxy breaks private class fields and leaks WASM pointers. `oxpage/vue` isolates engine handles in `shallowRef` and cleans up via `onScopeDispose`.",
+            },
+          },
+          {
+            id: "vue-composable",
+            title: "Headless Composable (`useOxPageDocument`)",
+            paragraphs: [
+              "Build a completely custom toolbar with Element Plus, Naive UI, or Tailwind CSS while keeping reactive refs for `svg`, `pageCount`, `currentPage`, and `sheetNames`.",
+            ],
+            codeTabs: [
               {
-                label: "useOxPageDocument",
+                label: "CustomViewer.vue",
                 code: `<script setup lang="ts">
 import { ref } from "vue";
 import { useOxPageDocument } from "oxpage/vue";
@@ -405,8 +535,17 @@ const doc = useOxPageDocument(file, { worker: true });
   <div v-html="doc.svg.value" />
 </template>`,
               },
+            ],
+          },
+          {
+            id: "vue-nuxt",
+            title: "Nuxt 3 Integration",
+            paragraphs: [
+              "Wrap `<OxPageViewer />` in Nuxt's `<ClientOnly>` component and exclude `oxpage` in `nuxt.config.ts` (`vite.optimizeDeps.exclude`).",
+            ],
+            codeTabs: [
               {
-                label: "Nuxt 3",
+                label: "pages/preview.vue",
                 code: `<script setup lang="ts">
 import { ref } from "vue";
 import { OxPageViewer } from "oxpage/vue";
@@ -416,22 +555,50 @@ const file = ref<File | null>(null);
 
 <template>
   <ClientOnly>
-    <input type="file" accept=".docx,.pptx,.xlsx,.csv" @change="(e) => (file = (e.target as HTMLInputElement).files?.[0] ?? null)" />
-    <OxPageViewer :src="file" style="height: 680px" />
+    <input
+      type="file"
+      accept=".docx,.pptx,.xlsx,.csv"
+      @change="(e) => (file = (e.target as HTMLInputElement).files?.[0] ?? null)"
+    />
+    <OxPageViewer :src="file" worker style="height: 680px" />
   </ClientOnly>
 </template>`,
               },
             ],
           },
           {
-            id: "svelte-sveltekit",
-            title: "Official Svelte SDK (`oxpage/svelte`) & Web Component (`oxpage/element`)",
+            id: "vue-api",
+            title: "Props & Composable Reference",
+            table: {
+              headers: ["Prop / Model", "Type", "Description"],
+              rows: [
+                ["src", "File | Blob | Uint8Array | string | null", "Reactive document source (File, bytes, or URL)"],
+                ["v-model:page", "number", "Zero-based active page index"],
+                ["v-model:zoom", "number", "Zoom scale factor (e.g. `1`, `1.25`, `1.5`)"],
+                ["worker", "boolean | WorkerOptions", "Offload WASM parsing and export to a Web Worker"],
+                ["fonts", "FontSource[]", "Optional TTF/OTF font URLs or buffers preloaded on init"],
+              ],
+            },
+          },
+        ],
+      },
+      {
+        slug: "svelte",
+        group: "frameworks",
+        badge: "oxpage/svelte",
+        shortTitle: "Svelte 5 / SvelteKit",
+        title: "Svelte 5 & SvelteKit Guide",
+        lead: "Zero-dependency Svelte DOM action (`use:oxpageViewer`) and standard Svelte readable store (`createOxPageStore`), compatible with Svelte 4, Svelte 5 Runes, and SvelteKit.",
+        sections: [
+          {
+            id: "svelte-action",
+            title: "DOM Action (`use:oxpageViewer`)",
             paragraphs: [
-              "oxpage/svelte exports a standard readable store (createOxPageStore) and DOM action (use:oxpageViewer) with zero external runtime dependencies. For Angular, Solid, Astro, HTMX, or plain HTML, register the Shadow DOM <oxpage-viewer> Custom Element from oxpage/element.",
+              "Mount a complete interactive viewer onto any container element in 3 lines using Svelte's native `use:` action directive.",
             ],
             codeTabs: [
               {
-                label: "Svelte Action",
+                label: "OfficePreview.svelte",
                 code: `<script lang="ts">
   import { oxpageViewer } from "oxpage/svelte";
 
@@ -440,13 +607,22 @@ const file = ref<File | null>(null);
 
 <input
   type="file"
-  accept=".docx,.pptx,.xlsx,.csv"
+  accept=".docx,.pptx,.xlsx,.csv,.wps,.doc,.xls,.ppt"
   onchange={(e) => (file = e.currentTarget.files?.[0] ?? null)}
 />
-<div use:oxpageViewer={{ src: file, worker: true }} />`,
+<div use:oxpageViewer={{ src: file, worker: true }} style="height: 680px" />`,
               },
+            ],
+          },
+          {
+            id: "svelte-store",
+            title: "Headless Store (`createOxPageStore`)",
+            paragraphs: [
+              "Subscribe with `$viewer` for full layout control in Svelte 4 or Svelte 5, and call `viewer.dispose()` in `onDestroy` to reclaim WASM memory.",
+            ],
+            codeTabs: [
               {
-                label: "Svelte Store",
+                label: "CustomViewer.svelte",
                 code: `<script lang="ts">
   import { onDestroy } from "svelte";
   import { createOxPageStore } from "oxpage/svelte";
@@ -455,34 +631,102 @@ const file = ref<File | null>(null);
   onDestroy(() => void viewer.dispose());
 </script>
 
-<input type="file" onchange={(e) => {
-  const f = e.currentTarget.files?.[0];
-  if (f) void viewer.open(f);
-}} />
+<input
+  type="file"
+  onchange={(e) => {
+    const f = e.currentTarget.files?.[0];
+    if (f) void viewer.open(f);
+  }}
+/>
+
 {#if $viewer.pageCount > 0}
-  <button onclick={() => viewer.prevPage()}>Prev</button>
-  <span>{$viewer.currentPage + 1} / {$viewer.pageCount}</span>
-  <button onclick={() => viewer.nextPage()}>Next</button>
-  <button onclick={() => viewer.downloadPdf()}>Export PDF</button>
+  <div>
+    <button disabled={$viewer.currentPage <= 0} onclick={() => viewer.prevPage()}>Prev</button>
+    <span>{$viewer.currentPage + 1} / {$viewer.pageCount}</span>
+    <button disabled={$viewer.currentPage + 1 >= $viewer.pageCount} onclick={() => viewer.nextPage()}>Next</button>
+    <button onclick={() => viewer.downloadPdf()}>Export PDF</button>
+  </div>
 {/if}
+
 <div>{@html $viewer.svg}</div>`,
               },
+            ],
+          },
+          {
+            id: "svelte-api",
+            title: "Exports Reference",
+            table: {
+              headers: ["Export", "Kind", "Description"],
+              rows: [
+                ["oxpageViewer", "Svelte Action", "Renders and updates a full Office viewer inside a host `HTMLElement`; auto-disposes on unmount"],
+                ["createOxPageStore", "Readable Store", "Standard `{ subscribe }` store exposing `svg`, `pageCount`, `currentPage`, `open()`, `prevPage()`, `nextPage()`, `downloadPdf()`, and `dispose()`"],
+              ],
+            },
+          },
+        ],
+      },
+      {
+        slug: "web-component",
+        group: "frameworks",
+        badge: "oxpage/element",
+        shortTitle: "Web Component / HTML",
+        title: "Web Component & Vanilla TypeScript",
+        lead: "Framework-agnostic `<oxpage-viewer>` Shadow DOM custom element for Angular, Solid, Astro, HTMX, or plain HTML — plus Vanilla TS and local OS font sync.",
+        sections: [
+          {
+            id: "element-usage",
+            title: "Custom Element (`<oxpage-viewer>`)",
+            paragraphs: [
+              "Call `defineOxPageElement()` once to register `<oxpage-viewer>`. Styles are encapsulated inside Shadow DOM so host CSS never leaks into rendered pages.",
+            ],
+            codeTabs: [
               {
-                label: "Web Component",
+                label: "HTML / Astro / HTMX",
                 code: `<script type="module">
   import { defineOxPageElement } from "oxpage/element";
   defineOxPageElement();
 </script>
 
-<oxpage-viewer src="/samples/report.docx" style="height: 680px"></oxpage-viewer>`,
+<oxpage-viewer
+  src="/samples/report.docx"
+  fonts="/fonts/NotoSansSC-Regular.ttf"
+  style="display: block; height: 680px"
+></oxpage-viewer>`,
+              },
+              {
+                label: "Pass Local File via JS",
+                code: `import { defineOxPageElement, type OxPageViewerElement } from "oxpage/element";
+
+defineOxPageElement();
+const viewer = document.querySelector<OxPageViewerElement>("oxpage-viewer")!;
+
+document.querySelector<HTMLInputElement>("#file")!.addEventListener("change", (e) => {
+  const file = (e.target as HTMLInputElement).files?.[0] ?? null;
+  if (file) viewer.source = file;
+});`,
               },
             ],
           },
           {
+            id: "element-attrs",
+            title: "Observed Attributes",
+            table: {
+              headers: ["Attribute", "Example", "Description"],
+              rows: [
+                ["src", "/samples/report.docx", "URL to fetch and render automatically"],
+                ["page", "0", "Zero-based initial or active page index"],
+                ["zoom", "1.25", "Viewport zoom scale multiplier"],
+                ["toolbar", "true / false", "Show or hide the built-in Shadow DOM toolbar"],
+                ["fonts", "/fonts/NotoSansSC.ttf", "Comma-separated TTF/OTF font URLs to preload"],
+                ["password", "secret", "Password for encrypted Office documents"],
+              ],
+            },
+          },
+          {
             id: "vanilla-fonts",
-            title: "Vanilla TypeScript & Custom / Local OS Fonts",
+            title: "Vanilla TypeScript & Local OS Font Sync",
             paragraphs: [
-              "Because browser WASM cannot read OS fonts silently, pass open-source TTF/OTF font URLs to createOxPage({ fonts }) or let Chrome/Edge users opt in via window.queryLocalFonts() for 1:1 native desktop typography with zero server upload.",
+              "Because browser WASM cannot read OS fonts silently, pass open-source TTF/OTF font URLs to `createOxPage({ fonts })` or let Chrome/Edge users opt in via `window.queryLocalFonts()` for 1:1 native desktop typography with zero server upload.",
             ],
             codeTabs: [
               {
@@ -490,7 +734,6 @@ const file = ref<File | null>(null);
                 code: `import { createOxPage } from "oxpage";
 
 const engine = await createOxPage({
-  // Optional: preload commercial-safe open-source fonts for CJK / Office metrics
   fonts: ["/fonts/Carlito-Regular.ttf", "/fonts/DroidSansFallbackFull.ttf"],
 });
 
@@ -595,7 +838,8 @@ oxpage render examples/samples/oxpage-whitepaper-en.docx -o ./out.pdf --format p
   zh: {
     groups: [
       { id: "start", label: "快速上手" },
-      { id: "sdk", label: "SDK 与命令行" },
+      { id: "frameworks", label: "框架集成" },
+      { id: "sdk", label: "核心 SDK 与命令行" },
       { id: "arch", label: "架构与安全" },
     ],
     pages: [
@@ -725,9 +969,9 @@ for path in ["report.docx", "deck.pptx", "model.xlsx"] {
         slug: "wasm-sdk",
         group: "sdk",
         badge: "oxpage",
-        shortTitle: "浏览器 WASM SDK",
-        title: "浏览器 WASM SDK（oxpage）",
-        lead: "零后端 WebAssembly 内核（~2.3 MB gzip），浏览器内完成解析、SVG/PNG 预览与矢量 PDF 导出。",
+        shortTitle: "浏览器 WASM 核心",
+        title: "浏览器 WASM 核心（oxpage）",
+        lead: "零后端 WebAssembly 内核（~3.1 MB gzip），浏览器内完成解析、SVG/PNG 预览与矢量 PDF 导出。",
         sections: [
           {
             id: "build",
@@ -797,7 +1041,7 @@ await doc.dispose();`,
               headers: ["维度", "浏览器限制", "服务端优势"],
               rows: [
                 ["字体", "仅桌面 Chrome/Edge 可授权同步系统字体；手机/微信/Safari/Firefox 仅用内置开源字体。", "全端开箱 1:1 原厂字体。"],
-                ["内存", "32 位单线程 WASM（~2.3 MB gzip），> 30–50 MB 文件在移动端易卡顿。", "≤ 200 MB 稳定渲染 50–500 MB 文档。"],
+                ["内存", "32 位单线程 WASM（~3.1 MB gzip），> 30–50 MB 文件在移动端易卡顿。", "≤ 200 MB 稳定渲染 50–500 MB 文档。"],
                 ["安全", "原文件字节会下发至浏览器内存（DevTools 可另存）。", "防下载、动态水印与审计。"],
                 ["缓存", "多人查看同一文件会各自重复下载与解析。", "解析一次，千人毫秒级复用。"],
                 ["范围", "仅静态 Office / WPS 预览。", "PDF/OFD/CAD、PPTX 动画与 Univer 编辑。"],
@@ -808,17 +1052,50 @@ await doc.dispose();`,
       },
       {
         slug: "frameworks",
-        group: "sdk",
-        badge: "React · Vue · Svelte",
-        shortTitle: "框架集成指南",
-        title: "框架集成指南",
-        lead: "React 19、Next.js、Vue 3、Nuxt 3、Svelte 5、SvelteKit 与原生 TS 开箱示例。",
+        group: "frameworks",
+        badge: "单包内置 · 4 大官方 SDK",
+        shortTitle: "总览与打包配置",
+        title: "框架集成总览与配置",
+        lead: "单一 npm 包（oxpage）原生提供 React、Vue 3、Svelte 与 Web Component 四个子路径导出，按需选择对应框架指南。",
         sections: [
           {
-            id: "bundler-setup",
-            title: "安装与 Vite 配置",
+            id: "choose-framework",
+            title: "选择你的前端框架",
             paragraphs: [
-              "Vite 项目需将 oxpage 加入 optimizeDeps.exclude，避免预打包破坏同目录 .wasm 路径。",
+              "所有官方框架 SDK 底层共享同一份纯 Rust WebAssembly 引擎与可选 Web Worker 线程（`worker: true`），组件卸载或切文件时自动回收 WASM 堆内存。",
+            ],
+            cards: [
+              {
+                slug: "react",
+                badge: "oxpage/react",
+                title: "React 18 / 19 与 Next.js",
+                description: "开箱组件 `<OxPageViewer />` + 无头 Hook `useOxPageDocument` / `useOxPage`，原生兼容 StrictMode 与 SSR。",
+              },
+              {
+                slug: "vue",
+                badge: "oxpage/vue",
+                title: "Vue 3 与 Nuxt 3",
+                description: "支持 `v-model:page` / `v-model:zoom` 的 `<OxPageViewer />` + 基于 `shallowRef` 的组合式函数。",
+              },
+              {
+                slug: "svelte",
+                badge: "oxpage/svelte",
+                title: "Svelte 5 与 SvelteKit",
+                description: "零外部依赖的 `use:oxpageViewer` 指令与响应式 `createOxPageStore` Readable Store。",
+              },
+              {
+                slug: "web-component",
+                badge: "oxpage/element",
+                title: "Web Component 与原生 HTML",
+                description: "Shadow DOM `<oxpage-viewer>`（适配 Angular / Solid / Astro / HTMX）与本机字体同步方案。",
+              },
+            ],
+          },
+          {
+            id: "bundler-setup",
+            title: "安装与 Vite 打包配置",
+            paragraphs: [
+              "安装单一 `oxpage` 包即可使用全部框架入口；Vite 项目需将其加入 `optimizeDeps.exclude`，避免预打包破坏同目录 `.wasm` 路径。",
             ],
             codeTabs: [
               {
@@ -843,19 +1120,43 @@ export default defineConfig({
               },
             ],
             callout: {
-              title: "最佳实践：单引擎复用 + 及时释放 doc.dispose()",
-              body: "建议整个页面/会话只创建一个 OxPage 实例以复用已加载字体；切换文档或组件卸载时务必调用 doc.dispose()，立即归还 WebAssembly 堆内存。",
+              title: "最佳实践：单引擎复用 + 自动释放句柄",
+              body: "建议整个页面/会话只创建一个 `OxPage` / `OxPageWorker` 实例以复用已加载字体；官方框架 SDK 会在切换文件或组件卸载时自动调用 `doc.dispose()` 归还 WASM 堆内存。",
             },
           },
           {
-            id: "react-nextjs",
-            title: "官方 React SDK（`oxpage/react`）与 Next.js",
+            id: "subpath-matrix",
+            title: "子路径导出对照表",
+            table: {
+              headers: ["子路径入口", "适用技术栈", "核心导出"],
+              rows: [
+                ["oxpage/react", "React 18 / 19、Next.js", "`OxPageViewer`、`useOxPageDocument`、`useOxPage`"],
+                ["oxpage/vue", "Vue 3.3+、Nuxt 3", "`OxPageViewer`、`useOxPageDocument`、`useOxPage`"],
+                ["oxpage/svelte", "Svelte 4 / 5、SvelteKit", "`oxpageViewer` Action、`createOxPageStore`"],
+                ["oxpage/element", "Angular、Solid、Astro、HTMX、原生 HTML", "`defineOxPageElement`、`OxPageViewerElement`（`<oxpage-viewer>`）"],
+                ["oxpage", "原生 TS / 自定义 Worker 封装", "`createOxPage`、`createOxPageWorker`"],
+              ],
+            },
+          },
+        ],
+      },
+      {
+        slug: "react",
+        group: "frameworks",
+        badge: "oxpage/react",
+        shortTitle: "React / Next.js",
+        title: "React 18 / 19 与 Next.js 集成",
+        lead: "官方 `oxpage/react` 提供开箱 `<OxPageViewer />` 与无头 Hook，天然兼容 React StrictMode 与 Next.js App Router SSR。",
+        sections: [
+          {
+            id: "react-component",
+            title: "开箱组件（`<OxPageViewer />`）",
             paragraphs: [
-              "oxpage v0.9.1 在同一个 npm 包中内置了官方 React 18/19 SDK：开箱即用 <OxPageViewer /> 组件（内置分页、缩放、Sheet 切换、加密文档本地密码解锁与 PDF/PNG 导出），也提供无头 Hook useOxPageDocument 自定义 UI，天然兼容 StrictMode 与 Next.js SSR。",
+              "内置分页、缩放、Excel 工作表切换、加密文档本地密码解锁与矢量 PDF / PNG 导出；传入 `worker` 即可将解析与导出放到 Web Worker 线程执行，主线程零卡顿。",
             ],
             codeTabs: [
               {
-                label: "<OxPageViewer />",
+                label: "OfficePreview.tsx",
                 code: `import { useState } from "react";
 import { OxPageViewer } from "oxpage/react";
 
@@ -879,8 +1180,17 @@ export function OfficePreview() {
   );
 }`,
               },
+            ],
+          },
+          {
+            id: "react-hook",
+            title: "无头 Hook（`useOxPageDocument`）",
+            paragraphs: [
+              "当需要深度定制工具栏样式或与 shadcn/ui / Ant Design 融合时，直接使用 `useOxPageDocument` 接管文档状态与翻页/导出方法。",
+            ],
+            codeTabs: [
               {
-                label: "无头 Hook",
+                label: "CustomViewer.tsx",
                 code: `import { useOxPageDocument } from "oxpage/react";
 
 export function CustomOfficeViewer({ file }: { file: File | null }) {
@@ -901,8 +1211,17 @@ export function CustomOfficeViewer({ file }: { file: File | null }) {
   );
 }`,
               },
+            ],
+          },
+          {
+            id: "react-nextjs",
+            title: "Next.js（App Router）",
+            paragraphs: [
+              "`oxpage/react` 将所有 WebAssembly 初始化延迟至客户端 `useEffect`，在 Next.js 客户端组件中可直接引入，无需额外 `dynamic(..., { ssr: false })` 包装。",
+            ],
+            codeTabs: [
               {
-                label: "Next.js (App Router)",
+                label: "app/preview/page.tsx",
                 code: `"use client";
 
 import { useState } from "react";
@@ -913,9 +1232,12 @@ export default function NextOfficeViewer() {
 
   return (
     <section>
-      <input type="file" accept=".docx,.pptx,.xlsx,.csv" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-      {/* oxpage/react 仅在客户端 effect 中初始化 WASM，天然兼容 SSR */}
-      <OxPageViewer src={file} style={{ height: 680 }} />
+      <input
+        type="file"
+        accept=".docx,.pptx,.xlsx,.csv"
+        onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+      />
+      <OxPageViewer src={file} worker style={{ height: 680 }} />
     </section>
   );
 }`,
@@ -923,14 +1245,38 @@ export default function NextOfficeViewer() {
             ],
           },
           {
-            id: "vue-nuxt",
-            title: "官方 Vue 3 SDK（`oxpage/vue`）与 Nuxt 3",
+            id: "react-api",
+            title: "常用 Props 与配置参考",
+            table: {
+              headers: ["属性", "类型", "说明"],
+              rows: [
+                ["src", "File | Blob | Uint8Array | string | null", "文档来源：本地 File、二进制字节或可拉取的 URL"],
+                ["worker", "boolean | WorkerOptions", "启用 Web Worker 离屏解析与 PDF 导出（大文档强烈推荐）"],
+                ["fonts", "FontSource[]", "可选：预加载的开源 TTF/OTF 字体 URL 或字节数组"],
+                ["password", "string", "加密 OOXML 或旧版 Office 文档密码"],
+                ["engine", "OxPageEngineLike | null", "可选：通过 `useOxPage()` 复用的共享引擎实例"],
+              ],
+            },
+          },
+        ],
+      },
+      {
+        slug: "vue",
+        group: "frameworks",
+        badge: "oxpage/vue",
+        shortTitle: "Vue 3 / Nuxt 3",
+        title: "Vue 3 与 Nuxt 3 集成",
+        lead: "官方 `oxpage/vue` 内置 `<OxPageViewer />` 与组合式函数，底层使用 `shallowRef` + `onScopeDispose` 避免 Vue Proxy 代理冲突。",
+        sections: [
+          {
+            id: "vue-component",
+            title: "开箱组件（`<OxPageViewer />`）",
             paragraphs: [
-              "oxpage/vue 内置 <OxPageViewer />（支持 v-model:page 与 v-model:zoom）及 useOxPage / useOxPageDocument 组合式函数，底层使用 shallowRef + onScopeDispose 管理 WASM 内存，避免 Vue Proxy 代理冲突并兼容 Nuxt 3 SSR。",
+              "原生支持 `v-model:page` 与 `v-model:zoom` 双向绑定，内置工作表切换、加密文档密码输入与 PDF / PNG 导出。",
             ],
             codeTabs: [
               {
-                label: "<OxPageViewer />",
+                label: "OfficePreview.vue",
                 code: `<script setup lang="ts">
 import { ref } from "vue";
 import { OxPageViewer } from "oxpage/vue";
@@ -946,11 +1292,30 @@ function onFileChange(e: Event) {
 
 <template>
   <input type="file" accept=".docx,.pptx,.xlsx,.csv,.wps,.doc,.xls,.ppt" @change="onFileChange" />
-  <OxPageViewer v-model:page="page" v-model:zoom="zoom" :src="file" worker style="height: 680px" />
+  <OxPageViewer
+    v-model:page="page"
+    v-model:zoom="zoom"
+    :src="file"
+    worker
+    style="height: 680px"
+  />
 </template>`,
               },
+            ],
+            callout: {
+              title: "为什么 oxpage/vue 使用 shallowRef？",
+              body: "将 `wasm-bindgen` 实例直接放进 Vue 深度 `ref()` 会被 Proxy 包裹，导致私有字段访问异常或句柄泄漏；`oxpage/vue` 已内置 `shallowRef` 隔离并在 `onScopeDispose` 时自动回收。",
+            },
+          },
+          {
+            id: "vue-composable",
+            title: "组合式函数（`useOxPageDocument`）",
+            paragraphs: [
+              "配合 Element Plus、Naive UI 或自定义工具栏使用时，通过 `useOxPageDocument` 获取响应式的 `svg`、`pageCount`、`currentPage` 与导出方法。",
+            ],
+            codeTabs: [
               {
-                label: "useOxPageDocument",
+                label: "CustomViewer.vue",
                 code: `<script setup lang="ts">
 import { ref } from "vue";
 import { useOxPageDocument } from "oxpage/vue";
@@ -970,8 +1335,17 @@ const doc = useOxPageDocument(file, { worker: true });
   <div v-html="doc.svg.value" />
 </template>`,
               },
+            ],
+          },
+          {
+            id: "vue-nuxt",
+            title: "Nuxt 3 集成",
+            paragraphs: [
+              "使用 Nuxt 内置 `<ClientOnly>` 包裹组件，并在 `nuxt.config.ts` 的 `vite.optimizeDeps.exclude` 中排除 `oxpage` 即可。",
+            ],
+            codeTabs: [
               {
-                label: "Nuxt 3",
+                label: "pages/preview.vue",
                 code: `<script setup lang="ts">
 import { ref } from "vue";
 import { OxPageViewer } from "oxpage/vue";
@@ -981,22 +1355,50 @@ const file = ref<File | null>(null);
 
 <template>
   <ClientOnly>
-    <input type="file" accept=".docx,.pptx,.xlsx,.csv" @change="(e) => (file = (e.target as HTMLInputElement).files?.[0] ?? null)" />
-    <OxPageViewer :src="file" style="height: 680px" />
+    <input
+      type="file"
+      accept=".docx,.pptx,.xlsx,.csv"
+      @change="(e) => (file = (e.target as HTMLInputElement).files?.[0] ?? null)"
+    />
+    <OxPageViewer :src="file" worker style="height: 680px" />
   </ClientOnly>
 </template>`,
               },
             ],
           },
           {
-            id: "svelte-sveltekit",
-            title: "官方 Svelte SDK（`oxpage/svelte`）与 Web Component（`oxpage/element`）",
+            id: "vue-api",
+            title: "Props 与双向绑定参考",
+            table: {
+              headers: ["属性 / Model", "类型", "说明"],
+              rows: [
+                ["src", "File | Blob | Uint8Array | string | null", "响应式文档来源（本地文件、字节或 URL）"],
+                ["v-model:page", "number", "当前页码（从 0 开始）"],
+                ["v-model:zoom", "number", "缩放比例（如 `1`、`1.25`、`1.5`）"],
+                ["worker", "boolean | WorkerOptions", "在 Web Worker 中离屏运行解析与导出"],
+                ["fonts", "FontSource[]", "初始化时预加载的开源字体列表"],
+              ],
+            },
+          },
+        ],
+      },
+      {
+        slug: "svelte",
+        group: "frameworks",
+        badge: "oxpage/svelte",
+        shortTitle: "Svelte 5 / SvelteKit",
+        title: "Svelte 5 与 SvelteKit 集成",
+        lead: "零外部运行时依赖的 Svelte Action（`use:oxpageViewer`）与标准 Readable Store（`createOxPageStore`），兼容 Svelte 4/5 与 SvelteKit。",
+        sections: [
+          {
+            id: "svelte-action",
+            title: "DOM 指令（`use:oxpageViewer`）",
             paragraphs: [
-              "oxpage/svelte 提供标准 Svelte Store（createOxPageStore）与 DOM Action（use:oxpageViewer），零外部运行时依赖；Angular、Solid、Astro、HTMX 或原生 HTML 可直接注册 oxpage/element 的 Shadow DOM <oxpage-viewer> 自定义元素。",
+              "通过 Svelte 原生 `use:` 指令 3 行代码挂载完整预览器，参数更新自动重绘、组件销毁自动释放内存。",
             ],
             codeTabs: [
               {
-                label: "Svelte Action",
+                label: "OfficePreview.svelte",
                 code: `<script lang="ts">
   import { oxpageViewer } from "oxpage/svelte";
 
@@ -1005,13 +1407,22 @@ const file = ref<File | null>(null);
 
 <input
   type="file"
-  accept=".docx,.pptx,.xlsx,.csv"
+  accept=".docx,.pptx,.xlsx,.csv,.wps,.doc,.xls,.ppt"
   onchange={(e) => (file = e.currentTarget.files?.[0] ?? null)}
 />
-<div use:oxpageViewer={{ src: file, worker: true }} />`,
+<div use:oxpageViewer={{ src: file, worker: true }} style="height: 680px" />`,
               },
+            ],
+          },
+          {
+            id: "svelte-store",
+            title: "无头 Store（`createOxPageStore`）",
+            paragraphs: [
+              "使用标准 `$viewer` 自动订阅渲染状态，完全掌控页面布局与工具栏，并在 `onDestroy` 中释放引擎。",
+            ],
+            codeTabs: [
               {
-                label: "Svelte Store",
+                label: "CustomViewer.svelte",
                 code: `<script lang="ts">
   import { onDestroy } from "svelte";
   import { createOxPageStore } from "oxpage/svelte";
@@ -1020,34 +1431,102 @@ const file = ref<File | null>(null);
   onDestroy(() => void viewer.dispose());
 </script>
 
-<input type="file" onchange={(e) => {
-  const f = e.currentTarget.files?.[0];
-  if (f) void viewer.open(f);
-}} />
+<input
+  type="file"
+  onchange={(e) => {
+    const f = e.currentTarget.files?.[0];
+    if (f) void viewer.open(f);
+  }}
+/>
+
 {#if $viewer.pageCount > 0}
-  <button onclick={() => viewer.prevPage()}>上一页</button>
-  <span>{$viewer.currentPage + 1} / {$viewer.pageCount}</span>
-  <button onclick={() => viewer.nextPage()}>下一页</button>
-  <button onclick={() => viewer.downloadPdf()}>导出矢量 PDF</button>
+  <div>
+    <button disabled={$viewer.currentPage <= 0} onclick={() => viewer.prevPage()}>上一页</button>
+    <span>{$viewer.currentPage + 1} / {$viewer.pageCount}</span>
+    <button disabled={$viewer.currentPage + 1 >= $viewer.pageCount} onclick={() => viewer.nextPage()}>下一页</button>
+    <button onclick={() => viewer.downloadPdf()}>导出矢量 PDF</button>
+  </div>
 {/if}
+
 <div>{@html $viewer.svg}</div>`,
               },
+            ],
+          },
+          {
+            id: "svelte-api",
+            title: "核心导出参考",
+            table: {
+              headers: ["导出", "类型", "说明"],
+              rows: [
+                ["oxpageViewer", "Svelte Action", "挂载并响应式更新完整预览器，节点移除时自动清理 WASM 句柄"],
+                ["createOxPageStore", "Readable Store", "标准 `{ subscribe }` Store，提供 `svg`、`pageCount`、`currentPage`、`open()`、`prevPage()`、`nextPage()`、`downloadPdf()` 与 `dispose()`"],
+              ],
+            },
+          },
+        ],
+      },
+      {
+        slug: "web-component",
+        group: "frameworks",
+        badge: "oxpage/element",
+        shortTitle: "Web Component / 原生 HTML",
+        title: "Web Component 与原生 TypeScript",
+        lead: "零框架依赖的 Shadow DOM `<oxpage-viewer>` 自定义元素（适配 Angular / Solid / Astro / HTMX / 原生 HTML），以及底层 TS 与本机字体同步方案。",
+        sections: [
+          {
+            id: "element-usage",
+            title: "自定义元素（`<oxpage-viewer>`）",
+            paragraphs: [
+              "调用一次 `defineOxPageElement()` 即可注册 `<oxpage-viewer>`；样式完全隔离在 Shadow DOM 内，不污染宿主页面。",
+            ],
+            codeTabs: [
               {
-                label: "Web Component",
+                label: "原生 HTML / Astro / HTMX",
                 code: `<script type="module">
   import { defineOxPageElement } from "oxpage/element";
   defineOxPageElement();
 </script>
 
-<oxpage-viewer src="/samples/report.docx" style="height: 680px"></oxpage-viewer>`,
+<oxpage-viewer
+  src="/samples/report.docx"
+  fonts="/fonts/NotoSansSC-Regular.ttf"
+  style="display: block; height: 680px"
+></oxpage-viewer>`,
+              },
+              {
+                label: "通过 JS 传入本地 File",
+                code: `import { defineOxPageElement, type OxPageViewerElement } from "oxpage/element";
+
+defineOxPageElement();
+const viewer = document.querySelector<OxPageViewerElement>("oxpage-viewer")!;
+
+document.querySelector<HTMLInputElement>("#file")!.addEventListener("change", (e) => {
+  const file = (e.target as HTMLInputElement).files?.[0] ?? null;
+  if (file) viewer.source = file;
+});`,
               },
             ],
           },
           {
+            id: "element-attrs",
+            title: "支持属性列表",
+            table: {
+              headers: ["HTML 属性", "示例值", "说明"],
+              rows: [
+                ["src", "/samples/report.docx", "自动拉取并渲染的文档 URL"],
+                ["page", "0", "初始或当前页码（从 0 开始）"],
+                ["zoom", "1.25", "缩放倍率"],
+                ["toolbar", "true / false", "是否展示内置 Shadow DOM 工具栏"],
+                ["fonts", "/fonts/NotoSansSC.ttf", "逗号分隔的预加载字体 URL 列表"],
+                ["password", "secret", "加密 Office 文档密码"],
+              ],
+            },
+          },
+          {
             id: "vanilla-fonts",
-            title: "原生 TypeScript 与字体加载（含本机字体同步）",
+            title: "原生 TypeScript 与本机字体同步",
             paragraphs: [
-              "由于浏览器沙箱禁止静默读取系统字体，推荐通过 createOxPage({ fonts }) 预加载开源商用安全字体；在 Chrome / Edge 中还可接入 W3C Local Font Access API，让用户授权将本机微软雅黑、宋体等直接喂给本地 WASM 内存（零上传）。",
+              "浏览器沙箱禁止静默读取系统字体，推荐通过 `createOxPage({ fonts })` 预加载开源商用安全字体；在 Chrome / Edge 中还可接入 W3C Local Font Access API，让用户授权将本机微软雅黑、宋体等直接喂给本地 WASM 内存（全程零上传）。",
             ],
             codeTabs: [
               {
