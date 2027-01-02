@@ -280,9 +280,6 @@ export class OxPageWorker {
             entry.reject(err);
           }
         }, timeoutMs);
-        if (typeof timer === "object" && timer !== null && "unref" in timer) {
-          (timer as { unref?: () => void }).unref?.();
-        }
       }
       const msg: WorkerRequestMessage = { id, payload };
       try {
@@ -309,16 +306,21 @@ export class OxPageWorker {
       ? await Promise.all(options.fonts.map(serializeFont))
       : undefined;
     const timeoutMs = options.initTimeoutMs ?? 15_000;
-    const res = await this._request(
-      {
-        type: "init",
-        wasm: wasmPayload,
-        fonts: fontPayloads,
-      },
-      timeoutMs,
-    );
-    if (res.type === "init") {
-      this.#fontFaceCount = res.fontFaceCount;
+    try {
+      const res = await this._request(
+        {
+          type: "init",
+          wasm: wasmPayload,
+          fonts: fontPayloads,
+        },
+        timeoutMs,
+      );
+      if (res.type === "init") {
+        this.#fontFaceCount = res.fontFaceCount;
+      }
+    } catch (err) {
+      this.#deadError = err instanceof Error ? err : new Error(String(err));
+      throw err;
     }
   }
 

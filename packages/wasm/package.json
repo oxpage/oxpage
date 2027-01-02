@@ -93,13 +93,23 @@
   "keywords": [
     "office",
     "docx",
+    "docx-viewer",
     "pptx",
+    "pptx-viewer",
     "xlsx",
+    "xlsx-viewer",
     "ooxml",
+    "wps",
     "wasm",
     "webassembly",
     "rust",
     "pdf",
-    "svg"
+    "svg",
+    "react-docx-viewer",
+    "vue-office",
+    "svelte",
+    "web-component",
+    "libreoffice-alternative",
+    "zero-agpl"
   ]
 }

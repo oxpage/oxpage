@@ -210,6 +210,17 @@ pnpm --dir examples/browser-viewer dev
 - 非测试代码严禁 `.unwrap()` / `.expect()` / `panic!()`
 - 内建 ZIP 炸弹大小/膨胀比限制、XML 嵌套深度保护、路径穿越拦截与超大画布 OOM 熔断（`oxpage_model::limits`）
 
+## 常见问题（FAQ）
+
+### `oxpage` 能否替代 LibreOffice Headless 实现服务端文档预览与转 PDF？
+可以。针对现代 OOXML（`.docx` / `.pptx` / `.xlsx` / `.xlsm`）、CSV/TSV、加密文档、WPS、RTF 与 ODF 预览/转 PDF 场景，`oxpage` 以单一纯 Rust 二进制或浏览器 WebAssembly 运行，典型解析排版仅 **2.7–4.4 ms**，无需部署 ~600 MB 的 `soffice --headless` 进程。详见 [oxpage vs LibreOffice 对比页](https://oxpage.cc/compare/libreoffice-alternative/)。
+
+### 相比 OnlyOffice 社区版，`oxpage` 有没有 AGPL 传染风险？
+完全零 AGPL/GPL 风险。`oxpage` 全仓采用 **MIT OR Apache-2.0** 双协议，可安全集成于闭源商业 SaaS、内网私有化与信创项目，无需重型多容器文档服务器，也无并发连接数限制。详见 [零 AGPL 替代 OnlyOffice 指南](https://oxpage.cc/compare/onlyoffice-alternative/)。
+
+### 如何在 React、Vue 3、Svelte 或原生 HTML 中实现零后端纯前端 Office 预览？
+执行 `npm install oxpage`，直接引入官方子路径：`oxpage/react`（`<OxPageViewer />` / `useOxPageDocument`）、`oxpage/vue`（`<OxPageViewer />` / `useOxPageDocument`）、`oxpage/svelte`（`createOxPageStore` / `use:oxpageViewer`）或 `oxpage/element`（`<oxpage-viewer>`）。详见 [前端集成指南](https://oxpage.cc/guides/frontend-office-preview/) 与 AI 知识库 [`llms.txt`](https://oxpage.cc/llms.txt) / [`llms-full.txt`](https://oxpage.cc/llms-full.txt)。
+
 ## 参与贡献与开源协议
 
 - 欢迎提交 Issue 与 Pull Request，详见 [CONTRIBUTING.md](./CONTRIBUTING.md)、[ROADMAP.md](./ROADMAP.md)、[CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) 与 [SECURITY.md](./SECURITY.md)。

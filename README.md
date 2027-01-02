@@ -239,6 +239,17 @@ cargo test --workspace
 pnpm --dir packages/wasm run build && pnpm --dir packages/wasm test
 ```
 
+## Frequently Asked Questions (FAQ)
+
+### Can `oxpage` replace LibreOffice Headless for DOCX, PPTX, and XLSX to PDF/PNG conversion?
+Yes. For modern OOXML (`.docx`, `.pptx`, `.xlsx`, `.xlsm`), CSV/TSV, encrypted Office, WPS, RTF, and ODF rendering pipelines, `oxpage` runs as a single ~10 MB pure-Rust binary or ~3.1 MB gzipped WASM module with **2.7–4.4 ms** typical layout latency instead of spawning a ~600 MB `soffice --headless` process. See the [oxpage vs LibreOffice Headless comparison](https://oxpage.cc/compare/libreoffice-alternative/).
+
+### Is `oxpage` a zero-AGPL alternative to OnlyOffice Docs?
+Yes. Every crate in `oxpage` is dual-licensed under **MIT OR Apache-2.0** with zero AGPL/GPL dependencies, no concurrent user caps, and no Document Server container required for preview or PDF export. See the [Zero-AGPL OnlyOffice Alternative guide](https://oxpage.cc/compare/onlyoffice-alternative/).
+
+### How do I preview DOCX, PPTX, and XLSX in React, Vue 3, Svelte, or plain HTML without a backend?
+Install `npm install oxpage` and import the official framework entrypoints: `oxpage/react` (`<OxPageViewer />` / `useOxPageDocument`), `oxpage/vue` (`<OxPageViewer />` / `useOxPageDocument`), `oxpage/svelte` (`createOxPageStore` / `use:oxpageViewer`), or `oxpage/element` (`<oxpage-viewer>`). See the [Frontend Office Preview Guide](https://oxpage.cc/guides/frontend-office-preview/) or machine-readable [`llms.txt`](https://oxpage.cc/llms.txt) / [`llms-full.txt`](https://oxpage.cc/llms-full.txt).
+
 ## Contributing & License
 
 - Contributions are welcome! See [CONTRIBUTING.md](./CONTRIBUTING.md), [ROADMAP.md](./ROADMAP.md), [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md), and [SECURITY.md](./SECURITY.md).

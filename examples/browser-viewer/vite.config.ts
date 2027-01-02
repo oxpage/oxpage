@@ -53,20 +53,99 @@ function buildSitemapXml(): string {
     <lastmod>${lastmod}</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
-    <xhtml:link rel="alternate" hreflang="en" href="${SITE_ORIGIN}/" />
-    <xhtml:link rel="alternate" hreflang="zh-CN" href="${SITE_ORIGIN}/zh-CN/" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="${SITE_ORIGIN}/" />
+    <xhtml:link rel="alternate" hreflang="en" href="${SITE_ORIGIN}/?lang=en" />
     <xhtml:link rel="alternate" hreflang="x-default" href="${SITE_ORIGIN}/" />
   </url>
   <url>
     <loc>${SITE_ORIGIN}/zh-CN/</loc>
     <lastmod>${lastmod}</lastmod>
     <changefreq>weekly</changefreq>
-    <priority>1.0</priority>
+    <priority>0.9</priority>
     <xhtml:link rel="alternate" hreflang="zh-CN" href="${SITE_ORIGIN}/zh-CN/" />
-    <xhtml:link rel="alternate" hreflang="en" href="${SITE_ORIGIN}/" />
+    <xhtml:link rel="alternate" hreflang="en" href="${SITE_ORIGIN}/?lang=en" />
     <xhtml:link rel="alternate" hreflang="x-default" href="${SITE_ORIGIN}/" />
   </url>
+  <url>
+    <loc>${SITE_ORIGIN}/docs/</loc>
+    <lastmod>${lastmod}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>${SITE_ORIGIN}/compare/libreoffice-alternative/</loc>
+    <lastmod>${lastmod}</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>${SITE_ORIGIN}/compare/onlyoffice-alternative/</loc>
+    <lastmod>${lastmod}</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>${SITE_ORIGIN}/guides/frontend-office-preview/</loc>
+    <lastmod>${lastmod}</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>${SITE_ORIGIN}/llms.txt</loc>
+    <lastmod>${lastmod}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>${SITE_ORIGIN}/llms-full.txt</loc>
+    <lastmod>${lastmod}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
 </urlset>
+`;
+}
+
+function buildRobotsTxt(): string {
+  return `# oxpage.cc — open-source pure-Rust Office document engine (MIT OR Apache-2.0)
+# AI / LLM knowledge base: ${SITE_ORIGIN}/llms.txt
+# Full reference for AI retrieval: ${SITE_ORIGIN}/llms-full.txt
+
+User-agent: *
+Allow: /
+
+# Explicitly welcome AI search & retrieval crawlers for accurate open-source citations
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-SearchBot
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /
+
+User-agent: Baiduspider
+Allow: /
+
+User-agent: Bingbot
+Allow: /
+
+Sitemap: ${SITE_ORIGIN}/sitemap.xml
 `;
 }
 
@@ -151,12 +230,9 @@ function oxpageStaticAssetsPlugin(): Plugin {
       // Immutable cache headers for Cloudflare Pages / EdgeOne Pages / Netlify edge CDNs
       writeFileSync(
         path.join(outDir, "_headers"),
-        `/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/oxpage-assets/fonts/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/samples/*\n  Cache-Control: public, max-age=604800\n`,
+        `/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/oxpage-assets/fonts/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/samples/*\n  Cache-Control: public, max-age=604800\n\n/llms.txt\n  Content-Type: text/plain; charset=utf-8\n  Cache-Control: public, max-age=3600\n\n/llms-full.txt\n  Content-Type: text/plain; charset=utf-8\n  Cache-Control: public, max-age=3600\n`,
       );
-      writeFileSync(
-        path.join(outDir, "robots.txt"),
-        `User-agent: *\nAllow: /\n\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n`,
-      );
+      writeFileSync(path.join(outDir, "robots.txt"), buildRobotsTxt());
       writeFileSync(path.join(outDir, "sitemap.xml"), buildSitemapXml());
     },
   };
